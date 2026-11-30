@@ -125,6 +125,7 @@ import {
   sanitizeTimetableTeacher,
   setActiveSemesterByPrincipal,
   students,
+  syncExistingLocalCampusDataToFirestore,
   toMonthId,
   updateStudentByPrincipal,
   type AttendanceOverrideMap,
@@ -574,6 +575,7 @@ export function PrincipalDashboard() {
 
   useEffect(() => {
     refreshAllCampusData()
+    syncExistingLocalCampusDataToFirestore()
     window.addEventListener('ics-period-attendance-updated', refreshAllCampusData)
     window.addEventListener('ics-attendance-updated', refreshAllCampusData)
     window.addEventListener('ics-notices-updated', refreshAllCampusData)

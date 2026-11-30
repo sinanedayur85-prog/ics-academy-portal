@@ -93,6 +93,7 @@ import {
   saveAttendanceOverrides,
   saveCustomNotices,
   students,
+  syncExistingLocalCampusDataToFirestore,
   toMonthId,
   type AttendanceOverrideMap,
   type ClassUsthad,
@@ -230,6 +231,7 @@ export function UsthadDashboard() {
   const [activeClassName, setActiveClassName] = useState<string>(() => baseUsthad.className)
 
   useEffect(() => {
+    syncExistingLocalCampusDataToFirestore()
     const syncConfig = () => setConfigVersion((v) => v + 1)
     window.addEventListener('ics-academy-config-updated', syncConfig)
     window.addEventListener('storage', syncConfig)

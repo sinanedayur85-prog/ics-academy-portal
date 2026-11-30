@@ -5490,6 +5490,109 @@ async function writePeriodAttendanceToFirestore(
 }
 
 let liveCampusFirestoreSubscribed = false
+let remoteConfigSnapshotReady = false
+const latestRemoteConfigMs: Partial<Record<CampusLiveConfigId, number>> = {}
+let remotePeriodSnapshotReady = false
+const remotePeriodKeys = new Set<string>()
+const remoteDeletedPeriodKeys = new Set<string>()
+const backfilledPeriodKeys = new Set<string>()
+
+function maybeBackfillExistingLocalConfigToFirestore(): void {
+  if (typeof window === 'undefined' || !remoteConfigSnapshotReady) return
+  try {
+    const session = getCurrentSessionIdentity()
+    if (!session.isPrincipal && !session.isStaff) return
+
+    // 1. Backfill previously saved Principal academy_admin_config (Timetables, Semester, Rosters)
+    const rawLocalCfg = window.localStorage.getItem(ACADEMY_ADMIN_CONFIG_STORAGE_KEY)
+    if (rawLocalCfg) {
+      const localCfg = loadAcademyAdminConfig()
+      const localTs = typeof localCfg.updatedAtMs === 'number' ? localCfg.updatedAtMs : 0
+      const remoteTs = latestRemoteConfigMs.academy_admin_config ?? 0
+      if (
+        localTs > 0 &&
+        localTs > remoteTs &&
+        localLiveConfigWriteMs.academy_admin_config !== localTs
+      ) {
+        void writeCampusLiveConfigToFirestore(
+          'academy_admin_config',
+          localCfg as unknown as Record<string, unknown>,
+          localTs,
+        )
+      }
+    }
+
+    // 2. Backfill previously saved custom notices & official holidays if Firestore has none yet
+    if (!latestRemoteConfigMs.custom_notices && !localLiveConfigWriteMs.custom_notices) {
+      const localNotices = loadCustomNotices()
+      if (localNotices.length > 0) {
+        void writeCampusLiveConfigToFirestore(
+          'custom_notices',
+          { items: localNotices.slice(0, 100) },
+          Date.now(),
+        )
+      }
+    }
+
+    // 3. Backfill previously saved monthly attendance overrides if Firestore has none yet
+    if (!latestRemoteConfigMs.attendance_overrides && !localLiveConfigWriteMs.attendance_overrides) {
+      const localOverrides = loadAttendanceOverrides()
+      if (Object.keys(localOverrides).length > 0) {
+        void writeCampusLiveConfigToFirestore(
+          'attendance_overrides',
+          { overrides: localOverrides },
+          Date.now(),
+        )
+      }
+    }
+
+    // 4. Backfill previously saved staff meetings if Firestore has none yet
+    if (!latestRemoteConfigMs.staff_meetings && !localLiveConfigWriteMs.staff_meetings) {
+      const localMeetings = loadStaffMeetings()
+      if (localMeetings.length > 0) {
+        void writeCampusLiveConfigToFirestore(
+          'staff_meetings',
+          { meetings: localMeetings.slice(0, 200) },
+          Date.now(),
+        )
+      }
+    }
+  } catch {
+    // Ignore local storage / backfill errors
+  }
+}
+
+function maybeBackfillExistingPeriodAttendanceToFirestore(): void {
+  if (typeof window === 'undefined' || !remotePeriodSnapshotReady) return
+  try {
+    const session = getCurrentSessionIdentity()
+    if (!session.isPrincipal && !session.isStaff && session.role !== 'class-leader') return
+    const localSubs = loadPeriodAttendanceSubmissions()
+    for (const [key, sub] of Object.entries(localSubs)) {
+      if (
+        !remotePeriodKeys.has(key) &&
+        !remoteDeletedPeriodKeys.has(key) &&
+        !backfilledPeriodKeys.has(key)
+      ) {
+        backfilledPeriodKeys.add(key)
+        void writePeriodAttendanceToFirestore(sub)
+      }
+    }
+  } catch {
+    // Ignore period backfill errors
+  }
+}
+
+/**
+ * Uploads any previously saved localStorage campus edits (from before live Firestore sync)
+ * safely to Firestore when Principal, Usthad, or Class Leader opens their dashboard.
+ */
+export function syncExistingLocalCampusDataToFirestore(): void {
+  if (typeof window === 'undefined') return
+  ensureLiveCampusFirestoreSync()
+  maybeBackfillExistingLocalConfigToFirestore()
+  maybeBackfillExistingPeriodAttendanceToFirestore()
+}
 
 /**
  * Real-time Firestore sync (<200ms) across every Student, Class Leader, Usthad, Principal, and Manager device:
@@ -5523,6 +5626,11 @@ export function ensureLiveCampusFirestoreSync(): void {
             const remoteUpdatedAtMs = typeof raw.updatedAtMs === 'number' ? raw.updatedAtMs : 0
             if (remoteUpdatedAtMs <= 0) return
 
+            latestRemoteConfigMs[kind] = Math.max(
+              latestRemoteConfigMs[kind] ?? 0,
+              remoteUpdatedAtMs,
+            )
+
             // Skip immediate echo of our own identical write
             if (localLiveConfigWriteMs[kind] === remoteUpdatedAtMs) return
 
@@ -5535,8 +5643,16 @@ export function ensureLiveCampusFirestoreSync(): void {
                 typeof incomingCfg.updatedAtMs === 'number' && incomingCfg.updatedAtMs > 0
                   ? incomingCfg.updatedAtMs
                   : remoteUpdatedAtMs
+              latestRemoteConfigMs.academy_admin_config = Math.max(
+                latestRemoteConfigMs.academy_admin_config ?? 0,
+                cfgUpdatedAtMs,
+              )
               const localCfg = loadAcademyAdminConfig()
-              if (remoteUpdatedAtMs !== lastAppliedMs || cfgUpdatedAtMs > (localCfg.updatedAtMs || 0)) {
+              const localUpdatedAtMs = localCfg.updatedAtMs || 0
+              const shouldApplyRemoteConfig =
+                cfgUpdatedAtMs > localUpdatedAtMs ||
+                (cfgUpdatedAtMs === localUpdatedAtMs && remoteUpdatedAtMs !== lastAppliedMs)
+              if (shouldApplyRemoteConfig) {
                 const stampedRemote: AcademyAdminConfig = {
                   ...incomingCfg,
                   updatedAtMs: cfgUpdatedAtMs,
@@ -5587,6 +5703,9 @@ export function ensureLiveCampusFirestoreSync(): void {
             // Ignore malformed doc
           }
         })
+
+        remoteConfigSnapshotReady = true
+        maybeBackfillExistingLocalConfigToFirestore()
       },
       (error) => {
         const msg = error instanceof Error ? error.message : String(error)
@@ -5615,131 +5734,137 @@ export function ensureLiveCampusFirestoreSync(): void {
       periodAttQuery,
       (snapshot) => {
         try {
-          if (snapshot.empty) return
-          const localSubs = loadPeriodAttendanceSubmissions()
-          const mergedSubs: Record<string, PeriodAttendanceSubmission> = { ...localSubs }
-          const localDeleted = loadDeletedPeriodKeys()
-          const mergedDeleted: Record<string, number> = { ...localDeleted }
+          if (!snapshot.empty) {
+            const localSubs = loadPeriodAttendanceSubmissions()
+            const mergedSubs: Record<string, PeriodAttendanceSubmission> = { ...localSubs }
+            const localDeleted = loadDeletedPeriodKeys()
+            const mergedDeleted: Record<string, number> = { ...localDeleted }
 
-          let subsChanged = false
-          let deletedChanged = false
+            let subsChanged = false
+            let deletedChanged = false
 
-          snapshot.forEach((docSnap) => {
-            const raw = docSnap.data() as Record<string, unknown>
-            if (!raw || typeof raw.submissionKey !== 'string') return
-            const key = raw.submissionKey
-            const remoteUpdatedAtMs = typeof raw.updatedAtMs === 'number' ? raw.updatedAtMs : 0
-            if (remoteUpdatedAtMs <= 0) return
+            snapshot.forEach((docSnap) => {
+              const raw = docSnap.data() as Record<string, unknown>
+              if (!raw || typeof raw.submissionKey !== 'string') return
+              const key = raw.submissionKey
+              const remoteUpdatedAtMs = typeof raw.updatedAtMs === 'number' ? raw.updatedAtMs : 0
+              if (remoteUpdatedAtMs <= 0) return
 
-            if (raw.isDeleted === true) {
-              const delTs =
-                typeof raw.deletedAtMs === 'number' && raw.deletedAtMs > 0
-                  ? raw.deletedAtMs
-                  : remoteUpdatedAtMs
-              if (!mergedDeleted[key] || delTs > mergedDeleted[key]) {
-                mergedDeleted[key] = delTs
-                deletedChanged = true
-              }
-              const existing = mergedSubs[key]
-              if (existing) {
-                const existingMs = new Date(
-                  existing.lastEditedAt || existing.submittedAt || 0,
-                ).getTime()
-                if (delTs >= existingMs) {
-                  delete mergedSubs[key]
-                  subsChanged = true
+              if (raw.isDeleted === true) {
+                remoteDeletedPeriodKeys.add(key)
+                const delTs =
+                  typeof raw.deletedAtMs === 'number' && raw.deletedAtMs > 0
+                    ? raw.deletedAtMs
+                    : remoteUpdatedAtMs
+                if (!mergedDeleted[key] || delTs > mergedDeleted[key]) {
+                  mergedDeleted[key] = delTs
+                  deletedChanged = true
                 }
+                const existing = mergedSubs[key]
+                if (existing) {
+                  const existingMs = new Date(
+                    existing.lastEditedAt || existing.submittedAt || 0,
+                  ).getTime()
+                  if (delTs >= existingMs) {
+                    delete mergedSubs[key]
+                    subsChanged = true
+                  }
+                }
+                return
               }
-              return
-            }
 
-            const existingDelTs = mergedDeleted[key] || 0
-            if (existingDelTs > remoteUpdatedAtMs) {
-              return
-            }
-
-            const existing = mergedSubs[key]
-            const existingMs = existing
-              ? new Date(existing.lastEditedAt || existing.submittedAt || 0).getTime()
-              : 0
-
-            const incomingSub: PeriodAttendanceSubmission = {
-              key,
-              date: String(raw.date || ''),
-              className: String(raw.className || ''),
-              periodIndex: Number(raw.periodIndex) || 1,
-              periodLabel: String(raw.periodLabel || ''),
-              periodTime: String(raw.periodTime || ''),
-              subject: String(raw.subject || ''),
-              teacher: String(raw.teacher || ''),
-              submittedByLeaderId: String(raw.submittedByLeaderId || ''),
-              submittedByName: String(raw.submittedByName || ''),
-              submittedByRole:
-                raw.submittedByRole === 'Class Leader' ||
-                raw.submittedByRole === 'Class Usthad' ||
-                raw.submittedByRole === 'Principal'
-                  ? raw.submittedByRole
-                  : undefined,
-              submittedAt: String(raw.submittedAt || new Date(remoteUpdatedAtMs).toISOString()),
-              lastEditedByName:
-                typeof raw.lastEditedByName === 'string' ? raw.lastEditedByName : undefined,
-              lastEditedByRole:
-                raw.lastEditedByRole === 'Class Leader' ||
-                raw.lastEditedByRole === 'Class Usthad' ||
-                raw.lastEditedByRole === 'Principal'
-                  ? raw.lastEditedByRole
-                  : undefined,
-              lastEditedById:
-                typeof raw.lastEditedById === 'string' ? raw.lastEditedById : undefined,
-              lastEditedAt: typeof raw.lastEditedAt === 'string' ? raw.lastEditedAt : undefined,
-              editCount: typeof raw.editCount === 'number' ? raw.editCount : undefined,
-              records:
-                raw.records && typeof raw.records === 'object'
-                  ? (raw.records as Record<string, PeriodAttendanceStatus>)
-                  : {},
-              reasons:
-                raw.reasons && typeof raw.reasons === 'object'
-                  ? (raw.reasons as Record<string, string>)
-                  : undefined,
-              sessionStatus:
-                raw.sessionStatus === 'not-held' || raw.sessionStatus === 'substituted'
-                  ? raw.sessionStatus
-                  : 'conducted',
-              notHeldReason:
-                typeof raw.notHeldReason === 'string' ? raw.notHeldReason : undefined,
-              markedNotHeldBy:
-                typeof raw.markedNotHeldBy === 'string' ? raw.markedNotHeldBy : undefined,
-              substituteUsthad:
-                raw.substituteUsthad && typeof raw.substituteUsthad === 'object'
-                  ? (raw.substituteUsthad as SubstituteUsthadAssignment)
-                  : undefined,
-            }
-
-            if (
-              !existing ||
-              remoteUpdatedAtMs > existingMs ||
-              (remoteUpdatedAtMs >= existingMs && !isPeriodSubmissionDataIdentical(existing, incomingSub))
-            ) {
-              mergedSubs[key] = incomingSub
-              if (key in mergedDeleted && remoteUpdatedAtMs > mergedDeleted[key]) {
-                delete mergedDeleted[key]
-                deletedChanged = true
+              remotePeriodKeys.add(key)
+              const existingDelTs = mergedDeleted[key] || 0
+              if (existingDelTs > remoteUpdatedAtMs) {
+                return
               }
-              subsChanged = true
-            }
-          })
 
-          if (deletedChanged) {
-            saveDeletedPeriodKeys(mergedDeleted)
+              const existing = mergedSubs[key]
+              const existingMs = existing
+                ? new Date(existing.lastEditedAt || existing.submittedAt || 0).getTime()
+                : 0
+
+              const incomingSub: PeriodAttendanceSubmission = {
+                key,
+                date: String(raw.date || ''),
+                className: String(raw.className || ''),
+                periodIndex: Number(raw.periodIndex) || 1,
+                periodLabel: String(raw.periodLabel || ''),
+                periodTime: String(raw.periodTime || ''),
+                subject: String(raw.subject || ''),
+                teacher: String(raw.teacher || ''),
+                submittedByLeaderId: String(raw.submittedByLeaderId || ''),
+                submittedByName: String(raw.submittedByName || ''),
+                submittedByRole:
+                  raw.submittedByRole === 'Class Leader' ||
+                  raw.submittedByRole === 'Class Usthad' ||
+                  raw.submittedByRole === 'Principal'
+                    ? raw.submittedByRole
+                    : undefined,
+                submittedAt: String(raw.submittedAt || new Date(remoteUpdatedAtMs).toISOString()),
+                lastEditedByName:
+                  typeof raw.lastEditedByName === 'string' ? raw.lastEditedByName : undefined,
+                lastEditedByRole:
+                  raw.lastEditedByRole === 'Class Leader' ||
+                  raw.lastEditedByRole === 'Class Usthad' ||
+                  raw.lastEditedByRole === 'Principal'
+                    ? raw.lastEditedByRole
+                    : undefined,
+                lastEditedById:
+                  typeof raw.lastEditedById === 'string' ? raw.lastEditedById : undefined,
+                lastEditedAt: typeof raw.lastEditedAt === 'string' ? raw.lastEditedAt : undefined,
+                editCount: typeof raw.editCount === 'number' ? raw.editCount : undefined,
+                records:
+                  raw.records && typeof raw.records === 'object'
+                    ? (raw.records as Record<string, PeriodAttendanceStatus>)
+                    : {},
+                reasons:
+                  raw.reasons && typeof raw.reasons === 'object'
+                    ? (raw.reasons as Record<string, string>)
+                    : undefined,
+                sessionStatus:
+                  raw.sessionStatus === 'not-held' || raw.sessionStatus === 'substituted'
+                    ? raw.sessionStatus
+                    : 'conducted',
+                notHeldReason:
+                  typeof raw.notHeldReason === 'string' ? raw.notHeldReason : undefined,
+                markedNotHeldBy:
+                  typeof raw.markedNotHeldBy === 'string' ? raw.markedNotHeldBy : undefined,
+                substituteUsthad:
+                  raw.substituteUsthad && typeof raw.substituteUsthad === 'object'
+                    ? (raw.substituteUsthad as SubstituteUsthadAssignment)
+                    : undefined,
+              }
+
+              if (
+                !existing ||
+                remoteUpdatedAtMs > existingMs ||
+                (remoteUpdatedAtMs >= existingMs && !isPeriodSubmissionDataIdentical(existing, incomingSub))
+              ) {
+                mergedSubs[key] = incomingSub
+                if (key in mergedDeleted && remoteUpdatedAtMs > mergedDeleted[key]) {
+                  delete mergedDeleted[key]
+                  deletedChanged = true
+                }
+                subsChanged = true
+              }
+            })
+
+            if (deletedChanged) {
+              saveDeletedPeriodKeys(mergedDeleted)
+            }
+            if (subsChanged) {
+              window.localStorage.setItem(
+                PERIOD_ATTENDANCE_STORAGE_KEY,
+                JSON.stringify(mergedSubs),
+              )
+              window.dispatchEvent(new CustomEvent('ics-period-attendance-updated'))
+              window.dispatchEvent(new CustomEvent('ics-attendance-updated'))
+            }
           }
-          if (subsChanged) {
-            window.localStorage.setItem(
-              PERIOD_ATTENDANCE_STORAGE_KEY,
-              JSON.stringify(mergedSubs),
-            )
-            window.dispatchEvent(new CustomEvent('ics-period-attendance-updated'))
-            window.dispatchEvent(new CustomEvent('ics-attendance-updated'))
-          }
+
+          remotePeriodSnapshotReady = true
+          maybeBackfillExistingPeriodAttendanceToFirestore()
         } catch {
           // Ignore snapshot merge errors
         }
