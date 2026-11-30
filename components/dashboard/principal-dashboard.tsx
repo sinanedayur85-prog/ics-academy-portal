@@ -86,6 +86,7 @@ import {
   NOT_HELD_REASONS,
   OFFICIAL_CLASS_USTHADS,
   SHAIKHUNA_HAMZA_USTHAD,
+  TIMETABLE_ARABIC_USTHADS,
   addStudentByPrincipal,
   assignClassLeadersByPrincipal,
   assignClassUsthadByPrincipal,
@@ -94,7 +95,9 @@ import {
   formatTargetClassesBadge,
   getActiveAcademyClosure,
   getActiveSemester,
+  getActiveStaffSecretaryUsthadId,
   getAssignedClassesForUsthad,
+  getCanonicalUsthadId,
   getClassLeadersForClass,
   getClassSemesterTimetable,
   getClassSemesterTimetableByClassName,
@@ -108,6 +111,7 @@ import {
   loadAttendanceOverrides,
   loadCustomNotices,
   loadPeriodAttendanceSubmissions,
+  normalizeArabicTimetableText,
   parseMonthId,
   publishCampusNotification,
   removeStudentByPrincipal,
@@ -130,6 +134,7 @@ import {
   type PeriodAttendanceSubmission,
   type Student,
 } from '@/components/dashboard/data'
+import { StaffSecretaryPanel } from '@/components/dashboard/staff-secretary-panel'
 import { LeavePermissionControls } from '@/components/dashboard/leave-permission-controls'
 import { parseNotificationHref, type ParsedNotificationTarget } from '@/lib/mobile-pdf'
 import {
@@ -2684,6 +2689,11 @@ export function PrincipalDashboard() {
                                     {u.institutionalRole}
                                   </span>
                                 )}
+                                {getCanonicalUsthadId(u.id) === getActiveStaffSecretaryUsthadId() && (
+                                  <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                                    Staff Secretary
+                                  </span>
+                                )}
                               </div>
                               <span className="text-xs font-semibold text-[#0077CC] dark:text-[#0095F6]">
                                 {assignedClasses.length > 0
@@ -3991,10 +4001,25 @@ export function PrincipalDashboard() {
                     onSubmit={(e) => {
                       e.preventDefault()
                       if (!isTimetableDirty) return
-                      saveClassTimetableByPrincipal(ttEditClass, ttDraft)
+                      const normalizedDraft: ClassSemesterTimetable = {
+                        periods: ttDraft.periods.map((p) => ({
+                          label: p.label.trim(),
+                          time: p.time.trim(),
+                        })),
+                        semester1: ttDraft.semester1.map((s) => ({
+                          subject: normalizeArabicTimetableText(s.subject),
+                          teacher: s.teacher.trim(),
+                        })),
+                        semester2: ttDraft.semester2.map((s) => ({
+                          subject: normalizeArabicTimetableText(s.subject),
+                          teacher: s.teacher.trim(),
+                        })),
+                      }
+                      saveClassTimetableByPrincipal(ttEditClass, normalizedDraft)
+                      setTtDraft(normalizedDraft)
                       refreshAllCampusData()
                       setTtAdminToast(
-                        `Saved Class ${ttEditClass} timetable!`,
+                        `Saved Class ${ttEditClass} Arabic timetable!`,
                       )
                       setTimeout(() => setTtAdminToast(null), 4000)
                     }}
@@ -4025,33 +4050,29 @@ export function PrincipalDashboard() {
                         <Button
                           type="button"
                           size="sm"
-                          disabled={ttDraft.periods.length >= 12}
+                          disabled={ttDraft.periods.length >= 14}
                           onClick={() => {
                             const nextNum = ttDraft.periods.length + 1
-                            if (nextNum > 12) return
-                            const defaultUsthad =
-                              CLASS_USTHADS.find((u) => u.className === ttEditClass)?.name ??
-                              OFFICIAL_CLASS_USTHADS[0]?.name ??
-                              'Class Usthad'
+                            if (nextNum > 14) return
                             setTtDraft({
                               periods: [
                                 ...ttDraft.periods,
-                                { label: `Period ${nextNum}`, time: '15:30 – 16:30' },
+                                { label: `Period ${nextNum}`, time: '3:15 pm – 4:00 pm' },
                               ],
                               semester1: [
                                 ...ttDraft.semester1,
-                                { subject: `Period ${nextNum} Subject`, teacher: defaultUsthad },
+                                { subject: '', teacher: '' },
                               ],
                               semester2: [
                                 ...ttDraft.semester2,
-                                { subject: `Period ${nextNum} Subject`, teacher: defaultUsthad },
+                                { subject: '', teacher: '' },
                               ],
                             })
                           }}
                           className="h-8 rounded-full bg-[#0095F6]/15 px-3 text-xs font-semibold text-[#0077CC] hover:bg-[#0095F6] hover:text-white dark:text-[#0095F6] dark:hover:text-white"
                         >
                           <Plus className="mr-1 size-3.5" aria-hidden="true" />
-                          Add Period ({ttDraft.periods.length}/12)
+                          Add Period ({ttDraft.periods.length}/14)
                         </Button>
 
                         <Button
@@ -4079,6 +4100,8 @@ export function PrincipalDashboard() {
                       {ttDraft.periods.map((period, idx) => {
                         const semKey = ttEditSemesterTab === 1 ? 'semester1' : 'semester2'
                         const slot = ttDraft[semKey][idx] ?? { subject: '', teacher: '' }
+                        const subjectHasArabic = /[\u0600-\u06FF]/.test(slot.subject)
+                        const teacherHasArabic = /[\u0600-\u06FF]/.test(slot.teacher)
                         return (
                           <div
                             key={`${idx}-${period.label}`}
@@ -4096,65 +4119,79 @@ export function PrincipalDashboard() {
                                   )
                                   setTtDraft({ ...ttDraft, periods: nextPeriods })
                                 }}
-                                placeholder="07:00 – 08:00"
+                                placeholder="6:00 am – 7:00 am"
                                 className="h-9 rounded-xl font-mono text-xs"
                               />
                             </div>
 
                             <div className="flex flex-col gap-1 sm:col-span-4">
                               <Label className="text-[11px] font-semibold text-foreground">
-                                Semester {ttEditSemesterTab} Subject / Kitab
+                                Semester {ttEditSemesterTab} Subject / Kitab (Arabic)
                               </Label>
                               <Input
-                                required
                                 value={slot.subject}
+                                dir={subjectHasArabic ? 'rtl' : 'ltr'}
                                 onChange={(e) => {
                                   const nextSlots = ttDraft[semKey].map((s, sIdx) =>
                                     sIdx === idx ? { ...s, subject: e.target.value } : s,
                                   )
                                   setTtDraft({ ...ttDraft, [semKey]: nextSlots })
                                 }}
-                                placeholder="e.g. Fath al-Mu’in / Tafsir al-Jalalayn"
-                                className="h-9 rounded-xl text-xs font-semibold"
+                                onBlur={(e) => {
+                                  const normalized = normalizeArabicTimetableText(e.target.value)
+                                  if (normalized !== slot.subject) {
+                                    const nextSlots = ttDraft[semKey].map((s, sIdx) =>
+                                      sIdx === idx ? { ...s, subject: normalized } : s,
+                                    )
+                                    setTtDraft({ ...ttDraft, [semKey]: nextSlots })
+                                  }
+                                }}
+                                placeholder="مثال: فتح المعين / وقت الإستحمام والغسيل (leave blank if empty)"
+                                className={cn(
+                                  'h-9 rounded-xl text-xs font-semibold',
+                                  subjectHasArabic && 'font-arabic text-sm',
+                                )}
                               />
                             </div>
 
                             <div className="flex flex-col gap-1 sm:col-span-5">
                               <Label className="text-[11px] font-semibold text-cyan">
-                                Teaching Usthad
+                                Teaching Usthad (Arabic — optional)
                               </Label>
                               <div className="flex items-center gap-1.5">
                                 <Input
-                                  required
                                   value={slot.teacher}
+                                  dir={teacherHasArabic ? 'rtl' : 'ltr'}
                                   onChange={(e) => {
                                     const nextSlots = ttDraft[semKey].map((s, sIdx) =>
                                       sIdx === idx ? { ...s, teacher: e.target.value } : s,
                                     )
                                     setTtDraft({ ...ttDraft, [semKey]: nextSlots })
                                   }}
-                                  placeholder="Usthad Name"
-                                  className="h-9 rounded-xl text-xs"
+                                  placeholder="— بدون أستاذ —"
+                                  className={cn(
+                                    'h-9 rounded-xl text-xs',
+                                    teacherHasArabic && 'font-arabic text-sm',
+                                  )}
                                 />
                                 <ThemeSelect
-                                  aria-label={`Select Usthad for ${period.label}`}
+                                  aria-label={`Select Arabic Usthad for ${period.label}`}
                                   value=""
                                   onChange={(e) => {
                                     if (!e.target.value) return
+                                    const nextTeacher = e.target.value === '__NONE__' ? '' : e.target.value
                                     const nextSlots = ttDraft[semKey].map((s, sIdx) =>
-                                      sIdx === idx ? { ...s, teacher: e.target.value } : s,
+                                      sIdx === idx ? { ...s, teacher: nextTeacher } : s,
                                     )
                                     setTtDraft({ ...ttDraft, [semKey]: nextSlots })
                                   }}
-                                  className="h-9 w-24 shrink-0 rounded-xl border-0 bg-card px-2 text-[11px] font-semibold text-muted-foreground outline-none"
+                                  className="h-9 w-36 shrink-0 rounded-xl border-0 bg-card px-2 font-arabic text-xs font-semibold text-muted-foreground outline-none"
                                 >
-                                  <option value="">Pick...</option>
-                                  <option value="SHAIKHUNA HAMZA USTHAD">
-                                    SHAIKHUNA HAMZA USTHAD
-                                  </option>
-                                  {OFFICIAL_CLASS_USTHADS.map((u) => (
-                                    <option key={u.id} value={u.name}>
-                                      {u.shortName}
+                                  <option value="">اختر الأستاذ...</option>
+                                  <option value="__NONE__">— بدون أستاذ (No Usthad) —</option>
+                                  {TIMETABLE_ARABIC_USTHADS.map((opt) => (
+                                    <option key={opt.arabicName} value={opt.arabicName}>
+                                      {opt.arabicName}
                                     </option>
                                   ))}
                                 </ThemeSelect>
@@ -4197,7 +4234,7 @@ export function PrincipalDashboard() {
                         </span>
                       ) : (
                         <span className="text-xs text-muted-foreground">
-                          Total {ttDraft.periods.length} Periods • Changes apply immediately to Student, Class Leader &amp; Usthad portals
+                          Total {ttDraft.periods.length} Periods • Leave Usthad blank for routine/break slots • Arabic hamza auto-normalized on save
                         </span>
                       )}
                       <Button
@@ -5017,12 +5054,19 @@ export function PrincipalDashboard() {
 
         {/* MONTHLY TESTS, STAR OF THE MONTH, HOLIDAY & SSF DA'WA LOGS, PRIVATE CONDUCT & ZADUL KHAIR PDF HUB (PRINCIPAL VIEW) */}
         {activeTab === 'monitor' && (
-          <UsthadAcademicHub
-            actorId={`principal-${principal.usthadId || 'principal'}`}
-            actorName={principal.name}
-            role="principal"
-            activeClassName={selectedClassName}
-          />
+          <div className="flex flex-col gap-6">
+            <UsthadAcademicHub
+              actorId={`principal-${principal.usthadId || 'principal'}`}
+              actorName={principal.name}
+              role="principal"
+              activeClassName={selectedClassName}
+            />
+            <StaffSecretaryPanel
+              actorId={`principal-${principal.usthadId || 'principal'}`}
+              actorName={principal.name}
+              readOnly
+            />
+          </div>
         )}
 
         {/* TAB 3: WHATSAPP-STYLE CAMPUS MESSENGER & STAFF ROOM (Kept mounted for live delivery & presence sync) */}

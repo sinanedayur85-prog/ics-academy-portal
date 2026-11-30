@@ -11,7 +11,19 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore'
-import { db, handleFirestoreError, OperationType } from '@/src/lib/firebase'
+import {
+  onValue,
+  ref as rtdbRef,
+  remove as rtdbRemove,
+  set as rtdbSet,
+} from 'firebase/database'
+import {
+  db,
+  handleFirestoreError,
+  OperationType,
+  rtdb,
+  sanitizeRtdbKey,
+} from '@/src/lib/firebase'
 
 export type MonthlyAttendance = {
   id: string
@@ -825,308 +837,263 @@ export function getActiveSemester(): 1 | 2 {
   return CURRENT_SEMESTER
 }
 
+/**
+ * Automatically normalizes Arabic timetable routine/break labels so hamza under Alif (إ)
+ * is consistently enforced whenever typed or displayed (with or without hamza).
+ */
+export function normalizeArabicTimetableText(raw?: string | null): string {
+  const trimmed = String(raw || '').trim()
+  if (!trimmed) return ''
+  return trimmed
+    .replace(/الاستحمام/g, 'الإستحمام')
+    .replace(/والاستحمام/g, 'والإستحمام')
+    .replace(/\bوقت\s+الإستحمام\s+والغسيل\b/g, 'وقت الإستحمام والغسيل')
+    .replace(/\bوقت\s+الإستحمام\b/g, 'وقت الإستحمام')
+    .replace(/\bالرياضة\s+والإستحمام\b/g, 'الرياضة والإستحمام')
+}
+
+export type TimetableArabicUsthadOption = {
+  arabicName: string
+  englishName: string
+  usthadId: string
+  isManager?: boolean
+  isSupremeScholar?: boolean
+}
+
+/**
+ * Arabic Usthad names used EXCLUSIVELY in the Timetable & Timetable Editor Usthad dropdown.
+ * English Usthad names elsewhere in the app remain untouched.
+ */
+export const TIMETABLE_ARABIC_USTHADS: TimetableArabicUsthadOption[] = [
+  {
+    arabicName: 'الأستاذ ياسر الأحسني',
+    englishName: 'Usthad Muhammed Yasir Ahsani',
+    usthadId: 'usthad-07',
+  },
+  {
+    arabicName: 'الأستاذ الحافظ فضل العابد النعيمي',
+    englishName: 'Usthad Hafiz Fazlul Abid Naeemi',
+    usthadId: 'usthad-05',
+  },
+  {
+    arabicName: 'الأستاذ مصطفى الثقافي',
+    englishName: 'Usthad Muhammed Musthafa Saqafi',
+    usthadId: 'usthad-11',
+  },
+  {
+    arabicName: 'الأستاذ مدلاج الأحسني',
+    englishName: 'Usthad Midhlaj Ahsani',
+    usthadId: 'usthad-13',
+  },
+  {
+    arabicName: 'الأستاذ عبد الرزاق الثقافي',
+    englishName: 'Usthad Razaq Saqafi',
+    usthadId: 'usthad-06',
+  },
+  {
+    arabicName: 'الأستاذ فواز الثقافي',
+    englishName: 'Usthad Favaz Saqafi',
+    usthadId: 'usthad-12',
+  },
+  {
+    arabicName: 'الأستاذ عاصف الثقافي',
+    englishName: 'Usthad Asif Saqafi',
+    usthadId: 'usthad-09',
+  },
+  {
+    arabicName: 'الأستاذ عبد الحسيب الثقافي',
+    englishName: 'Usthad Abdul Haseeb Saqafi',
+    usthadId: 'usthad-15',
+  },
+  {
+    arabicName: 'الأستاذ علاء الدين الأحسني',
+    englishName: 'Usthad Alavudheen Ahsani',
+    usthadId: 'usthad-08',
+  },
+  {
+    arabicName: 'الأستاذ نعيم الثقافي',
+    englishName: 'Usthad Muhammed Naeem Saqafi',
+    usthadId: 'manager-naeem-saqafi',
+    isManager: true,
+  },
+  {
+    arabicName: 'الأستاذ هاشم الثقافي',
+    englishName: 'Usthad Muhammed Hashim Saqafi',
+    usthadId: 'usthad-14',
+  },
+  {
+    arabicName: 'الأستاذ شيخنا',
+    englishName: 'Shaikhuna Manhappatta Hamza Usthad',
+    usthadId: 'shaikhuna-hamza-usthad',
+    isSupremeScholar: true,
+  },
+]
+
+export const ARABIC_SENIOR_PERIOD_TIMINGS: PeriodTiming[] = [
+  { label: 'Period 1', time: '6:30 am – 7:15 am' },
+  { label: 'Period 2', time: '7:15 am – 8:00 am' },
+  { label: 'Period 3', time: '8:00 am – 8:45 am' },
+  { label: 'Period 4', time: '9:15 am – 10:00 am' },
+  { label: 'Period 5', time: '10:00 am – 10:45 am' },
+  { label: 'Period 6', time: '11:00 am – 11:45 am' },
+  { label: 'Period 7', time: '11:45 am – 12:30 pm' },
+  { label: 'Period 8', time: '1:15 pm – 2:00 pm' },
+  { label: 'Period 9', time: '2:30 pm – 3:15 pm' },
+  { label: 'Period 10', time: '3:15 pm – 4:00 pm' },
+]
+
+export const ARABIC_JUNIOR_HS_PERIOD_TIMINGS: PeriodTiming[] = [
+  { label: 'Period 1', time: '6:00 am – 7:00 am' },
+  { label: 'Period 2', time: '7:15 am – 8:00 am' },
+  { label: 'Period 3', time: '8:00 am – 8:30 am' },
+  { label: 'Period 4', time: '8:30 am – 9:10 am' },
+  { label: 'Period 5', time: '3:15 pm – 4:00 pm' },
+]
+
+export function isHsMergedSchoolClass(className: string): boolean {
+  const norm = normalizeClassName(className)
+  return norm === 'HS 2A' || norm === 'HS 2B' || norm === 'HS 1'
+}
+
+export function isJuniorSecondaryFivePeriodClass(className: string): boolean {
+  const norm = normalizeClassName(className)
+  return norm === '10th' || norm === '9th' || norm === '8th'
+}
+
+function buildIdenticalSemesterSchedule(
+  periods: PeriodTiming[],
+  slots: TimetableSlot[],
+): ClassSemesterTimetable {
+  const clonedPeriods = periods.map((p) => ({ ...p }))
+  const clonedSlots = slots.map((s) => ({
+    subject: normalizeArabicTimetableText(s.subject),
+    teacher: String(s.teacher || '').trim(),
+  }))
+  return {
+    periods: clonedPeriods,
+    semester1: clonedSlots.map((s) => ({ ...s })),
+    semester2: clonedSlots.map((s) => ({ ...s })),
+  }
+}
+
 const CLASS_SEMESTER_SCHEDULES: Record<string, ClassSemesterTimetable> = {
-  '8th': {
-    periods: [
-      { label: 'Period 1', time: '07:15 – 08:05' },
-      { label: 'Period 2', time: '08:30 – 09:20' },
-      { label: 'Period 3', time: '09:30 – 10:20' },
-      { label: 'Period 4', time: '10:35 – 11:25' },
-      { label: 'Period 5', time: '14:00 – 15:00' },
-    ],
-    semester1: [
-      { subject: 'Mizan & Sarf Foundation', teacher: 'Usthad Asif Saqafi' },
-      { subject: 'Fiqh (Mabadi al-Fiqh)', teacher: 'Usthad Alavudheen Ahsani' },
-      { subject: 'Arabic Muhadathah', teacher: 'Usthad Razaq Saqafi' },
-      { subject: 'English Foundation', teacher: 'Usthad Midhlaj Ahsani' },
-      { subject: 'Mathematics & Science', teacher: 'Usthad Hashim Saqafi' },
-    ],
-    semester2: [
-      { subject: 'Ajnas & Sarf Practice', teacher: 'Usthad Asif Saqafi' },
-      { subject: 'Aqeedah (Aqeedat al-Awam)', teacher: 'Usthad Favaz Saqafi' },
-      { subject: 'Basic Nahw (Al-Ajurrumiyyah)', teacher: 'Usthad Alavudheen Ahsani' },
-      { subject: 'Seerah & Islamic History', teacher: 'Usthad Hashim Saqafi' },
-      { subject: 'Social Studies & English', teacher: 'Usthad Midhlaj Ahsani' },
-    ],
-  },
-  '9th': {
-    periods: [
-      { label: 'Period 1', time: '07:15 – 08:05' },
-      { label: 'Period 2', time: '08:30 – 09:20' },
-      { label: 'Period 3', time: '09:30 – 10:20' },
-      { label: 'Period 4', time: '10:35 – 11:25' },
-      { label: 'Period 5', time: '14:00 – 15:00' },
-    ],
-    semester1: [
-      { subject: 'Zanjani (Ilm al-Sarf)', teacher: 'Usthad Alavudheen Ahsani' },
-      { subject: 'Nahw Mir & Tarkib', teacher: 'Usthad Razaq Saqafi' },
-      { subject: 'Fiqh (Safinat al-Najah)', teacher: 'Usthad Asif Saqafi' },
-      { subject: 'Hadith (Arba’in al-Nawawiyyah)', teacher: 'Usthad Hashim Saqafi' },
-      { subject: 'High School English & IT', teacher: 'Usthad Midhlaj Ahsani' },
-    ],
-    semester2: [
-      { subject: 'Mi’at Amil (Nahw)', teacher: 'Usthad Alavudheen Ahsani' },
-      { subject: 'Fiqh (Abi Shuja’)', teacher: 'Usthad Asif Saqafi' },
-      { subject: 'Tasawwuf (Bidayat al-Hidayah)', teacher: 'Usthad Favaz Saqafi' },
-      { subject: 'Arabic & Urdu Literature', teacher: 'Usthad Razaq Saqafi' },
-      { subject: 'High School Social Science', teacher: 'Usthad Hashim Saqafi' },
-    ],
-  },
-  '10th': {
-    periods: [
-      { label: 'Period 1', time: '07:00 – 08:00' },
-      { label: 'Period 2', time: '08:30 – 09:25' },
-      { label: 'Period 3', time: '09:35 – 10:30' },
-      { label: 'Period 4', time: '10:45 – 11:45' },
-      { label: 'Period 5', time: '14:00 – 15:10' },
-    ],
-    semester1: [
-      { subject: 'Qatr al-Nada (Nahw)', teacher: 'Usthad Razaq Saqafi' },
-      { subject: 'Fiqh (Umdat al-Salik)', teacher: 'Usthad Hashim Saqafi' },
-      { subject: 'Hadith (Riyad as-Salihin)', teacher: 'Usthad Alavudheen Ahsani' },
-      { subject: 'SSLC Core Subjects', teacher: 'Usthad Asif Saqafi' },
-      { subject: 'SSLC English & Lang.', teacher: 'Usthad Midhlaj Ahsani' },
-    ],
-    semester2: [
-      { subject: 'Sharh al-Jami / Nahw', teacher: 'Usthad Razaq Saqafi' },
-      { subject: 'Usul al-Fiqh (Al-Waraqat)', teacher: 'Usthad Favaz Saqafi' },
-      { subject: 'Tafsir Selected Surahs', teacher: 'Usthad Muhammed Musthafa Saqafi' },
-      { subject: 'SSLC Exam Intensive', teacher: 'Usthad Asif Saqafi' },
-      { subject: 'SSLC Social Science', teacher: 'Usthad Alavudheen Ahsani' },
-    ],
-  },
-  'HS 1': {
-    periods: [
-      { label: 'Period 1', time: '07:00 – 08:00' },
-      { label: 'Period 2', time: '08:30 – 09:30' },
-      { label: 'Period 3', time: '09:45 – 10:45' },
-      { label: 'Period 4', time: '11:00 – 12:00' },
-      { label: 'Period 5', time: '14:00 – 15:15' },
-    ],
-    semester1: [
-      { subject: 'Fath al-Mu’in (Ibadat)', teacher: 'Usthad Hashim Saqafi' },
-      { subject: 'Alfiyyah Ibn Malik (Part 1)', teacher: 'Usthad Favaz Saqafi' },
-      { subject: 'Hadith (Bulugh al-Maram)', teacher: 'Usthad Razaq Saqafi' },
-      { subject: 'Plus One Humanities / Hist.', teacher: 'Usthad Midhlaj Ahsani' },
-      { subject: 'Plus One English & Da’wa', teacher: 'Usthad Alavudheen Ahsani' },
-    ],
-    semester2: [
-      { subject: 'Fath al-Mu’in (Salah & Zakah)', teacher: 'Usthad Hashim Saqafi' },
-      { subject: 'Alfiyyah Ibn Malik (Part 2)', teacher: 'Usthad Favaz Saqafi' },
-      { subject: 'Mantiq (Mirqat / Sullam)', teacher: 'Usthad Muhammed Musthafa Saqafi' },
-      { subject: 'Plus One Sociology & Pol.', teacher: 'Usthad Midhlaj Ahsani' },
-      { subject: 'Arabic Rhetoric', teacher: 'Usthad Razaq Saqafi' },
-    ],
-  },
-  'HS 2A': {
-    periods: [
-      { label: 'Period 1', time: '07:00 – 08:00' },
-      { label: 'Period 2', time: '08:30 – 09:30' },
-      { label: 'Period 3', time: '09:45 – 10:45' },
-      { label: 'Period 4', time: '11:00 – 12:00' },
-      { label: 'Period 5', time: '14:00 – 15:15' },
-    ],
-    semester1: [
-      { subject: 'Fath al-Mu’in (Mu’amalat)', teacher: 'Usthad Favaz Saqafi' },
-      { subject: 'Tafsir al-Jalalayn (Part 1)', teacher: 'Usthad Muhammed Musthafa Saqafi' },
-      { subject: 'Alfiyyah Ibn Malik (Part 3)', teacher: 'Usthad Hashim Saqafi' },
-      { subject: 'Plus Two History & Econ.', teacher: 'Usthad Midhlaj Ahsani' },
-      { subject: 'Plus Two English & Research', teacher: 'Usthad Razaq Saqafi' },
-    ],
-    semester2: [
-      { subject: 'Fath al-Mu’in (Munakahat)', teacher: 'Usthad Favaz Saqafi' },
-      { subject: 'Tafsir al-Jalalayn (Part 2)', teacher: 'Usthad Muhammed Musthafa Saqafi' },
-      { subject: 'Balaghah (Mukhtasar al-Ma’ani)', teacher: 'Usthad Hafiz Fazlul Abid Naeemi' },
-      { subject: 'Plus Two Board Revision', teacher: 'Usthad Midhlaj Ahsani' },
-      { subject: 'Da’wa & Elocution Lab', teacher: 'Usthad Hashim Saqafi' },
-    ],
-  },
-  'HS 2B': {
-    periods: [
-      { label: 'Period 1', time: '07:00 – 08:00' },
-      { label: 'Period 2', time: '08:30 – 09:30' },
-      { label: 'Period 3', time: '09:45 – 10:45' },
-      { label: 'Period 4', time: '11:00 – 12:00' },
-      { label: 'Period 5', time: '14:00 – 15:15' },
-    ],
-    semester1: [
-      { subject: 'Tafsir al-Jalalayn (Part 1)', teacher: 'Usthad Midhlaj Ahsani' },
-      { subject: 'Fath al-Mu’in (Mu’amalat)', teacher: 'Usthad Favaz Saqafi' },
-      { subject: 'Hadith (Riyad as-Salihin)', teacher: 'Usthad Muhammed Musthafa Saqafi' },
-      { subject: 'Plus Two Commerce / Hist.', teacher: 'Usthad Hashim Saqafi' },
-      { subject: 'Plus Two English', teacher: 'Usthad Alavudheen Ahsani' },
-    ],
-    semester2: [
-      { subject: 'Tafsir al-Jalalayn (Part 2)', teacher: 'Usthad Midhlaj Ahsani' },
-      { subject: 'Fath al-Mu’in (Munakahat)', teacher: 'Usthad Favaz Saqafi' },
-      { subject: 'Usul al-Hadith (Nukhbat al-Fikar)', teacher: 'Usthad Muhammed Yasir Ahsani' },
-      { subject: 'Plus Two Final Revision', teacher: 'Usthad Hashim Saqafi' },
-      { subject: 'Arabic Composition', teacher: 'Usthad Razaq Saqafi' },
-    ],
-  },
-  'BS 1': {
-    periods: [
-      { label: 'Period 1', time: '6:30 AM – 7:15 AM' },
-      { label: 'Period 2', time: '7:15 AM – 8:00 AM' },
-      { label: 'Period 3', time: '8:00 AM – 8:45 AM' },
-      { label: 'Period 4', time: '9:15 AM – 10:00 AM' },
-      { label: 'Period 5', time: '10:00 AM – 10:45 AM' },
-      { label: 'Period 6', time: '11:00 AM – 11:45 AM' },
-      { label: 'Period 7', time: '11:45 AM – 12:30 PM' },
-    ],
-    semester1: [
-      { subject: 'Mishkathul Maswabeeh', teacher: 'Usthad Musthafa Saqafi' },
-      { subject: "Insha'u", teacher: 'Usthad Yasir Ahsani' },
-      { subject: 'Fathhul Mueen', teacher: 'Usthad Hafiz Fazl Naeemi' },
-      { subject: 'Alfiya Ibn Malik', teacher: 'Usthad Midhlaj Ahsani' },
-      { subject: 'No One', teacher: 'No One' },
-      { subject: 'Jouharathu Thouheed', teacher: 'Usthad Midhlaj Ahsani' },
-      { subject: 'Refreshment', teacher: 'Refreshment' },
-    ],
-    semester2: [
-      { subject: 'Mishkathul Maswabeeh', teacher: 'Usthad Musthafa Saqafi' },
-      { subject: "Insha'u", teacher: 'Usthad Yasir Ahsani' },
-      { subject: 'Fathhul Mueen', teacher: 'Usthad Hafiz Fazl Naeemi' },
-      { subject: 'Alfiya Ibn Malik', teacher: 'Usthad Midhlaj Ahsani' },
-      { subject: 'No One', teacher: 'No One' },
-      { subject: 'Jouharathu Thouheed', teacher: 'Usthad Midhlaj Ahsani' },
-      { subject: 'Refreshment', teacher: 'Refreshment' },
-    ],
-  },
-  'BS 2': {
-    periods: [
-      { label: 'Period 1', time: '6:30 AM – 7:15 AM' },
-      { label: 'Period 2', time: '7:15 AM – 8:00 AM' },
-      { label: 'Period 3', time: '8:00 AM – 8:45 AM' },
-      { label: 'Period 4', time: '9:15 AM – 10:00 AM' },
-      { label: 'Period 5', time: '10:00 AM – 10:45 AM' },
-      { label: 'Period 6', time: '11:00 AM – 11:45 AM' },
-      { label: 'Period 7', time: '11:45 AM – 12:30 PM' },
-      { label: 'Period 8', time: '1:15 PM – 2:00 PM' },
-    ],
-    semester1: [
-      { subject: "Jam'ul Javamiu", teacher: 'Usthad Midhlaj Ahsani' },
-      { subject: 'Mishkathul Maswabeeh', teacher: 'Usthad Abdu Razaq Saqafi' },
-      { subject: 'Fathhul Mueen', teacher: 'Usthad Yasir Ahsani' },
-      { subject: 'Thafseerul Jalalain', teacher: 'Usthad Yasir Ahsani' },
-      { subject: 'Mukhthasarul Maani', teacher: 'Usthad Musthafa Saqafi' },
-      { subject: 'Alfiya Ibn Malik', teacher: 'Usthad Abdu Razaq Saqafi' },
-      { subject: 'Thuhfathul Ikhvan', teacher: 'Usthad Abdul Haseeb Saqafi' },
-      { subject: 'Sharahu Thahdeeb', teacher: 'Usthad Hafiz Fazl Naeemi' },
-    ],
-    semester2: [
-      { subject: "Jam'ul Javamiu", teacher: 'Usthad Midhlaj Ahsani' },
-      { subject: 'Mishkathul Maswabeeh', teacher: 'Usthad Abdu Razaq Saqafi' },
-      { subject: 'Fathhul Mueen', teacher: 'Usthad Yasir Ahsani' },
-      { subject: 'Thafseerul Jalalain', teacher: 'Usthad Yasir Ahsani' },
-      { subject: 'Mukhthasarul Maani', teacher: 'Usthad Musthafa Saqafi' },
-      { subject: 'Alfiya Ibn Malik', teacher: 'Usthad Abdu Razaq Saqafi' },
-      { subject: 'Thuhfathul Ikhvan', teacher: 'Usthad Abdul Haseeb Saqafi' },
-      { subject: 'Sharahu Thahdeeb', teacher: 'Usthad Hafiz Fazl Naeemi' },
-    ],
-  },
-  'BS 3': {
-    periods: [
-      { label: 'Period 1', time: '6:30 AM – 7:15 AM' },
-      { label: 'Period 2', time: '7:15 AM – 8:00 AM' },
-      { label: 'Period 3', time: '8:00 AM – 8:45 AM' },
-      { label: 'Period 4', time: '9:15 AM – 10:00 AM' },
-      { label: 'Period 5', time: '10:00 AM – 10:45 AM' },
-      { label: 'Period 6', time: '11:00 AM – 11:45 AM' },
-      { label: 'Period 7', time: '11:45 AM – 12:30 PM' },
-      { label: 'Period 8', time: '1:15 PM – 2:00 PM' },
-    ],
-    semester1: [
-      { subject: "Jam'ul Javamiu", teacher: 'Usthad Midhlaj Ahsani' },
-      { subject: 'Mishkathul Maswabeeh', teacher: 'Usthad Abdu Razaq Saqafi' },
-      { subject: 'Al Mahalli', teacher: 'Usthad Musthafa Saqafi' },
-      { subject: 'Thafseerul Jalalain', teacher: 'Usthad Hafiz Fazl Naeemi' },
-      { subject: 'Mukhthasarul Maani', teacher: 'Usthad Musthafa Saqafi' },
-      { subject: 'Fathhul Mueen', teacher: 'Usthad Yasir Ahsani' },
-      { subject: 'Thuhfathul Ikhvan', teacher: 'Usthad Abdul Haseeb Saqafi' },
-      { subject: 'Refreshment', teacher: 'Refreshment' },
-    ],
-    semester2: [
-      { subject: "Jam'ul Javamiu", teacher: 'Usthad Midhlaj Ahsani' },
-      { subject: 'Mishkathul Maswabeeh', teacher: 'Usthad Abdu Razaq Saqafi' },
-      { subject: 'Al Mahalli', teacher: 'Usthad Musthafa Saqafi' },
-      { subject: 'Thafseerul Jalalain', teacher: 'Usthad Hafiz Fazl Naeemi' },
-      { subject: 'Mukhthasarul Maani', teacher: 'Usthad Musthafa Saqafi' },
-      { subject: 'Fathhul Mueen', teacher: 'Usthad Yasir Ahsani' },
-      { subject: 'Thuhfathul Ikhvan', teacher: 'Usthad Abdul Haseeb Saqafi' },
-      { subject: 'Refreshment', teacher: 'Refreshment' },
-    ],
-  },
-  'BS 4': {
-    periods: [
-      { label: 'Period 1', time: '6:30 AM – 7:15 AM' },
-      { label: 'Period 2', time: '7:15 AM – 8:00 AM' },
-      { label: 'Period 3', time: '8:00 AM – 8:45 AM' },
-      { label: 'Period 4', time: '9:15 AM – 10:00 AM' },
-      { label: 'Period 5', time: '10:00 AM – 10:45 AM' },
-      { label: 'Period 6', time: '11:00 AM – 11:45 AM' },
-      { label: 'Period 7', time: '11:45 AM – 12:30 PM' },
-      { label: 'Period 8', time: '3:15 PM – 4:00 PM' },
-    ],
-    semester1: [
-      { subject: 'Al Bahs', teacher: 'Usthad Abdul Haseeb Saqafi' },
-      { subject: 'Mishkathul Maswabeeh', teacher: 'Usthad Musthafa Saqafi' },
-      { subject: 'Al Mahalli', teacher: 'Usthad Midhlaj Ahsani' },
-      { subject: 'Thafseerul Jalalain', teacher: 'Usthad Hafiz Fazl Naeemi' },
-      { subject: 'Al Khilafathul Amaviyyah', teacher: 'Usthad Abdu Razaq Saqafi' },
-      { subject: "Jam'ul Javamiu", teacher: 'Usthad Shaikhuna' },
-      { subject: 'Refreshment', teacher: 'Refreshment' },
-      { subject: 'Minhajusswageer', teacher: 'Usthad Yasir Ahsani' },
-    ],
-    semester2: [
-      { subject: 'Al Bahs', teacher: 'Usthad Abdul Haseeb Saqafi' },
-      { subject: 'Mishkathul Maswabeeh', teacher: 'Usthad Musthafa Saqafi' },
-      { subject: 'Al Mahalli', teacher: 'Usthad Midhlaj Ahsani' },
-      { subject: 'Thafseerul Jalalain', teacher: 'Usthad Hafiz Fazl Naeemi' },
-      { subject: 'Al Khilafathul Amaviyyah', teacher: 'Usthad Abdu Razaq Saqafi' },
-      { subject: "Jam'ul Javamiu", teacher: 'Usthad Shaikhuna' },
-      { subject: 'Refreshment', teacher: 'Refreshment' },
-      { subject: 'Minhajusswageer', teacher: 'Usthad Yasir Ahsani' },
-    ],
-  },
-  'BS 5': {
-    periods: [
-      { label: 'Period 1', time: '6:30 AM – 7:15 AM' },
-      { label: 'Period 2', time: '7:15 AM – 8:00 AM' },
-      { label: 'Period 3', time: '8:00 AM – 8:45 AM' },
-      { label: 'Period 4', time: '9:15 AM – 10:00 AM' },
-      { label: 'Period 5', time: '10:00 AM – 10:45 AM' },
-      { label: 'Period 6', time: '11:00 AM – 11:45 AM' },
-      { label: 'Period 7', time: '11:45 AM – 12:30 PM' },
-      { label: 'Period 8', time: '1:30 PM – 2:15 PM' },
-      { label: 'Period 9', time: '2:30 PM – 3:15 PM' },
-      { label: 'Period 10', time: '3:15 PM – 4:00 PM' },
-    ],
-    semester1: [
-      { subject: 'Al Bukhari', teacher: 'Usthad Shaikhuna' },
-      { subject: 'No One', teacher: 'No One' },
-      { subject: "Jam'ul Javamiu", teacher: 'Usthad Abdu Razaq Saqafi' },
-      { subject: 'Sharahul Aqaid', teacher: 'Usthad Shaikhuna' },
-      { subject: 'Mulla Hasan', teacher: 'Usthad Hafiz Fazl Naeemi' },
-      { subject: 'Refreshment', teacher: 'Refreshment' },
-      { subject: 'Al Mahalli', teacher: 'Usthad Musthafa Saqafi' },
-      { subject: 'Al Mahalli', teacher: 'Usthad Midhlaj Ahsani' },
-      { subject: 'Thafseerul Baillavi', teacher: 'Usthad Shaikhuna' },
-      { subject: "Jam'ul Javamiu", teacher: 'Usthad Musthafa Saqafi' },
-    ],
-    semester2: [
-      { subject: 'Al Bukhari', teacher: 'Usthad Shaikhuna' },
-      { subject: 'No One', teacher: 'No One' },
-      { subject: "Jam'ul Javamiu", teacher: 'Usthad Abdu Razaq Saqafi' },
-      { subject: 'Sharahul Aqaid', teacher: 'Usthad Shaikhuna' },
-      { subject: 'Mulla Hasan', teacher: 'Usthad Hafiz Fazl Naeemi' },
-      { subject: 'Refreshment', teacher: 'Refreshment' },
-      { subject: 'Al Mahalli', teacher: 'Usthad Musthafa Saqafi' },
-      { subject: 'Al Mahalli', teacher: 'Usthad Midhlaj Ahsani' },
-      { subject: 'Thafseerul Baillavi', teacher: 'Usthad Shaikhuna' },
-      { subject: "Jam'ul Javamiu", teacher: 'Usthad Musthafa Saqafi' },
-    ],
-  },
+  'BS 5': buildIdenticalSemesterSchedule(ARABIC_SENIOR_PERIOD_TIMINGS, [
+    { subject: 'البخاري', teacher: 'الأستاذ شيخنا' },
+    { subject: '', teacher: '' },
+    { subject: 'الأبواب المختارة من المحلي', teacher: 'الأستاذ مدلاج الأحسني' },
+    { subject: 'شرح العقائد', teacher: 'الأستاذ شيخنا' },
+    { subject: 'البخاري', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
+    { subject: 'أوقليدس', teacher: 'الأستاذ مدلاج الأحسني' },
+    { subject: '', teacher: '' },
+    { subject: 'جمع الجوامع', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
+    { subject: 'المحلي', teacher: 'الأستاذ مصطفى الثقافي' },
+    { subject: 'البيضاوي', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
+  ]),
+  'BS 4': buildIdenticalSemesterSchedule(ARABIC_SENIOR_PERIOD_TIMINGS, [
+    { subject: 'المحلي', teacher: 'الأستاذ مدلاج الأحسني' },
+    { subject: 'جمع الجوامع', teacher: 'الأستاذ شيخنا' },
+    { subject: 'مختصر المعاني', teacher: 'الأستاذ ياسر الأحسني' },
+    { subject: 'مشكاة المصابيح', teacher: 'الأستاذ مصطفى الثقافي' },
+    { subject: 'الخلافة الراشدة', teacher: 'الأستاذ عبد الرزاق الثقافي' },
+    { subject: 'اللغة الأردية', teacher: 'الأستاذ إسماعيل العدني' },
+    { subject: 'تفسير الجلالين', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
+    { subject: 'الرشيدية', teacher: 'الأستاذ مدلاج الأحسني' },
+    { subject: '', teacher: '' },
+    { subject: '', teacher: '' },
+  ]),
+  'BS 3': buildIdenticalSemesterSchedule(ARABIC_SENIOR_PERIOD_TIMINGS, [
+    { subject: 'المنهاج الصغير', teacher: 'الأستاذ ياسر الأحسني' },
+    { subject: 'مشكاة المصابيح', teacher: 'الأستاذ عبد الرزاق الثقافي' },
+    { subject: 'المحلي', teacher: 'الأستاذ مصطفى الثقافي' },
+    { subject: 'وقت الإستحمام والغسيل', teacher: '' },
+    { subject: 'مختصر المعاني', teacher: 'الأستاذ مصطفى الثقافي' },
+    { subject: 'اللغة الأردية', teacher: 'الأستاذ إسماعيل العدني' },
+    { subject: 'تفسير الجلالين', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
+    { subject: 'فتح المعين', teacher: 'الأستاذ ياسر الأحسني' },
+    { subject: '', teacher: '' },
+    { subject: '', teacher: '' },
+  ]),
+  'BS 2': buildIdenticalSemesterSchedule(ARABIC_SENIOR_PERIOD_TIMINGS, [
+    { subject: 'المنهاج الصغير', teacher: 'الأستاذ ياسر الأحسني' },
+    { subject: 'مشكاة المصابيح', teacher: 'الأستاذ عبد الرزاق الثقافي' },
+    { subject: 'ألفية ابن مالك', teacher: 'الأستاذ عبد الرزاق الثقافي' },
+    { subject: 'تفسير الجلالين', teacher: 'الأستاذ إسماعيل العدني' },
+    { subject: 'مختصر المعاني', teacher: 'الأستاذ مصطفى الثقافي' },
+    { subject: 'فتح المعين', teacher: 'الأستاذ ياسر الأحسني' },
+    { subject: 'وقت الإستحمام والغسيل', teacher: '' },
+    { subject: 'شرح التهذيب', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
+    { subject: '', teacher: '' },
+    { subject: '', teacher: '' },
+  ]),
+  'BS 1': buildIdenticalSemesterSchedule(ARABIC_SENIOR_PERIOD_TIMINGS, [
+    { subject: 'مشكاة المصابيح', teacher: 'الأستاذ مصطفى الثقافي' },
+    { subject: 'الإنشاء', teacher: 'الأستاذ ياسر الأحسني' },
+    { subject: 'المدخل', teacher: 'الأستاذ إسماعيل العدني' },
+    { subject: 'فتح المعين', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
+    { subject: 'ألفية ابن مالك', teacher: 'الأستاذ مدلاج الأحسني' },
+    { subject: 'وقت الإستحمام والغسيل', teacher: '' },
+    { subject: 'اللغة الأردية', teacher: 'الأستاذ إسماعيل العدني' },
+    { subject: '', teacher: '' },
+    { subject: '', teacher: '' },
+    { subject: '', teacher: '' },
+  ]),
+  'HS 2A': buildIdenticalSemesterSchedule(ARABIC_SENIOR_PERIOD_TIMINGS, [
+    { subject: 'SCHOOL CLASSES', teacher: '' },
+    { subject: 'SCHOOL CLASSES', teacher: '' },
+    { subject: 'SCHOOL CLASSES', teacher: '' },
+    { subject: 'SCHOOL CLASSES', teacher: '' },
+    { subject: 'SCHOOL CLASSES', teacher: '' },
+    { subject: 'ألفية ابن مالك', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
+    { subject: 'المدخل', teacher: 'الأستاذ علاء الدين الأحسني' },
+    { subject: 'فتح المعين', teacher: 'الأستاذ مصطفى الثقافي' },
+    { subject: 'مشكاة المصابيح', teacher: 'الأستاذ عبد الرزاق الثقافي' },
+    { subject: 'وقت الإستحمام أو قواعد الإملاء', teacher: 'الأستاذ مدلاج الأحسني' },
+  ]),
+  'HS 2B': buildIdenticalSemesterSchedule(ARABIC_SENIOR_PERIOD_TIMINGS, [
+    { subject: 'SCHOOL CLASSES', teacher: '' },
+    { subject: 'SCHOOL CLASSES', teacher: '' },
+    { subject: 'SCHOOL CLASSES', teacher: '' },
+    { subject: 'SCHOOL CLASSES', teacher: '' },
+    { subject: 'SCHOOL CLASSES', teacher: '' },
+    { subject: 'وقت الإستحمام والغسيل', teacher: '' },
+    { subject: 'قطر الندى', teacher: 'الأستاذ مصطفى الثقافي' },
+    { subject: 'خلاصة الفقه الإسلامية', teacher: 'الأستاذ عبد الرزاق الثقافي' },
+    { subject: 'رياض الصالحين', teacher: 'الأستاذ مصطفى الثقافي' },
+    { subject: 'اقرأ', teacher: 'الأستاذ ياسر الأحسني' },
+  ]),
+  'HS 1': buildIdenticalSemesterSchedule(ARABIC_SENIOR_PERIOD_TIMINGS, [
+    { subject: 'SCHOOL CLASSES', teacher: '' },
+    { subject: 'SCHOOL CLASSES', teacher: '' },
+    { subject: 'SCHOOL CLASSES', teacher: '' },
+    { subject: 'SCHOOL CLASSES', teacher: '' },
+    { subject: 'SCHOOL CLASSES', teacher: '' },
+    { subject: 'قطر الندى', teacher: 'الأستاذ مصطفى الثقافي' },
+    { subject: 'خلاصة الفقه', teacher: 'الأستاذ عبد الرزاق الثقافي' },
+    { subject: 'سلسلة اللغة العربية', teacher: 'الأستاذ إسماعيل العدني' },
+    { subject: 'رياض الصالحين', teacher: 'الأستاذ مصطفى الثقافي' },
+    { subject: 'وقت الإستحمام والغسيل', teacher: '' },
+  ]),
+  '10th': buildIdenticalSemesterSchedule(ARABIC_JUNIOR_HS_PERIOD_TIMINGS, [
+    { subject: 'كتاب النحو', teacher: 'الأستاذ عبد الرزاق الثقافي' },
+    { subject: 'خلاصة الفقه الإسلامية', teacher: 'الأستاذ فواز الثقافي' },
+    { subject: 'الرياضة', teacher: '' },
+    { subject: 'الإستحمام والغسيل والفطور', teacher: '' },
+    { subject: 'الصرف', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
+  ]),
+  '9th': buildIdenticalSemesterSchedule(ARABIC_JUNIOR_HS_PERIOD_TIMINGS, [
+    { subject: 'خلاصة الفقه الإسلامية', teacher: 'الأستاذ فواز الثقافي' },
+    { subject: 'الرياضة', teacher: '' },
+    { subject: 'الإستحمام والغسيل والفطور', teacher: '' },
+    { subject: 'الصرف', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
+    { subject: 'كتاب النحو', teacher: 'الأستاذ مدلاج الأحسني' },
+  ]),
+  '8th': buildIdenticalSemesterSchedule(ARABIC_JUNIOR_HS_PERIOD_TIMINGS, [
+    { subject: 'الرياضة والإستحمام', teacher: '' },
+    { subject: 'الصرف', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
+    { subject: 'الفطور', teacher: '' },
+    { subject: 'خلاصة الفقه الإسلامية', teacher: 'الأستاذ هاشم الثقافي' },
+    { subject: 'كتاب النحو', teacher: 'الأستاذ عبد الرزاق الثقافي' },
+  ]),
 }
 
 export function getClassSemesterTimetableByClassName(className: string): ClassSemesterTimetable {
@@ -1178,29 +1145,48 @@ export const SHAIKHUNA_HAMZA_USTHAD: SupremeScholarProfile = {
 
 export type InstitutionManagerProfile = {
   id: string
+  staffId: string
+  defaultPassword: string
   name: string
+  arabicName: string
   designation: string
   roleSummary: string
   isClassUsthad: false
-  takesClasses: false
-  hasLoginId: false
+  takesClasses: true
+  hasLoginId: true
 }
 
 /**
  * Institution Manager at ICS Academy Manhappatta:
- * Usthad Muhammed Naeem Saqafi (Manager)
- * - Runs and manages the institution.
- * - Never a Class Usthad, does NOT take classes in any batch, and does NOT require a Login ID.
+ * الأستاذ نعيم الثقافي (Usthad Muhammed Naeem Saqafi — Manager)
+ * - Runs and oversees the institution via the Institution Portal (read-only oversight + Principal & Staff Secretary appointment).
+ * - Also appears in the Arabic Timetable Usthad dropdown as الأستاذ نعيم الثقافي.
  */
 export const ACADEMY_MANAGER: InstitutionManagerProfile = {
   id: 'manager-naeem-saqafi',
+  staffId: 'MGR-001',
+  defaultPassword: 'ICS@Naeem2026',
   name: 'Usthad Muhammed Naeem Saqafi',
+  arabicName: 'الأستاذ نعيم الثقافي',
   designation: 'Manager • ICS Academy & Da’wa College Manhappatta',
   roleSummary:
-    'Institution Manager overseeing administration and operations at ICS Academy & Da’wa College Manhappatta.',
+    'Institution Manager overseeing administration, Principal & Staff Secretary governance at ICS Academy & Da’wa College Manhappatta.',
   isClassUsthad: false,
-  takesClasses: false,
-  hasLoginId: false,
+  takesClasses: true,
+  hasLoginId: true,
+}
+
+export function authenticateInstitutionManager(
+  identifier: string,
+  password: string,
+): InstitutionManagerProfile | undefined {
+  const cleanedId = normalizeAdmissionKey(identifier)
+  const cleanPwd = String(password || '').trim()
+  if (!cleanedId || !cleanPwd) return undefined
+  const validIds = new Set(['MGR001', 'MGR1', 'INST001', 'INST1', 'MANAGER', 'INSTITUTION'])
+  if (!validIds.has(cleanedId)) return undefined
+  if (cleanPwd !== ACADEMY_MANAGER.defaultPassword) return undefined
+  return ACADEMY_MANAGER
 }
 
 export type ClassUsthad = {
@@ -1441,13 +1427,40 @@ export type UsthadScheduledPeriodSlot = {
 export function isNonTeachingTimetableSlot(
   slot?: { subject?: string; teacher?: string } | null,
 ): boolean {
-  if (!slot) return false
-  const subj = String(slot.subject || '').trim().toLowerCase()
-  const teach = String(slot.teacher || '').trim().toLowerCase()
+  if (!slot) return true
+  const subjRaw = normalizeArabicTimetableText(slot.subject)
+  const teachRaw = String(slot.teacher || '').trim()
+  const subj = subjRaw.toLowerCase()
+  const teach = teachRaw.toLowerCase()
+  if (!subj) return true
+  if (subj === 'school classes' || subj.startsWith('school classes')) return true
+
   const nonTeachingKeywords = ['refreshment', 'no one', 'break', 'free period']
-  return nonTeachingKeywords.some(
-    (kw) => subj === kw || teach === kw || subj.startsWith(`${kw} `) || teach.startsWith(`${kw} `),
-  )
+  if (
+    nonTeachingKeywords.some(
+      (kw) => subj === kw || teach === kw || subj.startsWith(`${kw} `) || teach.startsWith(`${kw} `),
+    )
+  ) {
+    return true
+  }
+
+  // Arabic routine / break periods (no teacher assigned)
+  const arabicRoutineExact = [
+    'وقت الإستحمام',
+    'وقت الإستحمام والغسيل',
+    'الرياضة والإستحمام',
+    'الإستحمام والغسيل والفطور',
+    'الرياضة',
+    'الفطور',
+  ]
+  const subjStrippedDiacritics = subjRaw.replace(/[\u064B-\u065F\u0670]/g, '').trim()
+  if (!teachRaw && arabicRoutineExact.includes(subjStrippedDiacritics)) {
+    return true
+  }
+  if (!teachRaw && (subjStrippedDiacritics.includes('الإستحمام') || subjStrippedDiacritics.includes('الفطور'))) {
+    return true
+  }
+  return false
 }
 
 export function parseTimetableStartMinutes(timeRange: string): number {
@@ -1484,12 +1497,50 @@ function extractPersonalUsthadTokens(raw: string): string[] {
     .filter((w) => w.length >= 3)
 }
 
+function normalizeArabicUsthadKey(raw: string): string {
+  return String(raw || '')
+    .replace(/[\u064B-\u065F\u0670]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/الاستاذ|استاذ/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+const ARABIC_USTHAD_TO_ID_MAP: Array<{ keywords: string[]; usthadId: string }> = [
+  { keywords: ['ياسر'], usthadId: 'usthad-07' },
+  { keywords: ['فضل العابد', 'فضل'], usthadId: 'usthad-05' },
+  { keywords: ['مصطفي', 'مصطفى'], usthadId: 'usthad-11' },
+  { keywords: ['مدلاج'], usthadId: 'usthad-13' },
+  { keywords: ['عبد الرزاق', 'الرزاق', 'رزاق'], usthadId: 'usthad-06' },
+  { keywords: ['فواز'], usthadId: 'usthad-12' },
+  { keywords: ['عاصف'], usthadId: 'usthad-09' },
+  { keywords: ['عبد الحسيب', 'الحسيب', 'حسيب'], usthadId: 'usthad-15' },
+  { keywords: ['علاء الدين', 'علاء'], usthadId: 'usthad-08' },
+  { keywords: ['هاشم'], usthadId: 'usthad-14' },
+  { keywords: ['نعيم'], usthadId: 'manager-naeem-saqafi' },
+]
+
+export function matchArabicTeacherToUsthadId(teacherName: string): string | undefined {
+  const normAr = normalizeArabicUsthadKey(teacherName)
+  if (!normAr) return undefined
+  if (normAr.includes('شيخنا')) return 'shaikhuna-hamza-usthad'
+  for (const entry of ARABIC_USTHAD_TO_ID_MAP) {
+    if (entry.keywords.some((kw) => normAr.includes(normalizeArabicUsthadKey(kw)))) {
+      return entry.usthadId
+    }
+  }
+  return undefined
+}
+
 export function doesUsthadMatchTeacherName(
   usthad: Pick<ClassUsthad, 'id' | 'staffId' | 'name' | 'shortName'>,
   teacherName: string,
 ): boolean {
   if (!usthad || !teacherName) return false
-  const rawLower = String(teacherName).trim().toLowerCase()
+  const rawTrimmed = String(teacherName).trim()
+  const rawLower = rawTrimmed.toLowerCase()
   if (
     !rawLower ||
     rawLower === 'no one' ||
@@ -1497,8 +1548,19 @@ export function doesUsthadMatchTeacherName(
     rawLower === 'break' ||
     rawLower === '—' ||
     rawLower.includes('shaikhuna') ||
-    rawLower.includes('shakhuna')
+    rawLower.includes('shakhuna') ||
+    rawTrimmed.includes('شيخنا')
   ) {
+    return false
+  }
+
+  // Arabic Usthad name match (used inside Arabic timetables)
+  if (/[\u0600-\u06FF]/.test(rawTrimmed)) {
+    const matchedArabicId = matchArabicTeacherToUsthadId(rawTrimmed)
+    if (matchedArabicId) {
+      const canonicalUsthadId = getCanonicalUsthadId(usthad.id)
+      return canonicalUsthadId === matchedArabicId || usthad.id === matchedArabicId
+    }
     return false
   }
 
@@ -2724,6 +2786,11 @@ export const ACADEMY_PRINCIPAL: PrincipalProfile = {
 export function findPrincipalByIdentifier(identifier: string): PrincipalProfile | undefined {
   const cleaned = normalizeAdmissionKey(identifier)
   if (!cleaned) return undefined
+  const activePrincipalStaffKey = normalizeAdmissionKey(ACADEMY_PRINCIPAL.usthadStaffId || 'UST-07')
+  const activePrincipalTokens = extractPersonalUsthadTokens(ACADEMY_PRINCIPAL.name)
+  const matchesActivePrincipalName = activePrincipalTokens.some(
+    (tok) => tok.length >= 4 && cleaned.includes(tok.toUpperCase()),
+  )
   if (
     cleaned === 'ADM001' ||
     cleaned === 'ADM1' ||
@@ -2732,8 +2799,8 @@ export function findPrincipalByIdentifier(identifier: string): PrincipalProfile 
     cleaned === 'ICSADMIN' ||
     cleaned === 'ADMIN' ||
     cleaned === 'PRN001' ||
-    cleaned === 'UST07' ||
-    cleaned.includes('YASIR') ||
+    cleaned === activePrincipalStaffKey ||
+    matchesActivePrincipalName ||
     cleaned.startsWith('ADM') ||
     cleaned.startsWith('PRN')
   ) {
@@ -3061,6 +3128,19 @@ export function getCurrentSessionIdentity(): {
     }
 
     const rawRole = window.localStorage.getItem('authRole') || 'student'
+    if (rawRole === 'institution') {
+      return {
+        isAuthenticated: true,
+        hasDeviceIdentity: true,
+        role: 'principal' as const,
+        actorId: ACADEMY_MANAGER.id,
+        actorName: ACADEMY_MANAGER.name,
+        className: 'Institution',
+        assignedClasses: [...ALL_ACADEMY_CLASS_NAMES],
+        isStaff: true,
+        isPrincipal: true,
+      }
+    }
     if (rawRole === 'principal') {
       const identity = {
         role: 'principal' as const,
@@ -3481,8 +3561,15 @@ export type AcademyAdminConfig = {
   /** Maps className -> ClassSemesterTimetable */
   timetableOverrides?: Record<string, ClassSemesterTimetable>
   bsTimetableVersion?: number
+  arabicTimetableVersion?: number
   semesterSyncVersion?: number
+  /** Appointed by Manager (Institution Portal): Usthad ID serving as active Principal */
+  principalUsthadId?: string
+  /** Appointed by Manager (Institution Portal): Usthad ID serving as Staff Secretary */
+  staffSecretaryUsthadId?: string
 }
+
+export let ACTIVE_STAFF_SECRETARY_USTHAD_ID = ''
 
 export const ACADEMY_ADMIN_CONFIG_STORAGE_KEY = 'ics_academy_admin_config_v1'
 
@@ -3735,11 +3822,51 @@ export function applyAcademyAdminConfig(config: AcademyAdminConfig): void {
     }),
   ]
 
-  const principalSyncedAvatar =
-    SYNCED_PROFILE_PHOTOS[ACADEMY_PRINCIPAL.usthadId] ||
-    SYNCED_PROFILE_PHOTOS[ACADEMY_PRINCIPAL.id] ||
-    usthadEdits[ACADEMY_PRINCIPAL.usthadId]?.avatarUrl
-  if (principalSyncedAvatar) {
+  // Apply Manager-appointed Principal & Staff Secretary dynamically
+  const targetPrincipalId = getCanonicalUsthadId(config.principalUsthadId || 'usthad-07')
+  ACTIVE_STAFF_SECRETARY_USTHAD_ID = config.staffSecretaryUsthadId
+    ? getCanonicalUsthadId(config.staffSecretaryUsthadId)
+    : ''
+
+  for (const u of basePlusAddedUsthads) {
+    const isNowPrincipal = getCanonicalUsthadId(u.id) === targetPrincipalId
+    u.isPrincipalRole = isNowPrincipal
+    if (isNowPrincipal) {
+      u.institutionalRole = 'Principal'
+      if (!u.designation.toLowerCase().includes('principal')) {
+        u.designation = 'Principal & Class Usthad'
+      }
+    } else if (u.institutionalRole === 'Principal') {
+      u.institutionalRole = 'Class Usthad'
+      if (u.designation === 'Principal & Class Usthad') {
+        u.designation = 'Class Usthad'
+      }
+    }
+  }
+
+  const appointedPrincipalUsthad =
+    basePlusAddedUsthads.find((u) => getCanonicalUsthadId(u.id) === targetPrincipalId) ||
+    basePlusAddedUsthads[0]
+
+  if (appointedPrincipalUsthad) {
+    const canonicalPrinId = getCanonicalUsthadId(appointedPrincipalUsthad.id)
+    ACADEMY_PRINCIPAL.usthadId = canonicalPrinId
+    ACADEMY_PRINCIPAL.usthadStaffId = appointedPrincipalUsthad.staffId
+    ACADEMY_PRINCIPAL.name = appointedPrincipalUsthad.name
+    ACADEMY_PRINCIPAL.shortName = appointedPrincipalUsthad.shortName
+    const prinClasses =
+      appointedPrincipalUsthad.teachingBatches && appointedPrincipalUsthad.teachingBatches.length > 0
+        ? [...appointedPrincipalUsthad.teachingBatches]
+        : [appointedPrincipalUsthad.className]
+    ACADEMY_PRINCIPAL.assignedClassName = prinClasses[0] || appointedPrincipalUsthad.className
+    ACADEMY_PRINCIPAL.assignedClasses = prinClasses
+    ACADEMY_PRINCIPAL.assignedClassesLabel = prinClasses.join(' & ')
+    ACADEMY_PRINCIPAL.assignedBatch = appointedPrincipalUsthad.batch
+    const principalSyncedAvatar =
+      SYNCED_PROFILE_PHOTOS[canonicalPrinId] ||
+      SYNCED_PROFILE_PHOTOS[ACADEMY_PRINCIPAL.id] ||
+      usthadEdits[canonicalPrinId]?.avatarUrl ||
+      appointedPrincipalUsthad.avatarUrl
     ACADEMY_PRINCIPAL.avatarUrl = principalSyncedAvatar
   }
 
@@ -3861,22 +3988,29 @@ export function applyAcademyAdminConfig(config: AcademyAdminConfig): void {
 
   CLASS_LEADERS.splice(0, CLASS_LEADERS.length, ...nextLeaders)
 
-  // 5. Rebuild CLASS_SEMESTER_SCHEDULES in-place
+  // 5. Rebuild CLASS_SEMESTER_SCHEDULES in-place (reset legacy pre-Arabic overrides automatically)
   const ttOverrides = config.timetableOverrides ?? {}
-  const isLegacyBsVersion = (config.bsTimetableVersion ?? 0) < 2
-  const bsDegreeClasses = new Set(['BS 1', 'BS 2', 'BS 3', 'BS 4', 'BS 5'])
+  const isModernArabicTimetable = (config.arabicTimetableVersion ?? 0) >= 3
   for (const clsName of Object.keys(BASE_TIMETABLES_SNAPSHOT)) {
-    const customTt =
-      isLegacyBsVersion && bsDegreeClasses.has(clsName) ? undefined : ttOverrides[clsName]
+    const customTt = isModernArabicTimetable ? ttOverrides[clsName] : undefined
     if (
       customTt &&
       Array.isArray(customTt.periods) &&
       Array.isArray(customTt.semester1) &&
       Array.isArray(customTt.semester2)
     ) {
-      CLASS_SEMESTER_SCHEDULES[clsName] = JSON.parse(
-        JSON.stringify(customTt),
-      ) as ClassSemesterTimetable
+      const normalizedCustom: ClassSemesterTimetable = {
+        periods: customTt.periods.map((p) => ({ ...p })),
+        semester1: customTt.semester1.map((s) => ({
+          subject: normalizeArabicTimetableText(s.subject),
+          teacher: String(s.teacher || '').trim(),
+        })),
+        semester2: customTt.semester2.map((s) => ({
+          subject: normalizeArabicTimetableText(s.subject),
+          teacher: String(s.teacher || '').trim(),
+        })),
+      }
+      CLASS_SEMESTER_SCHEDULES[clsName] = normalizedCustom
     } else {
       CLASS_SEMESTER_SCHEDULES[clsName] = JSON.parse(
         JSON.stringify(BASE_TIMETABLES_SNAPSHOT[clsName]),
@@ -4296,27 +4430,44 @@ export function saveClassTimetableByPrincipal(
 ): void {
   const current = loadAcademyAdminConfig()
   const normClass = normalizeClassName(className)
+  const sanitizedTimetable: ClassSemesterTimetable = {
+    periods: timetable.periods.map((p, idx) => ({
+      label: p.label?.trim() || `Period ${idx + 1}`,
+      time: String(p.time || '').trim(),
+    })),
+    semester1: timetable.semester1.map((s) => ({
+      subject: normalizeArabicTimetableText(s.subject),
+      teacher: String(s.teacher || '').trim(),
+    })),
+    semester2: timetable.semester2.map((s) => ({
+      subject: normalizeArabicTimetableText(s.subject),
+      teacher: String(s.teacher || '').trim(),
+    })),
+  }
   const existingTt = getClassSemesterTimetableByClassName(normClass)
   if (
-    JSON.stringify(existingTt) === JSON.stringify(timetable) &&
+    JSON.stringify(existingTt) === JSON.stringify(sanitizedTimetable) &&
     (!activeSemester || activeSemester === getActiveSemester())
   ) {
     return
   }
   const nextTimetables = {
-    ...(current.timetableOverrides ?? {}),
-    [normClass]: JSON.parse(JSON.stringify(timetable)) as ClassSemesterTimetable,
+    ...(current.arabicTimetableVersion && current.arabicTimetableVersion >= 3
+      ? current.timetableOverrides ?? {}
+      : {}),
+    [normClass]: sanitizedTimetable,
   }
   saveAcademyAdminConfig(
     {
       ...current,
       ...(activeSemester ? { activeSemester } : {}),
       bsTimetableVersion: 2,
+      arabicTimetableVersion: 3,
       timetableOverrides: nextTimetables,
     },
     {
       title: `Timetable Updated • Class ${normClass}`,
-      message: `Class ${normClass} subjects and period schedule have been updated by the Principal.`,
+      message: `Class ${normClass} Arabic timetable and period schedule have been updated by the Principal.`,
       targetClass: normClass,
     },
   )
@@ -4329,6 +4480,7 @@ export function resetClassTimetableByPrincipal(className: string): ClassSemester
   delete nextTimetables[normClass]
   saveAcademyAdminConfig({
     ...current,
+    arabicTimetableVersion: 3,
     timetableOverrides: nextTimetables,
   })
   return getDefaultClassTimetable(normClass)
@@ -4350,13 +4502,288 @@ export function setActiveSemesterByPrincipal(semester: 1 | 2): void {
   )
 }
 
-// Initialize stored Principal configuration immediately in browser
+/**
+ * Institution Governance Helpers (Manager: الأستاذ نعيم الثقافي)
+ */
+const RTDB_GOVERNANCE_PATH = 'campusChatMeta/__governance'
+const RTDB_STAFF_MEETINGS_PATH = 'campusChatMeta/__staffMeetings'
+const STAFF_MEETINGS_STORAGE_KEY = 'ics_staff_meetings_v1'
+
+export function getActiveStaffSecretaryUsthadId(): string {
+  return ACTIVE_STAFF_SECRETARY_USTHAD_ID
+}
+
+export function getActiveStaffSecretaryUsthad(): ClassUsthad | undefined {
+  if (!ACTIVE_STAFF_SECRETARY_USTHAD_ID) return undefined
+  return OFFICIAL_CLASS_USTHADS.find(
+    (u) => getCanonicalUsthadId(u.id) === ACTIVE_STAFF_SECRETARY_USTHAD_ID,
+  )
+}
+
+export function isUsthadStaffSecretary(
+  usthad?: Pick<ClassUsthad, 'id' | 'staffId'> | string | null,
+): boolean {
+  if (!ACTIVE_STAFF_SECRETARY_USTHAD_ID || !usthad) return false
+  const id = typeof usthad === 'string' ? usthad : usthad.id
+  return getCanonicalUsthadId(id) === ACTIVE_STAFF_SECRETARY_USTHAD_ID
+}
+
+function mirrorGovernanceToRtdb(payload: {
+  principalUsthadId: string
+  staffSecretaryUsthadId: string
+  updatedAtMs: number
+}) {
+  if (typeof window === 'undefined') return
+  void rtdbSet(rtdbRef(rtdb, RTDB_GOVERNANCE_PATH), payload).catch(() => {})
+}
+
+export function setPrincipalByManager(usthadId: string): ClassUsthad | undefined {
+  const canonicalId = getCanonicalUsthadId(usthadId)
+  const target = OFFICIAL_CLASS_USTHADS.find((u) => getCanonicalUsthadId(u.id) === canonicalId)
+  if (!target) return undefined
+
+  const current = loadAcademyAdminConfig()
+  const updated = saveAcademyAdminConfig(
+    {
+      ...current,
+      principalUsthadId: canonicalId,
+    },
+    {
+      title: `Principal Updated • ${target.name}`,
+      message: `${ACADEMY_MANAGER.arabicName} (Manager) has appointed ${target.name} (${target.staffId}) as Principal of ICS Academy Manhappatta.`,
+    },
+  )
+  mirrorGovernanceToRtdb({
+    principalUsthadId: canonicalId,
+    staffSecretaryUsthadId: updated.staffSecretaryUsthadId || ACTIVE_STAFF_SECRETARY_USTHAD_ID || '',
+    updatedAtMs: updated.updatedAtMs,
+  })
+  return target
+}
+
+export function setStaffSecretaryByManager(usthadId: string): ClassUsthad | undefined {
+  const canonicalId = usthadId ? getCanonicalUsthadId(usthadId) : ''
+  const target = canonicalId
+    ? OFFICIAL_CLASS_USTHADS.find((u) => getCanonicalUsthadId(u.id) === canonicalId)
+    : undefined
+
+  const current = loadAcademyAdminConfig()
+  const updated = saveAcademyAdminConfig(
+    {
+      ...current,
+      staffSecretaryUsthadId: target ? canonicalId : '',
+    },
+    {
+      title: target
+        ? `Staff Secretary Appointed • ${target.name}`
+        : 'Staff Secretary Assignment Cleared',
+      message: target
+        ? `${ACADEMY_MANAGER.arabicName} (Manager) has appointed ${target.name} (${target.staffId}) as Staff Secretary for Jamiathul Hind Syllabus & Staff Meetings.`
+        : `${ACADEMY_MANAGER.arabicName} (Manager) cleared the active Staff Secretary assignment.`,
+    },
+  )
+  mirrorGovernanceToRtdb({
+    principalUsthadId: updated.principalUsthadId || ACADEMY_PRINCIPAL.usthadId || 'usthad-07',
+    staffSecretaryUsthadId: target ? canonicalId : '',
+    updatedAtMs: updated.updatedAtMs,
+  })
+  return target
+}
+
+let governanceRtdbSubscribed = false
+export function ensureGovernanceRtdbSync(): void {
+  if (typeof window === 'undefined' || governanceRtdbSubscribed) return
+  governanceRtdbSubscribed = true
+  try {
+    onValue(
+      rtdbRef(rtdb, RTDB_GOVERNANCE_PATH),
+      (snapshot) => {
+        const val = snapshot.val() as {
+          principalUsthadId?: string
+          staffSecretaryUsthadId?: string
+          updatedAtMs?: number
+        } | null
+        if (!val || typeof val !== 'object') return
+        const local = loadAcademyAdminConfig()
+        const nextPrincipal = val.principalUsthadId
+          ? getCanonicalUsthadId(val.principalUsthadId)
+          : local.principalUsthadId
+        const nextSecretary =
+          typeof val.staffSecretaryUsthadId === 'string'
+            ? val.staffSecretaryUsthadId
+              ? getCanonicalUsthadId(val.staffSecretaryUsthadId)
+              : ''
+            : local.staffSecretaryUsthadId
+        const changed =
+          nextPrincipal !== local.principalUsthadId ||
+          nextSecretary !== local.staffSecretaryUsthadId
+        if (changed && (val.updatedAtMs || 0) >= (local.updatedAtMs || 0)) {
+          const merged: AcademyAdminConfig = {
+            ...local,
+            principalUsthadId: nextPrincipal,
+            staffSecretaryUsthadId: nextSecretary,
+            updatedAtMs: Math.max(Date.now(), val.updatedAtMs || 0),
+          }
+          try {
+            window.localStorage.setItem(ACADEMY_ADMIN_CONFIG_STORAGE_KEY, JSON.stringify(merged))
+          } catch {
+            // Ignore storage errors
+          }
+          applyAcademyAdminConfig(merged)
+          window.dispatchEvent(new CustomEvent('ics-academy-config-updated'))
+        }
+      },
+      () => {
+        // Ignore transient RTDB errors
+      },
+    )
+  } catch {
+    // Ignore init errors
+  }
+}
+
+export type StaffMeetingAttendanceStatus = 'present' | 'absent' | 'excused'
+
+export type StaffMeetingAttendanceEntry = {
+  usthadId: string
+  usthadName: string
+  staffId: string
+  status: StaffMeetingAttendanceStatus
+  note?: string
+}
+
+export type StaffMeetingRecord = {
+  id: string // e.g. 'meeting_2026-11-30'
+  date: string // YYYY-MM-DD
+  title: string
+  agenda?: string
+  minutes?: string
+  attendance: Record<string, StaffMeetingAttendanceEntry>
+  recordedById: string
+  recordedByName: string
+  updatedAtMs: number
+}
+
+export function loadStaffMeetings(): StaffMeetingRecord[] {
+  if (typeof window === 'undefined') return []
+  try {
+    const raw = window.localStorage.getItem(STAFF_MEETINGS_STORAGE_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as StaffMeetingRecord[]
+    if (!Array.isArray(parsed)) return []
+    return parsed
+      .filter((r) => r && typeof r.date === 'string')
+      .sort((a, b) => b.date.localeCompare(a.date))
+  } catch {
+    return []
+  }
+}
+
+export function saveStaffMeetingRecord(record: StaffMeetingRecord): StaffMeetingRecord {
+  const stamped: StaffMeetingRecord = {
+    ...record,
+    id: record.id || `meeting_${record.date}`,
+    updatedAtMs: Date.now(),
+  }
+  if (typeof window !== 'undefined') {
+    const current = loadStaffMeetings()
+    const byId = new Map<string, StaffMeetingRecord>()
+    for (const item of current) {
+      byId.set(item.id, item)
+    }
+    byId.set(stamped.id, stamped)
+    const sorted = Array.from(byId.values()).sort((a, b) => b.date.localeCompare(a.date))
+    try {
+      window.localStorage.setItem(STAFF_MEETINGS_STORAGE_KEY, JSON.stringify(sorted))
+    } catch {
+      // Ignore quota errors
+    }
+    window.dispatchEvent(new CustomEvent('ics-staff-meetings-updated'))
+    void rtdbSet(
+      rtdbRef(rtdb, `${RTDB_STAFF_MEETINGS_PATH}/${sanitizeRtdbKey(stamped.id)}`),
+      stamped,
+    ).catch(() => {})
+  }
+  return stamped
+}
+
+export function deleteStaffMeetingRecord(meetingId: string): void {
+  if (typeof window === 'undefined' || !meetingId) return
+  const remaining = loadStaffMeetings().filter((m) => m.id !== meetingId)
+  try {
+    window.localStorage.setItem(STAFF_MEETINGS_STORAGE_KEY, JSON.stringify(remaining))
+  } catch {
+    // Ignore storage errors
+  }
+  window.dispatchEvent(new CustomEvent('ics-staff-meetings-updated'))
+  void rtdbRemove(
+    rtdbRef(rtdb, `${RTDB_STAFF_MEETINGS_PATH}/${sanitizeRtdbKey(meetingId)}`),
+  ).catch(() => {})
+}
+
+export function subscribeStaffMeetings(
+  onUpdate: (meetings: StaffMeetingRecord[]) => void,
+): () => void {
+  if (typeof window === 'undefined') return () => {}
+  const emitLocal = () => onUpdate(loadStaffMeetings())
+  emitLocal()
+  window.addEventListener('ics-staff-meetings-updated', emitLocal)
+
+  let unsubRtdb: (() => void) | null = null
+  try {
+    unsubRtdb = onValue(
+      rtdbRef(rtdb, RTDB_STAFF_MEETINGS_PATH),
+      (snapshot) => {
+        const rawVal = snapshot.val() as Record<string, StaffMeetingRecord> | null
+        if (!rawVal || typeof rawVal !== 'object') return
+        const local = loadStaffMeetings()
+        const byId = new Map<string, StaffMeetingRecord>()
+        for (const item of local) byId.set(item.id, item)
+        let changed = false
+        for (const item of Object.values(rawVal)) {
+          if (!item || typeof item.id !== 'string' || typeof item.date !== 'string') continue
+          const existing = byId.get(item.id)
+          if (!existing || (item.updatedAtMs || 0) >= (existing.updatedAtMs || 0)) {
+            byId.set(item.id, item)
+            changed = true
+          }
+        }
+        if (changed) {
+          const sorted = Array.from(byId.values()).sort((a, b) => b.date.localeCompare(a.date))
+          try {
+            window.localStorage.setItem(STAFF_MEETINGS_STORAGE_KEY, JSON.stringify(sorted))
+          } catch {
+            // Ignore storage errors
+          }
+          onUpdate(sorted)
+        }
+      },
+      () => {},
+    )
+  } catch {
+    // Ignore listener errors
+  }
+
+  return () => {
+    window.removeEventListener('ics-staff-meetings-updated', emitLocal)
+    if (unsubRtdb) {
+      try {
+        unsubRtdb()
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  }
+}
+
+// Initialize stored Principal & Manager configuration immediately in browser
 if (typeof window !== 'undefined') {
   try {
     const initialConfig = loadAcademyAdminConfig()
     if (initialConfig.updatedAtMs > 0) {
       applyAcademyAdminConfig(initialConfig)
     }
+    ensureGovernanceRtdbSync()
   } catch {
     // Ignore init errors
   }

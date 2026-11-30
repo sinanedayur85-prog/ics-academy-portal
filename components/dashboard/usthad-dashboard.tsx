@@ -78,11 +78,14 @@ import {
   getNoticeTargetClasses,
   getUsthadScheduledPeriodsAcrossClasses,
   getUsthadTeachingClasses,
+  isHsMergedSchoolClass,
   isNonTeachingTimetableSlot,
   isUsthadAssignedClassUsthadOfBatch,
+  isUsthadStaffSecretary,
   leaveReasons,
   loadAttendanceOverrides,
   loadCustomNotices,
+  normalizeArabicTimetableText,
   notices as defaultNotices,
   parseMonthId,
   publishCampusNotification,
@@ -98,6 +101,7 @@ import {
 } from '@/components/dashboard/data'
 import { LeavePermissionControls } from '@/components/dashboard/leave-permission-controls'
 import { ClassLeaderAttendanceCard } from '@/components/dashboard/class-leader-attendance-card'
+import { StaffSecretaryPanel } from '@/components/dashboard/staff-secretary-panel'
 import {
   CURATED_KITABS,
   DigitalLibrary,
@@ -264,6 +268,11 @@ export function UsthadDashboard() {
     () => isUsthadAssignedClassUsthadOfBatch(liveBaseUsthad, activeClassName),
     [liveBaseUsthad, activeClassName, configVersion],
   )
+
+  const isStaffSecretary = useMemo(() => {
+    void configVersion
+    return isUsthadStaffSecretary(liveBaseUsthad)
+  }, [liveBaseUsthad, configVersion])
 
   const [selectedAttendancePeriodIndex, setSelectedAttendancePeriodIndex] = useState<number>(() => {
     const initialSlots = getUsthadScheduledPeriodsAcrossClasses(baseUsthad, getActiveSemester())
@@ -1216,6 +1225,11 @@ export function UsthadDashboard() {
               {usthad.isPrincipalRole && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-[#0095F6]/15 px-2.5 py-0.5 text-[10px] font-bold tracking-wider text-[#0077CC] dark:text-[#38BDF8] uppercase">
                   Principal
+                </span>
+              )}
+              {isStaffSecretary && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-bold tracking-wider text-emerald-700 dark:text-emerald-400 uppercase">
+                  Staff Secretary
                 </span>
               )}
             </div>
@@ -3193,11 +3207,29 @@ export function UsthadDashboard() {
                                 {slot.time}
                               </span>
                             </div>
-                            <div>
-                              <p className="text-sm font-semibold text-foreground">{slot.subject}</p>
-                              <p className="mt-0.5 text-xs text-muted-foreground">
-                                {slot.teacher}
+                            <div dir={/[\u0600-\u06FF]/.test(slot.subject) ? 'rtl' : 'ltr'}>
+                              <p
+                                className={cn(
+                                  'font-semibold text-foreground',
+                                  /[\u0600-\u06FF]/.test(slot.subject)
+                                    ? 'font-arabic text-base leading-snug'
+                                    : 'text-sm',
+                                )}
+                              >
+                                {normalizeArabicTimetableText(slot.subject)}
                               </p>
+                              {slot.teacher.trim() && (
+                                <p
+                                  className={cn(
+                                    'mt-0.5 text-muted-foreground',
+                                    /[\u0600-\u06FF]/.test(slot.teacher)
+                                      ? 'font-arabic text-sm'
+                                      : 'text-xs',
+                                  )}
+                                >
+                                  {slot.teacher}
+                                </p>
+                              )}
                             </div>
                             <a
                               href="#usthad-attendance"
@@ -3288,16 +3320,40 @@ export function UsthadDashboard() {
                   </div>
 
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5">
+                    {isHsMergedSchoolClass(activeClassName) && (
+                      <div className="col-span-full flex flex-col justify-between gap-2 rounded-2xl border border-[#0095F6]/20 bg-[#0095F6]/[0.07] p-4 sm:flex-row sm:items-center">
+                        <div>
+                          <span className="text-[11px] font-bold tracking-wider text-[#0077CC] uppercase dark:text-[#0095F6]">
+                            Period 1 – Period 5
+                          </span>
+                          <p className="mt-0.5 font-display text-base font-bold tracking-wide text-foreground">
+                            SCHOOL CLASSES
+                          </p>
+                        </div>
+                        <span className="text-xs font-medium tabular-nums text-muted-foreground">
+                          {activeClassTimetable.periods[0]?.time?.split('–')[0]?.trim() || '6:00 am'} –{' '}
+                          {activeClassTimetable.periods[4]?.time?.split('–')[1]?.trim() || '11:30 am'}
+                        </span>
+                      </div>
+                    )}
                     {activeClassTimetable.periods.map((period, idx) => {
+                      if (isHsMergedSchoolClass(activeClassName) && idx < 5) {
+                        return null
+                      }
                       const semSlots =
                         activeSemester === 1
                           ? activeClassTimetable.semester1
                           : activeClassTimetable.semester2
                       const slot = semSlots[idx]
                       if (!slot) return null
+                      const normalizedSubject = normalizeArabicTimetableText(slot.subject)
+                      const trimmedTeacher = slot.teacher.trim()
+                      if (!normalizedSubject && !trimmedTeacher) return null
                       const isNonTeaching = isNonTeachingTimetableSlot(slot)
                       const isMine =
                         !isNonTeaching && doesUsthadMatchTeacherName(baseUsthad, slot.teacher)
+                      const hasArabicSubject = /[\u0600-\u06FF]/.test(normalizedSubject)
+                      const hasArabicTeacher = /[\u0600-\u06FF]/.test(trimmedTeacher)
                       return (
                         <div
                           key={`full_${activeClassName}_p${idx + 1}`}
@@ -3327,18 +3383,25 @@ export function UsthadDashboard() {
                               {period.time}
                             </span>
                           </div>
-                          <div className="mt-2 space-y-1">
-                            <p className="text-sm font-semibold text-foreground">{slot.subject}</p>
-                            <p className="text-xs text-muted-foreground">
-                              {isNonTeaching ? (
-                                <span className="inline-flex items-center gap-1">
-                                  <Coffee className="size-3" aria-hidden="true" />
-                                  {slot.subject}
-                                </span>
-                              ) : (
-                                slot.teacher
+                          <div className="mt-2 space-y-1" dir={hasArabicSubject ? 'rtl' : 'ltr'}>
+                            <p
+                              className={cn(
+                                'font-semibold text-foreground',
+                                hasArabicSubject ? 'font-arabic text-base leading-snug' : 'text-sm',
                               )}
+                            >
+                              {normalizedSubject}
                             </p>
+                            {trimmedTeacher && (
+                              <p
+                                className={cn(
+                                  'text-muted-foreground',
+                                  hasArabicTeacher ? 'font-arabic text-sm' : 'text-xs',
+                                )}
+                              >
+                                {trimmedTeacher}
+                              </p>
+                            )}
                             {isMine && (
                               <span className="inline-flex items-center rounded-full bg-[#0095F6]/15 px-2 py-0.5 text-[10px] font-bold text-[#0077CC] dark:text-[#0095F6]">
                                 • My Period
@@ -3360,11 +3423,18 @@ export function UsthadDashboard() {
         {/* MONTHLY TESTS, STAR OF THE MONTH, JAMIATHUL HIND SYLLABUS, HOLIDAY & SSF DA'WA LOGS, PRIVATE CONDUCT & ZADUL KHAIR PDF HUB */}
         <div
           className={cn(
+            'flex flex-col gap-6',
             mobileTab === 'roster' && mobileRosterSubTab === 'academic-hub'
-              ? 'block'
-              : 'hidden lg:block',
+              ? 'flex'
+              : 'hidden lg:flex',
           )}
         >
+          {isStaffSecretary && (
+            <StaffSecretaryPanel
+              actorId={liveBaseUsthad.id}
+              actorName={liveBaseUsthad.name}
+            />
+          )}
           <UsthadAcademicHub
             actorId={baseUsthad.id}
             actorName={baseUsthad.name}

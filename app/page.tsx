@@ -7,6 +7,8 @@ import { CampusMarqueeRibbon } from '@/components/campus-motion'
 import { CampusNotificationBar } from '@/components/campus-notifications'
 import { CampusCallProvider } from '@/components/dashboard/campus-call-provider'
 import { DashboardShell } from '@/components/dashboard/dashboard-shell'
+import { ACADEMY_PRINCIPAL, ensureGovernanceRtdbSync } from '@/components/dashboard/data'
+import { InstitutionManagerDashboard } from '@/components/dashboard/institution-manager-dashboard'
 import { PrincipalDashboard } from '@/components/dashboard/principal-dashboard'
 import { startCampusProfilePhotosSync } from '@/components/dashboard/profile-photo-store'
 import { UsthadDashboard } from '@/components/dashboard/usthad-dashboard'
@@ -24,7 +26,7 @@ export default function Page() {
   const [hasMounted, setHasMounted] = useState(false)
   const [isLoggedIn, setIsLoggedIn] = useState(false)
   const [authRole, setAuthRole] = useState<
-    'student' | 'class-leader' | 'usthad' | 'principal'
+    'student' | 'class-leader' | 'usthad' | 'principal' | 'institution'
   >('student')
   const [showEnglishPortal, setShowEnglishPortal] = useState(false)
 
@@ -33,13 +35,15 @@ export default function Page() {
     const storedRole = window.localStorage.getItem(AUTH_ROLE_STORAGE_KEY)
     setIsLoggedIn(authenticated)
     setAuthRole(
-      storedRole === 'principal'
-        ? 'principal'
-        : storedRole === 'usthad'
-          ? 'usthad'
-          : storedRole === 'class-leader'
-            ? 'class-leader'
-            : 'student',
+      storedRole === 'institution'
+        ? 'institution'
+        : storedRole === 'principal'
+          ? 'principal'
+          : storedRole === 'usthad'
+            ? 'usthad'
+            : storedRole === 'class-leader'
+              ? 'class-leader'
+              : 'student',
     )
     setHasMounted(true)
 
@@ -51,6 +55,7 @@ export default function Page() {
       window.localStorage.removeItem('classLeaderId')
       window.localStorage.removeItem('usthadStaffId')
       window.localStorage.removeItem('loggedInUsthadId')
+      window.localStorage.removeItem('loggedInManagerId')
       // Note: 'ics_device_bound_identity_v1' is intentionally preserved on the phone
       // so the device continues receiving notifications meant for this user's ID even while logged out!
       setIsLoggedIn(false)
@@ -60,7 +65,7 @@ export default function Page() {
 
     function handleSwitchRole(event: Event) {
       const custom = event as CustomEvent<{
-        role: 'principal' | 'usthad'
+        role: 'principal' | 'usthad' | 'institution'
         usthadId?: string
       }>
       const nextRole = custom.detail?.role
@@ -76,6 +81,7 @@ export default function Page() {
     }
 
     const stopProfilePhotoSync = startCampusProfilePhotosSync()
+    ensureGovernanceRtdbSync()
     window.addEventListener('ics-logout', handleLogout)
     window.addEventListener('ics-switch-role', handleSwitchRole)
     return () => {
@@ -112,8 +118,16 @@ export default function Page() {
   function handlePrincipalLogin() {
     window.localStorage.setItem(AUTH_STORAGE_KEY, 'true')
     window.localStorage.setItem(AUTH_ROLE_STORAGE_KEY, 'principal')
-    window.localStorage.setItem('loggedInUsthadId', 'usthad-07')
+    window.localStorage.setItem('loggedInUsthadId', ACADEMY_PRINCIPAL.usthadId || 'usthad-07')
     setAuthRole('principal')
+    setIsLoggedIn(true)
+    window.scrollTo({ top: 0 })
+  }
+
+  function handleInstitutionLogin() {
+    window.localStorage.setItem(AUTH_STORAGE_KEY, 'true')
+    window.localStorage.setItem(AUTH_ROLE_STORAGE_KEY, 'institution')
+    setAuthRole('institution')
     setIsLoggedIn(true)
     window.scrollTo({ top: 0 })
   }
@@ -128,7 +142,9 @@ export default function Page() {
       <CampusCallProvider authRole={authRole}>
         <SplashIntro />
         <AppUpdateBanner />
-        {authRole === 'principal' ? (
+        {authRole === 'institution' ? (
+          <InstitutionManagerDashboard />
+        ) : authRole === 'principal' ? (
           <PrincipalDashboard />
         ) : authRole === 'usthad' ? (
           <UsthadDashboard />
@@ -153,12 +169,14 @@ export default function Page() {
           eyebrow="Da'wa College"
           description="Select your role below and sign in with your academy ID."
           roles={dawaCollegeRoles}
-          gridClassName="sm:grid-cols-2 lg:grid-cols-4"
+          portalScope="dawa-college"
+          gridClassName="sm:grid-cols-2 lg:grid-cols-5"
           className="border-t-0 bg-background"
           onStudentLogin={handleStudentLogin}
           onClassLeaderLogin={handleClassLeaderLogin}
           onUsthadLogin={handleUsthadLogin}
           onPrincipalLogin={handlePrincipalLogin}
+          onInstitutionLogin={handleInstitutionLogin}
         />
 
         {/* Toggle Divider Section between Da'wa College Portal and ICS English School Portal */}
@@ -206,14 +224,11 @@ export default function Page() {
             <LoginPortal
               id="english-school-portal"
               eyebrow="English School"
-              description="Select your role below and sign in with your academy ID."
+              description="ICS English School portal is separate from Da'wa College and is currently locked for Da'wa College IDs."
               roles={englishSchoolRoles}
+              portalScope="english-school"
               gridClassName="grid-cols-1 md:grid-cols-3"
               className="bg-background"
-              onStudentLogin={handleStudentLogin}
-              onClassLeaderLogin={handleClassLeaderLogin}
-              onUsthadLogin={handleUsthadLogin}
-              onPrincipalLogin={handlePrincipalLogin}
             />
           </div>
         </div>

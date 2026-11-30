@@ -253,7 +253,7 @@ function getInitials(name: string): string {
 }
 
 function resolveInitialActor(
-  authRole: 'student' | 'class-leader' | 'usthad' | 'principal',
+  authRole: 'student' | 'class-leader' | 'usthad' | 'principal' | 'institution',
 ): CallActorInfo {
   if (typeof window === 'undefined') {
     return {
@@ -261,6 +261,15 @@ function resolveInitialActor(
       name: students[0]?.name || 'Campus Member',
       role: 'student',
       subtitle: students[0]?.className || 'Student',
+    }
+  }
+
+  if (authRole === 'institution') {
+    return {
+      id: 'manager-naeem-saqafi',
+      name: 'Usthad Muhammed Naeem Saqafi',
+      role: 'principal',
+      subtitle: 'Manager',
     }
   }
 
@@ -522,7 +531,7 @@ export function CampusCallProvider({
   authRole,
   children,
 }: {
-  authRole: 'student' | 'class-leader' | 'usthad' | 'principal'
+  authRole: 'student' | 'class-leader' | 'usthad' | 'principal' | 'institution'
   children: React.ReactNode
 }) {
   const [actor, setActor] = useState<CallActorInfo>(() => resolveInitialActor(authRole))

@@ -4,6 +4,7 @@ import { useState, type FormEvent } from 'react'
 import {
   ArrowRight,
   BookOpen,
+  Building2,
   Check,
   ChevronDown,
   Crown,
@@ -17,7 +18,9 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
+  ACADEMY_MANAGER,
   ACADEMY_PRINCIPAL,
+  authenticateInstitutionManager,
   bindDeviceNotificationIdentity,
   findClassLeaderByIdentifier,
   findPrincipalByIdentifier,
@@ -97,11 +100,23 @@ const principalRole: Role = {
   tone: 'cyan',
 }
 
+const institutionRole: Role = {
+  id: 'institution',
+  tier: 'Manager',
+  title: 'Institution',
+  description: 'Read-only institutional oversight & leadership appointments.',
+  idLabel: 'Manager ID',
+  idPlaceholder: 'e.g. MGR-001',
+  icon: Building2,
+  tone: 'lime',
+}
+
 export const dawaCollegeRoles: Role[] = [
   studentRole,
   classLeaderRole,
   teacherRole,
   principalRole,
+  institutionRole,
 ]
 
 export const englishSchoolRoles: Role[] = [
@@ -122,10 +137,12 @@ type LoginPortalProps = {
   roles: Role[]
   gridClassName: string
   className?: string
+  portalScope?: 'dawa-college' | 'english-school'
   onStudentLogin?: () => void
   onClassLeaderLogin?: () => void
   onUsthadLogin?: (usthad: ClassUsthad) => void
   onPrincipalLogin?: () => void
+  onInstitutionLogin?: () => void
 }
 
 const DEMO_STUDENT = { identifier: 'ICS-2026-0142', password: 'password123' }
@@ -137,14 +154,17 @@ export function LoginPortal({
   roles,
   gridClassName,
   className,
+  portalScope = 'dawa-college',
   onStudentLogin,
   onClassLeaderLogin,
   onUsthadLogin,
   onPrincipalLogin,
+  onInstitutionLogin,
 }: LoginPortalProps) {
   // Null by default so the login form only appears directly below the card the user clicks
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [invalidRoleId, setInvalidRoleId] = useState<string | null>(null)
+  const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [setAsPrimaryOwner, setSetAsPrimaryOwner] = useState(false)
   const primaryOwner = typeof window !== 'undefined' ? getPrimaryDeviceOwnerIdentity() : null
 
@@ -154,6 +174,15 @@ export function LoginPortal({
     const identifier = String(data.get('identifier') ?? '').trim()
     const password = String(data.get('password') ?? '').trim()
     const forceOverwritePrimaryOwner = setAsPrimaryOwner
+
+    // Strictly block Da'wa College IDs and logins inside the ICS English School portal
+    if (portalScope === 'english-school') {
+      setInvalidRoleId(role.id)
+      setErrorMessage(
+        "ICS English School portal is separate and currently unavailable. Da'wa College Student, Usthad, Principal & Manager IDs cannot be used here — please sign in under the Da'wa College portal above.",
+      )
+      return
+    }
 
     if (role.id === 'student' && password.length > 0) {
       const matchedStudent = findStudentByAdmissionNo(identifier)
@@ -298,7 +327,25 @@ export function LoginPortal({
       }
     }
 
+    if (role.id === 'institution' && password.length > 0) {
+      const matchedManager = authenticateInstitutionManager(identifier, password)
+      if (matchedManager && onInstitutionLogin) {
+        setInvalidRoleId(null)
+        setErrorMessage(null)
+        window.localStorage.setItem('loggedInManagerId', ACADEMY_MANAGER.id)
+        window.localStorage.setItem('authRole', 'institution')
+        onInstitutionLogin()
+        return
+      }
+      setInvalidRoleId(role.id)
+      setErrorMessage(
+        'Invalid Institution Manager credentials. Please verify Manager ID and Password.',
+      )
+      return
+    }
+
     setInvalidRoleId(role.id)
+    setErrorMessage('Invalid credentials. Please check your ID and password.')
   }
 
   return (
@@ -364,6 +411,7 @@ export function LoginPortal({
                   onClick={() => {
                     setSelectedId((prev) => (prev === role.id ? null : role.id))
                     setInvalidRoleId(null)
+                    setErrorMessage(null)
                   }}
                   className="flex w-full cursor-pointer flex-col gap-5 rounded-3xl p-6 text-left outline-none active:scale-[0.985] transition-transform duration-150"
                 >
@@ -512,8 +560,8 @@ export function LoginPortal({
                               role="status"
                               className="text-xs font-medium text-red-500"
                             >
-                              Invalid credentials. Please check your ID and
-                              password.
+                              {errorMessage ||
+                                'Invalid credentials. Please check your ID and password.'}
                             </p>
                           )}
 

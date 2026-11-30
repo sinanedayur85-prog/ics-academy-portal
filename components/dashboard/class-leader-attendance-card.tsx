@@ -36,6 +36,7 @@ import {
   getClassSemesterTimetable,
   isNonTeachingTimetableSlot,
   loadPeriodAttendanceSubmissions,
+  normalizeArabicTimetableText,
   savePeriodAttendanceSubmissions,
   students,
   type ClassUsthad,
@@ -768,8 +769,8 @@ export function ClassLeaderAttendanceCard({
                     </span>
                     {period.isNonTeaching ? (
                       <span className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
-                        <Coffee className="size-3" aria-hidden="true" />
-                        {isBreakSlot ? 'Break' : 'Free'}
+                        <Clock className="size-3" aria-hidden="true" />
+                        Routine
                       </span>
                     ) : sessionState === 'not-held' ? (
                       <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-600 dark:text-red-400">
@@ -789,17 +790,25 @@ export function ClassLeaderAttendanceCard({
                     )}
                   </div>
 
-                  <div>
-                    <p className="line-clamp-1 text-sm font-semibold text-foreground">
-                      {period.subject}
+                  <div dir={/[\u0600-\u06FF]/.test(period.subject) ? 'rtl' : 'ltr'}>
+                    <p
+                      className={cn(
+                        'line-clamp-1 font-semibold text-foreground',
+                        /[\u0600-\u06FF]/.test(period.subject) ? 'font-arabic text-base' : 'text-sm',
+                      )}
+                    >
+                      {normalizeArabicTimetableText(period.subject) || '—'}
                     </p>
-                    <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">
-                      {period.isNonTeaching
-                        ? isBreakSlot
-                          ? 'Refreshment Interval'
-                          : 'No Class Scheduled'
-                        : period.teacher}
-                    </p>
+                    {!period.isNonTeaching && period.teacher.trim() && (
+                      <p
+                        className={cn(
+                          'mt-0.5 line-clamp-1 text-muted-foreground',
+                          /[\u0600-\u06FF]/.test(period.teacher) ? 'font-arabic text-sm' : 'text-xs',
+                        )}
+                      >
+                        {period.teacher}
+                      </p>
+                    )}
                   </div>
 
                   <div className="flex items-center justify-between gap-1.5">
@@ -832,19 +841,34 @@ export function ClassLeaderAttendanceCard({
           </div>
         </div>
 
-        {/* Break / Free Period Informational View (No Attendance Required) */}
+        {/* Non-Teaching Slot Informational View (No Attendance Required) */}
         {isActivePeriodNonTeaching ? (
           <div className="flex flex-col justify-between gap-4 rounded-2xl bg-muted/40 p-5 sm:flex-row sm:items-center">
             <div className="flex items-start gap-3">
               <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-card text-muted-foreground">
-                <Coffee className="size-5" aria-hidden="true" />
+                <Clock className="size-5" aria-hidden="true" />
               </div>
               <div className="space-y-1">
                 <p className="text-sm font-bold text-foreground">
-                  {activePeriod.label} ({activePeriod.subject}) • {activePeriod.time}
+                  {activePeriod.label}
+                  {normalizeArabicTimetableText(activePeriod.subject) ? (
+                    <>
+                      {' '}
+                      (
+                      <span
+                        className={cn(
+                          /[\u0600-\u06FF]/.test(activePeriod.subject) && 'font-arabic text-base',
+                        )}
+                      >
+                        {normalizeArabicTimetableText(activePeriod.subject)}
+                      </span>
+                      )
+                    </>
+                  ) : null}{' '}
+                  • {activePeriod.time}
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  Break / Free period ({activePeriod.subject}). No attendance needed.
+                  Non-teaching schedule slot — no attendance needed.
                 </p>
               </div>
             </div>
