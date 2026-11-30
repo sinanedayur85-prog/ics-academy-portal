@@ -526,7 +526,23 @@ function drawArabicTimetableMatrixPage(params: {
   y += 19.5
 
   const classColW = 16.5
-  const periodColW = (contentWidth - classColW) / maxPeriods
+  // For BS 5 – HS 1 (Page 1), place crisp vertical double-line dividers after Period 3
+  // (breakfast separation) and after Period 7 (lunch separation), matching official layout
+  const dividerAfterPeriods = !isJuniorPage
+    ? [3, 7].filter((boundary) => boundary < maxPeriods)
+    : []
+  const gutterW = 2.6
+  const totalGutterW = dividerAfterPeriods.length * gutterW
+  const periodColW = (contentWidth - classColW - totalGutterW) / maxPeriods
+
+  const getPeriodCellX = (p: number): number => {
+    const guttersBefore = dividerAfterPeriods.filter((b) => b <= p).length
+    return marginX + classColW + p * periodColW + guttersBefore * gutterW
+  }
+
+  const getDividerGutterX = (boundary: number): number => getPeriodCellX(boundary) - gutterW
+
+  const tableTopY = y
 
   // Table Header Row (with Period number + Period Timing)
   const headerRowH = 10.6
@@ -536,7 +552,7 @@ function drawArabicTimetableMatrixPage(params: {
   pdf.setDrawColor(28, 63, 68)
   pdf.setLineWidth(0.24)
   for (let p = 0; p < maxPeriods; p++) {
-    const colX = marginX + classColW + p * periodColW
+    const colX = getPeriodCellX(p)
     pdf.line(colX, y + 1, colX, y + headerRowH - 1)
   }
 
@@ -546,7 +562,7 @@ function drawArabicTimetableMatrixPage(params: {
   pdf.text('CLASS', marginX + classColW / 2, y + 6.4, { align: 'center' })
 
   for (let p = 0; p < maxPeriods; p++) {
-    const cx = marginX + classColW + p * periodColW + periodColW / 2
+    const cx = getPeriodCellX(p) + periodColW / 2
     const pTiming = columnHeaderTimings[p] || ''
     setFont('bold')
     pdf.setFontSize(isJuniorPage ? 8.2 : 6.9)
@@ -574,26 +590,75 @@ function drawArabicTimetableMatrixPage(params: {
   const maxRowCap = isJuniorPage ? 44 : 21.2
   const rowH = Math.min(maxRowCap, Math.floor((availableH / schedulesByClass.length) * 10) / 10)
 
-  let insertedHsDivider = false
+  // Precompute per-row top Y positions and HS SCHOOL CLASSES merge flags
+  const rowTopYs: number[] = []
+  const hasMergedSchoolSpanByRow: boolean[] = []
+  let hsDividerY: number | null = null
+  let cursorY = y
+  let sawHsWing = false
+
+  schedulesByClass.forEach((entry) => {
+    if (!isJuniorPage && !entry.isBsDegree && !sawHsWing) {
+      sawHsWing = true
+      hsDividerY = cursorY
+      cursorY += dividerGap
+    }
+    rowTopYs.push(cursorY)
+    const isMergedHs =
+      isHsMergedSchoolClass(entry.className) &&
+      maxPeriods >= 5 &&
+      entry.slots
+        .slice(0, 5)
+        .every((s) => String(s?.subject || '').trim().toUpperCase() === 'SCHOOL CLASSES')
+    hasMergedSchoolSpanByRow.push(isMergedHs)
+    cursorY += rowH
+  })
+
+  // Check whether two adjacent class rows in the same wing share a clubbed period
+  // (same period column, identical timing, identical non-empty subject & identical non-empty Usthad)
+  const canMergePeriodRows = (rowA: number, rowB: number, p: number): boolean => {
+    if (rowA < 0 || rowB < 0 || rowA >= schedulesByClass.length || rowB >= schedulesByClass.length) {
+      return false
+    }
+    const entryA = schedulesByClass[rowA]
+    const entryB = schedulesByClass[rowB]
+    // Never merge across the BS Degree / Higher Secondary wing divider bar
+    if (entryA.isBsDegree !== entryB.isBsDegree) return false
+    if ((hasMergedSchoolSpanByRow[rowA] && p < 5) || (hasMergedSchoolSpanByRow[rowB] && p < 5)) {
+      return false
+    }
+    const periodA = entryA.schedule.periods[p]
+    const periodB = entryB.schedule.periods[p]
+    const slotA = entryA.slots[p]
+    const slotB = entryB.slots[p]
+    if (!periodA || !periodB || !slotA || !slotB) return false
+
+    const subjA = normalizeArabicTimetableText(slotA.subject)
+    const subjB = normalizeArabicTimetableText(slotB.subject)
+    const teacherA = sanitizeTimetableTeacher(slotA.teacher)
+    const teacherB = sanitizeTimetableTeacher(slotB.teacher)
+    if (!subjA || !teacherA || !subjB || !teacherB) return false
+    if (subjA !== subjB || teacherA !== teacherB) return false
+
+    const timeA = compactTimeLabel(periodA.time || '').toLowerCase()
+    const timeB = compactTimeLabel(periodB.time || '').toLowerCase()
+    return timeA === timeB
+  }
+
+  // PASS 1: Draw wing divider, row base boxes, English Class column, and HS SCHOOL CLASSES blocks
+  if (hsDividerY !== null) {
+    pdf.setFillColor(236, 253, 245)
+    pdf.setDrawColor(16, 185, 129)
+    pdf.setLineWidth(0.25)
+    pdf.rect(marginX, hsDividerY, contentWidth, dividerGap, 'FD')
+    setFont('bold')
+    pdf.setFontSize(5.0)
+    pdf.setTextColor(6, 95, 70)
+    pdf.text('HIGHER SECONDARY WING (HS 2A • HS 2B • HS 1)', marginX + 3, hsDividerY + 1.9)
+  }
 
   schedulesByClass.forEach((entry, rowIdx) => {
-    if (!isJuniorPage && !entry.isBsDegree && !insertedHsDivider) {
-      insertedHsDivider = true
-      pdf.setFillColor(236, 253, 245)
-      pdf.setDrawColor(16, 185, 129)
-      pdf.setLineWidth(0.25)
-      pdf.rect(marginX, y, contentWidth, dividerGap, 'FD')
-      setFont('bold')
-      pdf.setFontSize(5.0)
-      pdf.setTextColor(6, 95, 70)
-      pdf.text(
-        'HIGHER SECONDARY WING (HS 2A • HS 2B • HS 1) — PERIODS 1 TO 5: SCHOOL CLASSES',
-        marginX + 3,
-        y + 1.9,
-      )
-      y += dividerGap
-    }
-
+    const rowY = rowTopYs[rowIdx]
     const rowBg: [number, number, number] =
       rowIdx % 2 === 0 ? [255, 255, 255] : [248, 250, 252]
 
@@ -601,7 +666,7 @@ function drawArabicTimetableMatrixPage(params: {
     pdf.setFillColor(...rowBg)
     pdf.setDrawColor(186, 198, 212)
     pdf.setLineWidth(0.24)
-    pdf.rect(marginX, y, contentWidth, rowH, 'FD')
+    pdf.rect(marginX, rowY, contentWidth, rowH, 'FD')
 
     // Class identity column cell (English class name strictly!)
     if (entry.isBsDegree) {
@@ -610,31 +675,18 @@ function drawArabicTimetableMatrixPage(params: {
       pdf.setFillColor(239, 246, 255)
     }
     pdf.setDrawColor(186, 198, 212)
-    pdf.rect(marginX, y, classColW, rowH, 'FD')
+    pdf.rect(marginX, rowY, classColW, rowH, 'FD')
 
     setFont('bold')
     pdf.setFontSize(isJuniorPage ? 12.5 : 9.4)
     pdf.setTextColor(8, 30, 33)
-    pdf.text(entry.className, marginX + classColW / 2, y + rowH / 2 + 1.6, {
+    pdf.text(entry.className, marginX + classColW / 2, rowY + rowH / 2 + 1.6, {
       align: 'center',
     })
 
-    // Detect HS 2A / HS 2B / HS 1 merged SCHOOL CLASSES span (Periods 1–5)
-    const hasMergedSchoolSpan =
-      isHsMergedSchoolClass(entry.className) &&
-      maxPeriods >= 5 &&
-      entry.slots
-        .slice(0, 5)
-        .every((s) => String(s?.subject || '').trim().toUpperCase() === 'SCHOOL CLASSES')
-
-    if (hasMergedSchoolSpan) {
-      const spanX = marginX + classColW
-      const spanW = periodColW * 5
-      pdf.setFillColor(241, 245, 249)
-      pdf.setDrawColor(148, 163, 184)
-      pdf.setLineWidth(0.24)
-      pdf.rect(spanX, y, spanW, rowH, 'FD')
-
+    // HS 2A / HS 2B / HS 1 merged SCHOOL CLASSES span (Periods 1–5)
+    // Split cleanly around the Period 3 double-line divider so neither text nor border collides
+    if (hasMergedSchoolSpanByRow[rowIdx]) {
       const p1Start = entry.schedule.periods[0]?.time?.split(/[–-]/)[0]?.trim() || ''
       const p5End = entry.schedule.periods[4]?.time?.split(/[–-]/)[1]?.trim() || ''
       const stdP1Start = columnHeaderTimings[0]?.split(/[–-]/)[0]?.trim() || ''
@@ -645,32 +697,77 @@ function drawArabicTimetableMatrixPage(params: {
         (compactTimeLabel(p1Start).toLowerCase() !== compactTimeLabel(stdP1Start).toLowerCase() ||
           compactTimeLabel(p5End).toLowerCase() !== compactTimeLabel(stdP5End).toLowerCase())
 
+      // Left block: Periods 1–3 (before breakfast double-line)
+      const leftSpanX = getPeriodCellX(0)
+      const leftSpanW = periodColW * 3
+      pdf.setFillColor(241, 245, 249)
+      pdf.setDrawColor(148, 163, 184)
+      pdf.setLineWidth(0.24)
+      pdf.rect(leftSpanX, rowY, leftSpanW, rowH, 'FD')
+
       setFont('bold')
-      pdf.setFontSize(12.2)
+      pdf.setFontSize(11.4)
       pdf.setTextColor(30, 41, 59)
       pdf.text(
         'SCHOOL CLASSES',
-        spanX + spanW / 2,
-        y + rowH / 2 + (hasCustomSpanTiming ? 0.5 : 1.7),
+        leftSpanX + leftSpanW / 2,
+        rowY + rowH / 2 + (hasCustomSpanTiming ? 0.4 : 1.6),
         { align: 'center' },
       )
       if (hasCustomSpanTiming) {
         setFont('semibold')
-        pdf.setFontSize(6.8)
+        pdf.setFontSize(6.4)
         pdf.setTextColor(3, 105, 161)
         pdf.text(
           `${compactTimeLabel(p1Start)} – ${compactTimeLabel(p5End)}`,
-          spanX + spanW / 2,
-          y + rowH / 2 + 5.2,
+          leftSpanX + leftSpanW / 2,
+          rowY + rowH / 2 + 5.0,
           { align: 'center' },
         )
       }
-    }
 
-    const startPeriod = hasMergedSchoolSpan ? 5 : 0
+      // Right block: Periods 4–5 (after breakfast double-line)
+      const rightSpanX = getPeriodCellX(3)
+      const rightSpanW = periodColW * 2
+      pdf.setFillColor(241, 245, 249)
+      pdf.setDrawColor(148, 163, 184)
+      pdf.setLineWidth(0.24)
+      pdf.rect(rightSpanX, rowY, rightSpanW, rowH, 'FD')
+
+      setFont('bold')
+      pdf.setFontSize(9.6)
+      pdf.setTextColor(51, 65, 85)
+      pdf.text('SCHOOL CLASSES', rightSpanX + rightSpanW / 2, rowY + rowH / 2 + 1.4, {
+        align: 'center',
+      })
+    }
+  })
+
+  // PASS 2: Draw period cells (merging vertically adjacent clubbed classes into one unified cell)
+  schedulesByClass.forEach((entry, rowIdx) => {
+    const cellY = rowTopYs[rowIdx]
+    const rowBg: [number, number, number] =
+      rowIdx % 2 === 0 ? [255, 255, 255] : [248, 250, 252]
+    const startPeriod = hasMergedSchoolSpanByRow[rowIdx] ? 5 : 0
 
     for (let p = startPeriod; p < maxPeriods; p++) {
-      const cellX = marginX + classColW + p * periodColW
+      // Skip if this cell was already merged into the clubbed cell starting in the row above
+      if (rowIdx > 0 && canMergePeriodRows(rowIdx - 1, rowIdx, p)) {
+        continue
+      }
+
+      // Count how many consecutive vertical class rows share this exact clubbed class
+      let spanCount = 1
+      while (
+        rowIdx + spanCount < schedulesByClass.length &&
+        canMergePeriodRows(rowIdx, rowIdx + spanCount, p)
+      ) {
+        spanCount += 1
+      }
+
+      const cellX = getPeriodCellX(p)
+      const cellH = spanCount * rowH
+      const isMergedClubbedCell = spanCount >= 2
       const period = entry.schedule.periods[p]
       const slot = entry.slots[p]
 
@@ -681,19 +778,21 @@ function drawArabicTimetableMatrixPage(params: {
         pdf.setFillColor(250, 251, 252)
         pdf.setDrawColor(216, 224, 234)
         pdf.setLineWidth(0.22)
-        pdf.rect(cellX, y, periodColW, rowH, 'FD')
+        pdf.rect(cellX, cellY, periodColW, cellH, 'FD')
         continue
       }
 
       const isNonTeaching = isNonTeachingTimetableSlot(slot)
-      if (isNonTeaching) {
+      if (isMergedClubbedCell) {
+        pdf.setFillColor(255, 255, 255)
+      } else if (isNonTeaching) {
         pdf.setFillColor(244, 247, 250)
       } else {
         pdf.setFillColor(...rowBg)
       }
       pdf.setDrawColor(186, 198, 212)
       pdf.setLineWidth(0.24)
-      pdf.rect(cellX, y, periodColW, rowH, 'FD')
+      pdf.rect(cellX, cellY, periodColW, cellH, 'FD')
 
       const innerPad = isJuniorPage ? 2.0 : 1.15
       const cellInnerW = periodColW - innerPad * 2
@@ -710,22 +809,137 @@ function drawArabicTimetableMatrixPage(params: {
       const timingBandH = showLocalTiming ? (isJuniorPage ? 6.4 : 4.0) : 0
       if (showLocalTiming) {
         pdf.setFillColor(224, 242, 254)
-        pdf.rect(cellX + 0.3, y + 0.3, periodColW - 0.6, timingBandH - 0.3, 'F')
+        pdf.rect(cellX + 0.3, cellY + 0.3, periodColW - 0.6, timingBandH - 0.3, 'F')
         setFont('bold')
         pdf.setFontSize(isJuniorPage ? 8.2 : 5.7)
         pdf.setTextColor(3, 105, 161)
         pdf.text(
           formatSingleLineFit(pdf, compactTimeLabel(period.time), cellInnerW),
           centerX,
-          y + (isJuniorPage ? 4.4 : 3.0),
+          cellY + (isJuniorPage ? 4.4 : 3.0),
           { align: 'center' },
         )
       }
 
-      const contentTop = y + timingBandH
-      const contentH = rowH - timingBandH
+      const contentTop = cellY + timingBandH
+      const contentH = cellH - timingBandH
       const hasTeacher = Boolean(teacherName)
 
+      if (isMergedClubbedCell && hasTeacher) {
+        // Vertically centered unified Subject + Usthad block for clubbed classes (e.g., BS 3 & BS 2, 9th & 8th)
+        const singleSubjTarget = isJuniorPage ? 20.5 : 13.4
+        const twoLineSubjTarget = isJuniorPage ? 17.0 : 11.4
+        const teacherTargetSize = isJuniorPage ? 14.5 : 9.6
+        const teacherMinSize = isJuniorPage ? 9.5 : 6.6
+
+        if (hasUthman && ARABIC_REGEX.test(normalizedSubject)) {
+          const fitted = fitArabicBlockInCell({
+            pdf,
+            rawText: normalizedSubject,
+            maxWidth: cellInnerW,
+            singleLineSize: singleSubjTarget,
+            twoLineSize: twoLineSubjTarget,
+            minSize: isJuniorPage ? 10.0 : 7.4,
+            weight: 'bold',
+            allowTwoLines: true,
+          })
+
+          const subjLineStep = fitted.lines.length > 1 ? fitted.fontSize * 0.48 : 0
+          const subjBlockH =
+            fitted.lines.length === 1
+              ? fitted.fontSize * 0.36
+              : subjLineStep + fitted.fontSize * 0.36
+          const gapBetweenSubjAndTeacher = isJuniorPage ? 7.5 : 4.6
+          const teacherBlockH = teacherTargetSize * 0.34
+          const totalGroupH = subjBlockH + gapBetweenSubjAndTeacher + teacherBlockH
+          const groupStartY = contentTop + (contentH - totalGroupH) / 2
+          const firstSubjBaselineY = groupStartY + fitted.fontSize * 0.30
+
+          pdf.setTextColor(11, 18, 32)
+          fitted.lines.forEach((line, lIdx) => {
+            pdf.setFont('UthmanTN1', 'bold')
+            pdf.setFontSize(fitted.fontSize)
+            pdf.text(
+              shapeArabicLineForUthmanVector(line, false),
+              centerX,
+              firstSubjBaselineY + lIdx * subjLineStep,
+              { align: 'center' },
+            )
+          })
+
+          const teacherBaselineY =
+            firstSubjBaselineY +
+            (fitted.lines.length - 1) * subjLineStep +
+            gapBetweenSubjAndTeacher +
+            teacherBlockH * 0.65
+
+          pdf.setTextColor(4, 108, 78)
+          if (ARABIC_REGEX.test(teacherName)) {
+            drawSafeVectorText(pdf, teacherName, centerX, teacherBaselineY, {
+              align: 'center',
+              hasUthman,
+              weight: 'normal',
+              fontSize: teacherTargetSize,
+              minFontSize: teacherMinSize,
+              maxWidth: cellInnerW,
+            })
+          } else {
+            setFont('semibold')
+            pdf.setFontSize(isJuniorPage ? 9.2 : 6.2)
+            pdf.text(
+              formatSingleLineFit(pdf, compactTeacherForMatrix(teacherName), cellInnerW),
+              centerX,
+              teacherBaselineY,
+              { align: 'center' },
+            )
+          }
+        } else {
+          setFont('bold')
+          pdf.setFontSize(isJuniorPage ? 12.2 : 8.4)
+          pdf.setTextColor(15, 23, 42)
+          const subjectLines = pdf
+            .splitTextToSize(normalizedSubject, cellInnerW)
+            .slice(0, 2) as string[]
+          const lineStep = isJuniorPage ? 5.6 : 3.8
+          const gapY = isJuniorPage ? 7.0 : 4.4
+          const centerY = contentTop + contentH / 2
+          const firstSubjY =
+            subjectLines.length === 1 ? centerY - gapY / 2 : centerY - gapY / 2 - lineStep / 2
+          subjectLines.forEach((line, lIdx) => {
+            pdf.text(
+              formatSingleLineFit(pdf, line, cellInnerW),
+              centerX,
+              firstSubjY + lIdx * lineStep,
+              { align: 'center' },
+            )
+          })
+          const teacherBaselineY =
+            firstSubjY + (subjectLines.length - 1) * lineStep + gapY
+          pdf.setTextColor(4, 108, 78)
+          if (hasUthman && ARABIC_REGEX.test(teacherName)) {
+            drawSafeVectorText(pdf, teacherName, centerX, teacherBaselineY, {
+              align: 'center',
+              hasUthman,
+              weight: 'normal',
+              fontSize: teacherTargetSize,
+              minFontSize: teacherMinSize,
+              maxWidth: cellInnerW,
+            })
+          } else {
+            setFont('semibold')
+            pdf.setFontSize(isJuniorPage ? 9.2 : 6.2)
+            pdf.text(
+              formatSingleLineFit(pdf, compactTeacherForMatrix(teacherName), cellInnerW),
+              centerX,
+              teacherBaselineY,
+              { align: 'center' },
+            )
+          }
+        }
+        continue
+      }
+
+      // Standard single-row cell layout
       // Reserve bottom strip exclusively for Teacher ONLY when teacherName exists
       const teacherZoneH = hasTeacher ? (isJuniorPage ? 11.5 : 5.8) : 0
       const subjectZoneTop = contentTop + (isJuniorPage ? 1.5 : 0.7)
@@ -766,16 +980,14 @@ function drawArabicTimetableMatrixPage(params: {
 
         const lineStep =
           fitted.lines.length > 1
-            ? Math.min(
-                subjectZoneH * 0.48,
-                fitted.fontSize * 0.46,
-              )
+            ? Math.min(subjectZoneH * 0.48, fitted.fontSize * 0.46)
             : 0
-        const blockHeight = fitted.lines.length === 1 ? fitted.fontSize * 0.34 : lineStep + fitted.fontSize * 0.32
+        const blockHeight =
+          fitted.lines.length === 1
+            ? fitted.fontSize * 0.34
+            : lineStep + fitted.fontSize * 0.32
         const firstBaselineY =
-          subjectZoneTop +
-          (subjectZoneH - blockHeight) / 2 +
-          fitted.fontSize * 0.28
+          subjectZoneTop + (subjectZoneH - blockHeight) / 2 + fitted.fontSize * 0.28
 
         fitted.lines.forEach((line, lIdx) => {
           pdf.setFont('UthmanTN1', 'bold')
@@ -800,9 +1012,7 @@ function drawArabicTimetableMatrixPage(params: {
           .slice(0, 2) as string[]
         const lineStep = isJuniorPage ? 5.2 : 3.6
         const baseY =
-          subjectZoneTop +
-          subjectZoneH / 2 +
-          (subjectLines.length === 1 ? 1.3 : -0.6)
+          subjectZoneTop + subjectZoneH / 2 + (subjectLines.length === 1 ? 1.3 : -0.6)
         subjectLines.forEach((line, lIdx) => {
           pdf.text(
             formatSingleLineFit(pdf, line, cellInnerW),
@@ -816,7 +1026,7 @@ function drawArabicTimetableMatrixPage(params: {
       // Teacher / Usthad name at bottom of cell — NEVER drawn when teacherName is empty (e.g., بدون أستاذ)
       if (hasTeacher) {
         pdf.setTextColor(4, 108, 78)
-        const teacherY = y + rowH - (isJuniorPage ? 4.4 : 2.15)
+        const teacherY = cellY + cellH - (isJuniorPage ? 4.4 : 2.15)
         if (hasUthman && ARABIC_REGEX.test(teacherName)) {
           drawSafeVectorText(pdf, teacherName, centerX, teacherY, {
             align: 'center',
@@ -838,9 +1048,33 @@ function drawArabicTimetableMatrixPage(params: {
         }
       }
     }
-
-    y += rowH
   })
+
+  y = cursorY
+
+  // Render unbroken crisp vertical double-line dividers after Period 3 (Breakfast)
+  // and after Period 7 (Lunch) from top of table header all the way to bottom of HS 1
+  const tableBottomY = y
+  if (dividerAfterPeriods.length > 0) {
+    for (const boundary of dividerAfterPeriods) {
+      const gx = getDividerGutterX(boundary)
+      const totalH = tableBottomY - tableTopY
+      // Pure white unbroken vertical gutter channel
+      pdf.setFillColor(255, 255, 255)
+      pdf.rect(gx, tableTopY, gutterW, totalH, 'F')
+
+      // Crisp double vertical border lines on left and right edges of the gutter
+      pdf.setDrawColor(8, 30, 33)
+      pdf.setLineWidth(0.45)
+      pdf.line(gx, tableTopY, gx, tableBottomY)
+      pdf.line(gx + gutterW, tableTopY, gx + gutterW, tableBottomY)
+
+      // Clean top and bottom cap lines aligning flush with the table border
+      pdf.setLineWidth(0.35)
+      pdf.line(gx, tableTopY, gx + gutterW, tableTopY)
+      pdf.line(gx, tableBottomY, gx + gutterW, tableBottomY)
+    }
+  }
 
   drawFooter({
     pdf,
@@ -1004,6 +1238,7 @@ export async function exportClassTimetablePdf(params: {
     teacher: string
     isNonTeaching: boolean
     isMine: boolean
+    endPeriodNum: number
   }
 
   const displayRows: DisplayRow[] = []
@@ -1018,6 +1253,7 @@ export async function exportClassTimetablePdf(params: {
       teacher: '',
       isNonTeaching: true,
       isMine: false,
+      endPeriodNum: 5,
     })
   }
 
@@ -1041,13 +1277,32 @@ export async function exportClassTimetablePdf(params: {
       teacher,
       isNonTeaching,
       isMine,
+      endPeriodNum: idx + 1,
     })
   })
 
+  const isSeniorClass = PAGE1_SENIOR_CLASSES.includes(normClass)
+  const shouldInsertMealBreakAfter = (rowIdx: number): boolean => {
+    if (!isSeniorClass) return false
+    const curr = displayRows[rowIdx]
+    const next = displayRows[rowIdx + 1]
+    if (!curr || !next) return false
+    return (
+      (curr.endPeriodNum <= 3 && next.endPeriodNum >= 4) ||
+      (curr.endPeriodNum <= 7 && next.endPeriodNum >= 8)
+    )
+  }
+
+  const mealDividerH = 2.6
+  const totalMealDividers = displayRows.reduce(
+    (count, _, idx) => count + (shouldInsertMealBreakAfter(idx) ? 1 : 0),
+    0,
+  )
+
   const footerY = 196
-  const maxBodyH = footerY - 8 - y
+  const maxBodyH = footerY - 8 - y - totalMealDividers * mealDividerH
   const rowCount = Math.max(1, displayRows.length)
-  const rowH = Math.min(16.5, Math.max(11.5, Math.floor((maxBodyH / rowCount) * 10) / 10))
+  const rowH = Math.min(16.5, Math.max(11.0, Math.floor((maxBodyH / rowCount) * 10) / 10))
 
   displayRows.forEach((row, idx) => {
     if (row.isMine) {
@@ -1130,6 +1385,20 @@ export async function exportClassTimetablePdf(params: {
     }
 
     y += rowH
+
+    if (shouldInsertMealBreakAfter(idx)) {
+      // Crisp horizontal double-line break strip separating breakfast/lunch blocks
+      pdf.setFillColor(255, 255, 255)
+      pdf.rect(marginX, y, contentWidth, mealDividerH, 'F')
+      pdf.setDrawColor(8, 30, 33)
+      pdf.setLineWidth(0.45)
+      pdf.line(marginX, y, marginX + contentWidth, y)
+      pdf.line(marginX, y + mealDividerH, marginX + contentWidth, y + mealDividerH)
+      pdf.setLineWidth(0.32)
+      pdf.line(marginX, y, marginX, y + mealDividerH)
+      pdf.line(marginX + contentWidth, y, marginX + contentWidth, y + mealDividerH)
+      y += mealDividerH
+    }
   })
 
   drawFooter({
