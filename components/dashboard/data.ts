@@ -966,7 +966,7 @@ export const ARABIC_SENIOR_PERIOD_TIMINGS: PeriodTiming[] = [
 ]
 
 export const ARABIC_JUNIOR_HS_PERIOD_TIMINGS: PeriodTiming[] = [
-  { label: 'Period 1', time: '6:00 am – 7:00 am' },
+  { label: 'Period 1', time: '6:30 am – 7:15 am' },
   { label: 'Period 2', time: '7:15 am – 8:00 am' },
   { label: 'Period 3', time: '8:00 am – 8:30 am' },
   { label: 'Period 4', time: '8:30 am – 9:10 am' },
@@ -4013,7 +4013,8 @@ export function applyAcademyAdminConfig(config: AcademyAdminConfig): void {
 
   // 5. Rebuild CLASS_SEMESTER_SCHEDULES in-place (reset legacy pre-Arabic overrides automatically)
   const ttOverrides = config.timetableOverrides ?? {}
-  const isModernArabicTimetable = (config.arabicTimetableVersion ?? 0) >= 3
+  const ttVersion = config.arabicTimetableVersion ?? 0
+  const isModernArabicTimetable = ttVersion >= 3
   for (const clsName of Object.keys(BASE_TIMETABLES_SNAPSHOT)) {
     const customTt = isModernArabicTimetable ? ttOverrides[clsName] : undefined
     if (
@@ -4022,15 +4023,28 @@ export function applyAcademyAdminConfig(config: AcademyAdminConfig): void {
       Array.isArray(customTt.semester1) &&
       Array.isArray(customTt.semester2)
     ) {
+      const normalizedPeriods = customTt.periods.map((p, idx) => {
+        const rawTime = String(p.time || '').trim()
+        // Upgrade old pre-v4 default Period 1 (6:00 am – 7:00 am) to 6:30 am – 7:15 am while keeping any custom timing untouched
+        const isLegacyDefaultP1 =
+          ttVersion < 4 &&
+          idx === 0 &&
+          isJuniorSecondaryFivePeriodClass(clsName) &&
+          rawTime.replace(/\s*[–-]\s*/g, '–').toLowerCase() === '6:00 am–7:00 am'
+        return {
+          ...p,
+          time: isLegacyDefaultP1 ? '6:30 am – 7:15 am' : rawTime,
+        }
+      })
       const normalizedCustom: ClassSemesterTimetable = {
-        periods: customTt.periods.map((p) => ({ ...p })),
+        periods: normalizedPeriods,
         semester1: customTt.semester1.map((s) => ({
           subject: normalizeArabicTimetableText(s.subject),
-          teacher: String(s.teacher || '').trim(),
+          teacher: sanitizeTimetableTeacher(s.teacher),
         })),
         semester2: customTt.semester2.map((s) => ({
           subject: normalizeArabicTimetableText(s.subject),
-          teacher: String(s.teacher || '').trim(),
+          teacher: sanitizeTimetableTeacher(s.teacher),
         })),
       }
       CLASS_SEMESTER_SCHEDULES[clsName] = normalizedCustom
@@ -4485,7 +4499,7 @@ export function saveClassTimetableByPrincipal(
       ...current,
       ...(activeSemester ? { activeSemester } : {}),
       bsTimetableVersion: 2,
-      arabicTimetableVersion: 3,
+      arabicTimetableVersion: 4,
       timetableOverrides: nextTimetables,
     },
     {
@@ -4503,7 +4517,7 @@ export function resetClassTimetableByPrincipal(className: string): ClassSemester
   delete nextTimetables[normClass]
   saveAcademyAdminConfig({
     ...current,
-    arabicTimetableVersion: 3,
+    arabicTimetableVersion: 4,
     timetableOverrides: nextTimetables,
   })
   return getDefaultClassTimetable(normClass)

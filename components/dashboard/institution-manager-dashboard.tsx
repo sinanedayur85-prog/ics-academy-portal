@@ -661,7 +661,7 @@ export function InstitutionManagerDashboard() {
                   className="h-8 rounded-full bg-[#0095F6] px-3 text-xs font-semibold text-white hover:bg-[#0077CC]"
                 >
                   <Download className="mr-1.5 size-3.5" aria-hidden="true" />
-                  2-Page Master PDF
+                  3-Page Master PDF
                 </Button>
                 <Button
                   type="button"

@@ -35,8 +35,10 @@ import { downloadBlobOnDevice, printPdfBlobOnDevice } from '@/lib/mobile-pdf'
 
 const ARABIC_REGEX = /[\u0600-\u06FF]/
 
-const PAGE1_SENIOR_CLASSES = ['BS 5', 'BS 4', 'BS 3', 'BS 2', 'BS 1', 'HS 2A', 'HS 2B', 'HS 1']
-const PAGE2_JUNIOR_CLASSES = ['10th', '9th', '8th']
+const PAGE1_BS_CLASSES = ['BS 5', 'BS 4', 'BS 3', 'BS 2', 'BS 1']
+const PAGE2_HS_CLASSES = ['HS 2A', 'HS 2B', 'HS 1']
+const PAGE3_JUNIOR_CLASSES = ['10th', '9th', '8th']
+const ALL_SENIOR_TIMETABLE_CLASSES = [...PAGE1_BS_CLASSES, ...PAGE2_HS_CLASSES]
 
 function compactTimeLabel(raw: string): string {
   return String(raw || '')
@@ -352,6 +354,100 @@ function drawInstitutionalHeader(params: {
   pdf.text(badgeSub, badgeX + badgeW / 2, badgeY + badgeH - 1.5, { align: 'center' })
 }
 
+function drawMinimalTimetableHeader(params: {
+  pdf: jsPDF
+  logoDataUrl: string | null
+  setFont: (style: 'normal' | 'semibold' | 'bold') => void
+  setBrandFont: () => void
+  marginX: number
+  y: number
+  contentWidth: number
+  headerH: number
+  semester: 1 | 2
+}) {
+  const {
+    pdf,
+    logoDataUrl,
+    setFont,
+    setBrandFont,
+    marginX,
+    y,
+    contentWidth,
+    headerH,
+    semester,
+  } = params
+
+  const pageRight = marginX + contentWidth
+  const centerX = marginX + contentWidth / 2
+  const fontList = pdf.getFontList() as Record<string, string[]>
+  const hasSoraBold = Boolean(fontList?.Sora?.includes('bold'))
+  const hasSoraNormal = Boolean(fontList?.Sora?.includes('normal'))
+
+  // Dark Emerald-Teal Official Institutional Banner (#081E21)
+  pdf.setFillColor(8, 30, 33)
+  pdf.roundedRect(marginX, y, contentWidth, headerH, 3.2, 3.2, 'F')
+
+  // Subtle lime accent strip on left edge
+  pdf.setFillColor(163, 230, 53)
+  pdf.roundedRect(marginX, y, 2.2, headerH, 1.1, 1.1, 'F')
+
+  // Left ICS Academy logo mark
+  if (logoDataUrl) {
+    const boxW = headerH >= 20 ? 12.8 : 11.8
+    const boxH = headerH - 3.6
+    const boxX = marginX + 4.8
+    const boxY = y + 1.8
+    pdf.setFillColor(255, 255, 255)
+    pdf.roundedRect(boxX, boxY, boxW, boxH, 2.0, 2.0, 'F')
+    const markH = boxH - 2.0
+    const markW = markH * (381 / 512)
+    const markX = boxX + (boxW - markW) / 2
+    const markY = boxY + (boxH - markH) / 2
+    pdf.addImage(logoDataUrl, 'PNG', markX, markY, markW, markH)
+  }
+
+  // Center-aligned large title: ICS ACADEMY
+  setBrandFont()
+  pdf.setFontSize(headerH >= 20 ? 18.0 : 16.5)
+  pdf.setTextColor(255, 255, 255)
+  pdf.text('ICS ACADEMY', centerX, y + headerH * 0.49, { align: 'center' })
+
+  // Center-aligned smaller subtitle: TIME TABLE - Academic Year 2026 - 27
+  if (hasSoraNormal) {
+    pdf.setFont('Sora', 'normal')
+  } else if (hasSoraBold) {
+    pdf.setFont('Sora', 'bold')
+  } else {
+    setFont('semibold')
+  }
+  pdf.setFontSize(headerH >= 20 ? 9.0 : 8.5)
+  pdf.setTextColor(226, 232, 240)
+  pdf.text('TIME TABLE - Academic Year 2026 - 27', centerX, y + headerH * 0.81, {
+    align: 'center',
+  })
+
+  // Right-side clean Semester box (ONLY "SEMESTER X", no other text)
+  const badgeW = contentWidth >= 240 ? 48 : 42
+  const badgeH = headerH - 4.4
+  const badgeX = pageRight - badgeW - 3.8
+  const badgeY = y + 2.2
+  pdf.setFillColor(13, 46, 50)
+  pdf.setDrawColor(163, 230, 53)
+  pdf.setLineWidth(0.32)
+  pdf.roundedRect(badgeX, badgeY, badgeW, badgeH, 2.0, 2.0, 'FD')
+
+  if (hasSoraBold) {
+    pdf.setFont('Sora', 'bold')
+  } else {
+    setFont('bold')
+  }
+  pdf.setFontSize(10.2)
+  pdf.setTextColor(255, 255, 255)
+  pdf.text(`SEMESTER ${semester}`, badgeX + badgeW / 2, badgeY + badgeH / 2 + 1.3, {
+    align: 'center',
+  })
+}
+
 function drawFooter(params: {
   pdf: jsPDF
   setFont: (style: 'normal' | 'semibold' | 'bold') => void
@@ -424,10 +520,6 @@ function drawArabicTimetableMatrixPage(params: {
   semester: 1 | 2
   pageNum: number
   totalPages: number
-  eyebrow: string
-  subtitleLine2: string
-  badgeTop: string
-  badgeMain: string
   preparedByName: string
 }) {
   const {
@@ -440,10 +532,6 @@ function drawArabicTimetableMatrixPage(params: {
     semester,
     pageNum,
     totalPages,
-    eyebrow,
-    subtitleLine2,
-    badgeTop,
-    badgeMain,
     preparedByName,
   } = params
 
@@ -500,13 +588,7 @@ function drawArabicTimetableMatrixPage(params: {
     return bestRaw
   })
 
-  const todayFormatted = new Date().toLocaleDateString('en-IN', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  })
-
-  drawInstitutionalHeader({
+  drawMinimalTimetableHeader({
     pdf,
     logoDataUrl,
     setFont,
@@ -514,16 +596,11 @@ function drawArabicTimetableMatrixPage(params: {
     marginX,
     y,
     contentWidth,
-    headerH: 17.5,
-    eyebrow,
-    subtitleLine1: `ICS Da’wa College Manhappatta  •  Semester ${semester} (Academic Year 2026–27)`,
-    subtitleLine2,
-    badgeTop,
-    badgeMain,
-    badgeSub: `Page ${pageNum} of ${totalPages} • ${todayFormatted}`,
+    headerH: 18.5,
+    semester,
   })
 
-  y += 19.5
+  y += 20.5
 
   const classColW = 16.5
   // For BS 5 – HS 1 (Page 1), place crisp vertical double-line dividers after Period 3
@@ -585,24 +662,16 @@ function drawArabicTimetableMatrixPage(params: {
   y += headerRowH
 
   const footerY = 202.5
-  const dividerGap = isJuniorPage ? 0 : 2.6
-  const availableH = footerY - 2.2 - y - dividerGap
-  const maxRowCap = isJuniorPage ? 44 : 21.2
+  const availableH = footerY - 2.2 - y
+  const maxRowCap = isJuniorPage ? 44 : schedulesByClass.length <= 3 ? 42 : 31.8
   const rowH = Math.min(maxRowCap, Math.floor((availableH / schedulesByClass.length) * 10) / 10)
 
   // Precompute per-row top Y positions and HS SCHOOL CLASSES merge flags
   const rowTopYs: number[] = []
   const hasMergedSchoolSpanByRow: boolean[] = []
-  let hsDividerY: number | null = null
   let cursorY = y
-  let sawHsWing = false
 
   schedulesByClass.forEach((entry) => {
-    if (!isJuniorPage && !entry.isBsDegree && !sawHsWing) {
-      sawHsWing = true
-      hsDividerY = cursorY
-      cursorY += dividerGap
-    }
     rowTopYs.push(cursorY)
     const isMergedHs =
       isHsMergedSchoolClass(entry.className) &&
@@ -614,7 +683,7 @@ function drawArabicTimetableMatrixPage(params: {
     cursorY += rowH
   })
 
-  // Check whether two adjacent class rows in the same wing share a clubbed period
+  // Check whether two adjacent class rows share a clubbed period
   // (same period column, identical timing, identical non-empty subject & identical non-empty Usthad)
   const canMergePeriodRows = (rowA: number, rowB: number, p: number): boolean => {
     if (rowA < 0 || rowB < 0 || rowA >= schedulesByClass.length || rowB >= schedulesByClass.length) {
@@ -622,7 +691,6 @@ function drawArabicTimetableMatrixPage(params: {
     }
     const entryA = schedulesByClass[rowA]
     const entryB = schedulesByClass[rowB]
-    // Never merge across the BS Degree / Higher Secondary wing divider bar
     if (entryA.isBsDegree !== entryB.isBsDegree) return false
     if ((hasMergedSchoolSpanByRow[rowA] && p < 5) || (hasMergedSchoolSpanByRow[rowB] && p < 5)) {
       return false
@@ -645,18 +713,7 @@ function drawArabicTimetableMatrixPage(params: {
     return timeA === timeB
   }
 
-  // PASS 1: Draw wing divider, row base boxes, English Class column, and HS SCHOOL CLASSES blocks
-  if (hsDividerY !== null) {
-    pdf.setFillColor(236, 253, 245)
-    pdf.setDrawColor(16, 185, 129)
-    pdf.setLineWidth(0.25)
-    pdf.rect(marginX, hsDividerY, contentWidth, dividerGap, 'FD')
-    setFont('bold')
-    pdf.setFontSize(5.0)
-    pdf.setTextColor(6, 95, 70)
-    pdf.text('HIGHER SECONDARY WING (HS 2A • HS 2B • HS 1)', marginX + 3, hsDividerY + 1.9)
-  }
-
+  // PASS 1: Draw row base boxes, English Class column, and HS SCHOOL CLASSES blocks
   schedulesByClass.forEach((entry, rowIdx) => {
     const rowY = rowTopYs[rowIdx]
     const rowBg: [number, number, number] =
@@ -678,9 +735,9 @@ function drawArabicTimetableMatrixPage(params: {
     pdf.rect(marginX, rowY, classColW, rowH, 'FD')
 
     setFont('bold')
-    pdf.setFontSize(isJuniorPage ? 12.5 : 9.4)
+    pdf.setFontSize(isJuniorPage ? 12.5 : 10.8)
     pdf.setTextColor(8, 30, 33)
-    pdf.text(entry.className, marginX + classColW / 2, rowY + rowH / 2 + 1.6, {
+    pdf.text(entry.className, marginX + classColW / 2, rowY + rowH / 2 + 1.7, {
       align: 'center',
     })
 
@@ -941,24 +998,30 @@ function drawArabicTimetableMatrixPage(params: {
 
       // Standard single-row cell layout
       // Reserve bottom strip exclusively for Teacher ONLY when teacherName exists
-      const teacherZoneH = hasTeacher ? (isJuniorPage ? 11.5 : 5.8) : 0
-      const subjectZoneTop = contentTop + (isJuniorPage ? 1.5 : 0.7)
-      const subjectZoneH = Math.max(5, contentH - teacherZoneH - (isJuniorPage ? 2.0 : 1.0))
+      const teacherZoneH = hasTeacher
+        ? isJuniorPage
+          ? 11.5
+          : rowH >= 36
+            ? 9.8
+            : 8.2
+        : 0
+      const subjectZoneTop = contentTop + (isJuniorPage ? 1.5 : 1.0)
+      const subjectZoneH = Math.max(5, contentH - teacherZoneH - (isJuniorPage ? 2.0 : 1.4))
 
       const singleSubjTarget = isJuniorPage
         ? showLocalTiming
           ? 18.0
           : 19.5
         : showLocalTiming
-          ? 11.4
-          : 12.6
+          ? 12.2
+          : 13.4
       const twoLineSubjTarget = isJuniorPage
         ? showLocalTiming
           ? 15.0
           : 16.2
         : showLocalTiming
-          ? 9.6
-          : 10.8
+          ? 10.2
+          : 11.4
 
       if (hasUthman && ARABIC_REGEX.test(normalizedSubject)) {
         const fitted = fitArabicBlockInCell({
@@ -1026,19 +1089,19 @@ function drawArabicTimetableMatrixPage(params: {
       // Teacher / Usthad name at bottom of cell — NEVER drawn when teacherName is empty (e.g., بدون أستاذ)
       if (hasTeacher) {
         pdf.setTextColor(4, 108, 78)
-        const teacherY = cellY + cellH - (isJuniorPage ? 4.4 : 2.15)
+        const teacherY = cellY + cellH - (isJuniorPage ? 4.4 : rowH >= 36 ? 4.4 : 3.5)
         if (hasUthman && ARABIC_REGEX.test(teacherName)) {
           drawSafeVectorText(pdf, teacherName, centerX, teacherY, {
             align: 'center',
             hasUthman,
             weight: 'normal',
-            fontSize: isJuniorPage ? 13.8 : 9.2,
-            minFontSize: isJuniorPage ? 9.0 : 6.4,
+            fontSize: isJuniorPage ? 13.8 : 9.8,
+            minFontSize: isJuniorPage ? 9.0 : 6.6,
             maxWidth: cellInnerW,
           })
         } else {
           setFont('semibold')
-          pdf.setFontSize(isJuniorPage ? 8.8 : 5.8)
+          pdf.setFontSize(isJuniorPage ? 8.8 : 6.0)
           pdf.text(
             formatSingleLineFit(pdf, compactTeacherForMatrix(teacherName), cellInnerW),
             centerX,
@@ -1090,9 +1153,10 @@ function drawArabicTimetableMatrixPage(params: {
 }
 
 /**
- * 1. Master Timetable — 2-Page A4 Landscape Arabic Vector Grid PDF:
- *    - Page 1: BS 5, BS 4, BS 3, BS 2, BS 1, HS 2A, HS 2B, HS 1 (10+ periods, HS Periods 1–5 merged SCHOOL CLASSES)
- *    - Page 2: 10th, 9th, 8th (Dedicated 5-period schedule)
+ * 1. Master Timetable — 3-Page A4 Landscape Arabic Vector Grid PDF:
+ *    - Page 1: BS 5, BS 4, BS 3, BS 2, BS 1 (BS Degree Wing — 10 periods)
+ *    - Page 2: HS 2A, HS 2B, HS 1 (Higher Secondary Wing — 10 periods, Periods 1–5 merged SCHOOL CLASSES)
+ *    - Page 3: 10th, 9th, 8th (High School Section — Dedicated 5-period schedule)
  */
 export async function exportAllClassesMasterTimetablePdf(params: {
   semester?: 1 | 2
@@ -1102,25 +1166,21 @@ export async function exportAllClassesMasterTimetablePdf(params: {
   const semester = params.semester ?? getActiveSemester()
   const { pdf, logoDataUrl, hasUthman, setFont, setBrandFont } = await createVectorPdf('landscape')
 
-  // Page 1: BS 5 down to HS 1
+  // Page 1: BS 5 down to BS 1
   drawArabicTimetableMatrixPage({
     pdf,
     logoDataUrl,
     hasUthman,
     setFont,
     setBrandFont,
-    classNames: PAGE1_SENIOR_CLASSES,
+    classNames: PAGE1_BS_CLASSES,
     semester,
     pageNum: 1,
-    totalPages: 2,
-    eyebrow: 'OFFICIAL ARABIC MASTER TIMETABLE • BS DEGREE & HIGHER SECONDARY (BS 5 – HS 1)',
-    subtitleLine2: 'Classes: BS 5, BS 4, BS 3, BS 2, BS 1, HS 2A, HS 2B, HS 1  |  Periods 1–10 (6:30 am – 4:00 pm)',
-    badgeTop: 'DA’WA COLLEGE',
-    badgeMain: `SEMESTER ${semester}`,
+    totalPages: 3,
     preparedByName: params.preparedByName || ACADEMY_PRINCIPAL.name,
   })
 
-  // Page 2: 10th, 9th, 8th (5 Periods)
+  // Page 2: Higher Secondary Wing (HS 2A, HS 2B, HS 1)
   pdf.addPage('a4', 'landscape')
   drawArabicTimetableMatrixPage({
     pdf,
@@ -1128,14 +1188,25 @@ export async function exportAllClassesMasterTimetablePdf(params: {
     hasUthman,
     setFont,
     setBrandFont,
-    classNames: PAGE2_JUNIOR_CLASSES,
+    classNames: PAGE2_HS_CLASSES,
     semester,
     pageNum: 2,
-    totalPages: 2,
-    eyebrow: 'OFFICIAL ARABIC TIMETABLE • HIGH SCHOOL SECTION (10th, 9th, 8th)',
-    subtitleLine2: 'Classes: 10th, 9th, 8th  |  Dedicated 5-Period Academy Schedule (6:00 am – 9:10 am & 3:15 pm – 4:00 pm)',
-    badgeTop: 'HIGH SCHOOL',
-    badgeMain: '10th • 9th • 8th',
+    totalPages: 3,
+    preparedByName: params.preparedByName || ACADEMY_PRINCIPAL.name,
+  })
+
+  // Page 3: High School Section (10th, 9th, 8th)
+  pdf.addPage('a4', 'landscape')
+  drawArabicTimetableMatrixPage({
+    pdf,
+    logoDataUrl,
+    hasUthman,
+    setFont,
+    setBrandFont,
+    classNames: PAGE3_JUNIOR_CLASSES,
+    semester,
+    pageNum: 3,
+    totalPages: 3,
     preparedByName: params.preparedByName || ACADEMY_PRINCIPAL.name,
   })
 
@@ -1172,14 +1243,7 @@ export async function exportClassTimetablePdf(params: {
   const contentWidth = pageWidth - marginX * 2 // 275mm
   let y = 10
 
-  const teachingCount = slots.filter((s) => s && !isNonTeachingTimetableSlot(s)).length
-  const todayFormatted = new Date().toLocaleDateString('en-IN', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  })
-
-  drawInstitutionalHeader({
+  drawMinimalTimetableHeader({
     pdf,
     logoDataUrl,
     setFont,
@@ -1187,16 +1251,31 @@ export async function exportClassTimetablePdf(params: {
     marginX,
     y,
     contentWidth,
-    headerH: 24,
-    eyebrow: `OFFICIAL CLASS TIMETABLE • CLASS ${normClass.toUpperCase()}`,
-    subtitleLine1: `${classUsthad?.fullClassLabel || `Class ${normClass}`}  •  Class Usthad: ${classUsthad?.name || 'Assigned Faculty'}`,
-    subtitleLine2: `Academic Year 2026–27  |  Semester ${semester}  |  ${teachingCount} Teaching Periods (${schedule.periods.length} Total Slots)`,
-    badgeTop: 'CLASS SCHEDULE',
-    badgeMain: `CLASS ${normClass}`,
-    badgeSub: `Semester ${semester} • ${todayFormatted}`,
+    headerH: 21,
+    semester,
   })
 
-  y += 29
+  y += 24
+
+  // Clean class identity strip right above the table
+  pdf.setFillColor(240, 253, 244)
+  pdf.setDrawColor(187, 247, 208)
+  pdf.setLineWidth(0.28)
+  pdf.roundedRect(marginX, y, contentWidth, 7.6, 1.4, 1.4, 'FD')
+  setFont('bold')
+  pdf.setFontSize(8.4)
+  pdf.setTextColor(8, 30, 33)
+  pdf.text(`CLASS ${normClass.toUpperCase()}`, marginX + 3.5, y + 5.0)
+  if (classUsthad?.name) {
+    setFont('semibold')
+    pdf.setFontSize(7.6)
+    pdf.setTextColor(51, 65, 85)
+    pdf.text(`Class Usthad: ${classUsthad.name}`, marginX + contentWidth - 3.5, y + 5.0, {
+      align: 'right',
+    })
+  }
+
+  y += 9.8
 
   const colWidths = [16, 32, 54, 95, 78] // SL, Period, Time, Subject/Kitab, Usthad
   const colX: number[] = []
@@ -1281,7 +1360,7 @@ export async function exportClassTimetablePdf(params: {
     })
   })
 
-  const isSeniorClass = PAGE1_SENIOR_CLASSES.includes(normClass)
+  const isSeniorClass = ALL_SENIOR_TIMETABLE_CLASSES.includes(normClass)
   const shouldInsertMealBreakAfter = (rowIdx: number): boolean => {
     if (!isSeniorClass) return false
     const curr = displayRows[rowIdx]

@@ -3332,7 +3332,7 @@ export function UsthadDashboard() {
                           </p>
                         </div>
                         <span className="text-xs font-medium tabular-nums text-muted-foreground">
-                          {activeClassTimetable.periods[0]?.time?.split('–')[0]?.trim() || '6:00 am'} –{' '}
+                          {activeClassTimetable.periods[0]?.time?.split('–')[0]?.trim() || '6:30 am'} –{' '}
                           {activeClassTimetable.periods[4]?.time?.split('–')[1]?.trim() || '11:30 am'}
                         </span>
                       </div>
