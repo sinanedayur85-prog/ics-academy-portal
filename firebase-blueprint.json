@@ -1538,6 +1538,283 @@
         "createdAt",
         "updatedAtMs"
       ]
+    },
+    "CampusLiveConfig": {
+      "title": "CampusLiveConfig",
+      "description": "Real-time campus-wide operational state updated by the Principal, Institution Manager, Staff Secretary, or Usthads (Timetables, Active Semester, Student/Usthad/Leader Rosters, Announcements & Holidays, Monthly Attendance Overrides, and Staff Meetings).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Fixed configuration document identifier.",
+          "enum": [
+            "academy_admin_config",
+            "custom_notices",
+            "attendance_overrides",
+            "staff_meetings"
+          ],
+          "minLength": 14,
+          "maxLength": 32,
+          "pattern": "^[a-z_]+$"
+        },
+        "campusId": {
+          "type": "string",
+          "description": "Fixed campus tenant identifier (ics-academy).",
+          "enum": ["ics-academy"],
+          "minLength": 11,
+          "maxLength": 16
+        },
+        "stateKind": {
+          "type": "string",
+          "description": "Category matching the fixed document ID.",
+          "enum": [
+            "academy_admin_config",
+            "custom_notices",
+            "attendance_overrides",
+            "staff_meetings"
+          ],
+          "minLength": 14,
+          "maxLength": 32
+        },
+        "payload": {
+          "type": "object",
+          "description": "Structured native Firestore map holding the latest live state for this config kind."
+        },
+        "updatedByActorId": {
+          "type": "string",
+          "description": "Canonical staff, Principal, or Institution Manager actor ID who saved the update.",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^(usthad|principal|manager)-[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedByName": {
+          "type": "string",
+          "description": "Display name of the Principal, Usthad, or Manager who made the update.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the configuration document was first initialized."
+        },
+        "updatedAtMs": {
+          "type": "integer",
+          "description": "Epoch milliseconds of the latest live update.",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "id",
+        "campusId",
+        "stateKind",
+        "payload",
+        "updatedByActorId",
+        "updatedByName",
+        "createdAt",
+        "updatedAtMs"
+      ]
+    },
+    "CampusPeriodAttendance": {
+      "title": "CampusPeriodAttendance",
+      "description": "Real-time daily period-by-period attendance, substitute Usthad assignment, Not Held status, and reset tombstones submitted by Usthads, Principal, or Class Leaders.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Sanitized deterministic document ID derived from submissionKey.",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "campusId": {
+          "type": "string",
+          "description": "Fixed campus tenant identifier (ics-academy).",
+          "enum": ["ics-academy"],
+          "minLength": 11,
+          "maxLength": 16
+        },
+        "submissionKey": {
+          "type": "string",
+          "description": "Canonical period submission key (${date}__${className}__${periodIndex}).",
+          "minLength": 4,
+          "maxLength": 128
+        },
+        "date": {
+          "type": "string",
+          "description": "ISO date string (YYYY-MM-DD).",
+          "minLength": 8,
+          "maxLength": 20
+        },
+        "className": {
+          "type": "string",
+          "description": "Target class name.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "periodIndex": {
+          "type": "integer",
+          "description": "1-based period number.",
+          "minimum": 1,
+          "maximum": 15
+        },
+        "periodLabel": {
+          "type": "string",
+          "description": "Period label (e.g., Period 1).",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "periodTime": {
+          "type": "string",
+          "description": "Formatted period timing string.",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "subject": {
+          "type": "string",
+          "description": "Subject or Kitab title for this period.",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "teacher": {
+          "type": "string",
+          "description": "Scheduled Usthad name.",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "submittedByLeaderId": {
+          "type": "string",
+          "description": "Portal or leader identifier of the original submitter.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "submittedByName": {
+          "type": "string",
+          "description": "Display name of the submitter.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "submittedByRole": {
+          "type": "string",
+          "description": "Role label of the submitter.",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "submittedAt": {
+          "type": "string",
+          "description": "ISO timestamp when initially submitted.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "lastEditedByName": {
+          "type": "string",
+          "description": "Optional display name of the staff member who last edited.",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "lastEditedByRole": {
+          "type": "string",
+          "description": "Optional role label of the last editor.",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "lastEditedById": {
+          "type": "string",
+          "description": "Optional ID of the last editor.",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "lastEditedAt": {
+          "type": "string",
+          "description": "Optional ISO timestamp of the last edit.",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "editCount": {
+          "type": "integer",
+          "description": "Optional count of edits applied.",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "records": {
+          "type": "object",
+          "description": "Map of studentId to present/absent/leave status."
+        },
+        "reasons": {
+          "type": "object",
+          "description": "Optional map of studentId to absence/leave reason."
+        },
+        "sessionStatus": {
+          "type": "string",
+          "description": "Session state (conducted, not-held, or substituted).",
+          "enum": ["conducted", "not-held", "substituted"],
+          "minLength": 8,
+          "maxLength": 15
+        },
+        "notHeldReason": {
+          "type": "string",
+          "description": "Optional reason why the period was marked Not Held.",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "markedNotHeldBy": {
+          "type": "string",
+          "description": "Optional label of who marked the period Not Held.",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "substituteUsthad": {
+          "type": "object",
+          "description": "Optional substitute Usthad assignment metadata."
+        },
+        "updatedByActorId": {
+          "type": "string",
+          "description": "Canonical portal actor ID who created or updated this document.",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^(st[d]?|usthad|principal|manager)-[a-zA-Z0-9_\\-]+$"
+        },
+        "isDeleted": {
+          "type": "boolean",
+          "description": "Whether this period attendance entry was reset/cleared."
+        },
+        "deletedAtMs": {
+          "type": "integer",
+          "description": "Optional epoch milliseconds when the period entry was cleared.",
+          "minimum": 0
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the document was created."
+        },
+        "updatedAtMs": {
+          "type": "integer",
+          "description": "Epoch milliseconds of the latest update.",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "id",
+        "campusId",
+        "submissionKey",
+        "date",
+        "className",
+        "periodIndex",
+        "periodLabel",
+        "periodTime",
+        "subject",
+        "teacher",
+        "submittedByLeaderId",
+        "submittedByName",
+        "submittedAt",
+        "records",
+        "sessionStatus",
+        "updatedByActorId",
+        "isDeleted",
+        "createdAt",
+        "updatedAtMs"
+      ]
     }
   },
   "firestore": {
@@ -1596,6 +1873,14 @@
     "/campusProfilePhotos/{actorId}": {
       "schema": { "$ref": "#/entities/CampusProfilePhoto" },
       "description": "Stores shared profile photos for students, Usthads, and Principal so every member sees live avatars across Chats and dashboards."
+    },
+    "/campusLiveConfig/{configId}": {
+      "schema": { "$ref": "#/entities/CampusLiveConfig" },
+      "description": "Stores live real-time Principal, Usthad, Staff Secretary, and Manager updates (Timetables, Active Semester, Student/Usthad/Leader Rosters, Announcements & Holidays, Monthly Attendance Overrides, and Staff Meetings)."
+    },
+    "/campusPeriodAttendance/{submissionId}": {
+      "schema": { "$ref": "#/entities/CampusPeriodAttendance" },
+      "description": "Stores real-time daily period-by-period attendance, substitute Usthad assignments, Not Held status, and reset tombstones across all 11 classes."
     }
   }
 }

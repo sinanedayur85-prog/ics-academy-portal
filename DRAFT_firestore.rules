@@ -57,6 +57,18 @@ service cloud.firestore {
           actorId.matches('^st[d]?-[a-zA-Z0-9_\\-]+$')
           || actorId.matches('^usthad-[a-zA-Z0-9_\\-]+$')
           || actorId.matches('^principal-[a-zA-Z0-9_\\-]+$')
+          || actorId.matches('^manager-[a-zA-Z0-9_\\-]+$')
+        );
+    }
+
+    function isStaffOrManagerActorId(actorId) {
+      return actorId is string
+        && actorId.size() >= 4
+        && actorId.size() <= 64
+        && (
+          actorId.matches('^usthad-[a-zA-Z0-9_\\-]+$')
+          || actorId.matches('^principal-[a-zA-Z0-9_\\-]+$')
+          || actorId.matches('^manager-[a-zA-Z0-9_\\-]+$')
         );
     }
 
@@ -265,6 +277,10 @@ service cloud.firestore {
           'senderBadge',
           'text',
           'mediaType',
+          'callMeta',
+          'locationMeta',
+          'contactMeta',
+          'pollMeta',
           'mediaUrl',
           'mediaName',
           'mediaSizeLabel',
@@ -274,7 +290,11 @@ service cloud.firestore {
           'replyTo',
           'reactions',
           'deliveredTo',
+          'deliveredAtMap',
           'readBy',
+          'readAtMap',
+          'starredBy',
+          'isForwarded',
           'deletedFor',
           'isDeleted',
           'deletedBy',
@@ -297,7 +317,20 @@ service cloud.firestore {
         && data.text is string
         && data.text.size() <= 8000
         && data.mediaType is string
-        && (data.mediaType == 'none' || data.mediaType == 'voice' || data.mediaType == 'image' || data.mediaType == 'pdf')
+        && (
+          data.mediaType == 'none'
+          || data.mediaType == 'voice'
+          || data.mediaType == 'image'
+          || data.mediaType == 'pdf'
+          || data.mediaType == 'call'
+          || data.mediaType == 'location'
+          || data.mediaType == 'contact'
+          || data.mediaType == 'poll'
+        )
+        && (!('callMeta' in data) || (data.callMeta is map && data.callMeta.size() <= 8))
+        && (!('locationMeta' in data) || (data.locationMeta is map && data.locationMeta.size() <= 6))
+        && (!('contactMeta' in data) || (data.contactMeta is map && data.contactMeta.size() <= 6))
+        && (!('pollMeta' in data) || (data.pollMeta is map && data.pollMeta.size() <= 6))
         && (!('mediaUrl' in data) || (data.mediaUrl is string && data.mediaUrl.size() <= 750000))
         && (!('mediaName' in data) || (data.mediaName is string && data.mediaName.size() <= 200))
         && (!('mediaSizeLabel' in data) || (data.mediaSizeLabel is string && data.mediaSizeLabel.size() <= 64))
@@ -311,10 +344,14 @@ service cloud.firestore {
         && data.deliveredTo.size() >= 1
         && data.deliveredTo.size() <= 300
         && data.deliveredTo[0] is string
+        && (!('deliveredAtMap' in data) || (data.deliveredAtMap is map && data.deliveredAtMap.size() <= 300))
         && data.readBy is list
         && data.readBy.size() >= 1
         && data.readBy.size() <= 300
         && data.readBy[0] is string
+        && (!('readAtMap' in data) || (data.readAtMap is map && data.readAtMap.size() <= 300))
+        && (!('starredBy' in data) || (data.starredBy is list && data.starredBy.size() <= 300 && (data.starredBy.size() == 0 || data.starredBy[0] is string)))
+        && (!('isForwarded' in data) || data.isForwarded is bool)
         && data.deletedFor is list
         && data.deletedFor.size() <= 300
         && (data.deletedFor.size() == 0 || data.deletedFor[0] is string)
@@ -553,10 +590,12 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().createdAtMs == existing().createdAtMs
         && (
-          incoming().diff(existing()).affectedKeys().hasOnly(['deliveredTo', 'readBy'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['deliveredTo', 'readBy', 'deliveredAtMap', 'readAtMap'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['reactions'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['pollMeta'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['starredBy'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['deletedFor'])
-          || (!existing().isDeleted && incoming().isDeleted == true && incoming().diff(existing()).affectedKeys().hasOnly(['isDeleted', 'deletedBy', 'deletedById', 'text', 'mediaType', 'mediaUrl']))
+          || (!existing().isDeleted && incoming().isDeleted == true && incoming().diff(existing()).affectedKeys().hasOnly(['isDeleted', 'deletedBy', 'deletedById', 'text', 'mediaType', 'mediaUrl', 'starredBy']))
         );
       allow delete: if false;
     }
@@ -764,6 +803,835 @@ service cloud.firestore {
           'questions',
           'answers',
           'questionMarks',
+          'updatedAtMs'
+        ]);
+      allow delete: if false;
+    }
+
+    // Validation Blueprint: CampusCall
+    function isValidCampusCall(data) {
+      return data.keys().hasAll([
+          'id',
+          'campusId',
+          'roomId',
+          'callType',
+          'callerId',
+          'callerName',
+          'callerRole',
+          'calleeId',
+          'calleeName',
+          'calleeRole',
+          'status',
+          'offerSdp',
+          'callerCandidates',
+          'calleeCandidates',
+          'startedAtMs',
+          'createdAt',
+          'updatedAtMs'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'campusId',
+          'roomId',
+          'callType',
+          'callerId',
+          'callerName',
+          'callerRole',
+          'callerSubtitle',
+          'calleeId',
+          'calleeName',
+          'calleeRole',
+          'calleeSubtitle',
+          'status',
+          'offerSdp',
+          'answerSdp',
+          'callerCandidates',
+          'calleeCandidates',
+          'startedAtMs',
+          'connectedAtMs',
+          'endedAtMs',
+          'durationSec',
+          'createdAt',
+          'updatedAtMs'
+        ])
+        && isValidId(data.id)
+        && data.campusId == 'ics-academy'
+        && data.roomId is string
+        && data.roomId.size() >= 3
+        && data.roomId.size() <= 160
+        && data.callType is string
+        && (data.callType == 'voice' || data.callType == 'video')
+        && isPortalActorId(data.callerId)
+        && data.callerName is string
+        && data.callerName.size() >= 1
+        && data.callerName.size() <= 120
+        && data.callerRole is string
+        && (data.callerRole == 'student' || data.callerRole == 'usthad' || data.callerRole == 'principal')
+        && (!('callerSubtitle' in data) || (data.callerSubtitle is string && data.callerSubtitle.size() <= 120))
+        && isPortalActorId(data.calleeId)
+        && data.callerId != data.calleeId
+        && data.calleeName is string
+        && data.calleeName.size() >= 1
+        && data.calleeName.size() <= 120
+        && data.calleeRole is string
+        && (data.calleeRole == 'student' || data.calleeRole == 'usthad' || data.calleeRole == 'principal')
+        && (!('calleeSubtitle' in data) || (data.calleeSubtitle is string && data.calleeSubtitle.size() <= 120))
+        && data.status is string
+        && (
+          data.status == 'ringing'
+          || data.status == 'accepted'
+          || data.status == 'connected'
+          || data.status == 'declined'
+          || data.status == 'missed'
+          || data.status == 'ended'
+          || data.status == 'busy'
+        )
+        && data.offerSdp is string
+        && data.offerSdp.size() <= 24000
+        && (!('answerSdp' in data) || (data.answerSdp is string && data.answerSdp.size() <= 24000))
+        && data.callerCandidates is list
+        && data.callerCandidates.size() <= 60
+        && (data.callerCandidates.size() == 0 || data.callerCandidates[0] is string)
+        && data.calleeCandidates is list
+        && data.calleeCandidates.size() <= 60
+        && (data.calleeCandidates.size() == 0 || data.calleeCandidates[0] is string)
+        && data.startedAtMs is int
+        && data.startedAtMs > 0
+        && (!('connectedAtMs' in data) || (data.connectedAtMs is int && data.connectedAtMs >= 0))
+        && (!('endedAtMs' in data) || (data.endedAtMs is int && data.endedAtMs >= 0))
+        && (!('durationSec' in data) || (data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 86400))
+        && data.createdAt is timestamp
+        && data.updatedAtMs is int
+        && data.updatedAtMs > 0;
+    }
+
+    // Collection: /campusCalls/{callId}
+    match /campusCalls/{callId} {
+      allow get: if isValidId(callId)
+        && resource != null
+        && existing().campusId == 'ics-academy'
+        && isPortalActorId(existing().callerId)
+        && isPortalActorId(existing().calleeId);
+      allow list: if existing().campusId == 'ics-academy';
+      allow create: if isValidId(callId)
+        && isValidCampusCall(incoming())
+        && incoming().id == callId
+        && incoming().status == 'ringing'
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(callId)
+        && resource != null
+        && isValidCampusCall(incoming())
+        && incoming().id == existing().id
+        && incoming().campusId == existing().campusId
+        && incoming().roomId == existing().roomId
+        && incoming().callType == existing().callType
+        && incoming().callerId == existing().callerId
+        && incoming().calleeId == existing().calleeId
+        && incoming().offerSdp == existing().offerSdp
+        && incoming().startedAtMs == existing().startedAtMs
+        && incoming().createdAt == existing().createdAt
+        && !(existing().status in ['declined', 'missed', 'ended', 'busy'])
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['callerCandidates', 'updatedAtMs'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['calleeCandidates', 'updatedAtMs'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'answerSdp', 'calleeCandidates', 'connectedAtMs', 'updatedAtMs'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'connectedAtMs', 'updatedAtMs'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'endedAtMs', 'durationSec', 'updatedAtMs'])
+        );
+      allow delete: if false;
+    }
+
+    // Validation Blueprint: CampusMessengerUserState
+    function isValidMessengerUserState(data) {
+      return data.keys().hasAll([
+          'campusId',
+          'actorId',
+          'deletedMessageIds',
+          'clearedRoomAtMs',
+          'starredMessageIds',
+          'shortcutRoomIds',
+          'customLists',
+          'chatSettings',
+          'createdAt',
+          'updatedAtMs'
+        ])
+        && data.keys().hasOnly([
+          'campusId',
+          'actorId',
+          'deletedMessageIds',
+          'clearedRoomAtMs',
+          'starredMessageIds',
+          'shortcutRoomIds',
+          'customLists',
+          'chatSettings',
+          'createdAt',
+          'updatedAtMs'
+        ])
+        && data.campusId == 'ics-academy'
+        && isPortalActorId(data.actorId)
+        && data.deletedMessageIds is list
+        && data.deletedMessageIds.size() <= 500
+        && (data.deletedMessageIds.size() == 0 || data.deletedMessageIds[0] is string)
+        && data.clearedRoomAtMs is map
+        && data.clearedRoomAtMs.size() <= 150
+        && data.starredMessageIds is list
+        && data.starredMessageIds.size() <= 300
+        && (data.starredMessageIds.size() == 0 || data.starredMessageIds[0] is string)
+        && data.shortcutRoomIds is list
+        && data.shortcutRoomIds.size() <= 20
+        && (data.shortcutRoomIds.size() == 0 || data.shortcutRoomIds[0] is string)
+        && data.customLists is list
+        && data.customLists.size() <= 15
+        && (data.customLists.size() == 0 || data.customLists[0] is map)
+        && data.chatSettings is map
+        && data.chatSettings.size() <= 20
+        && data.createdAt is timestamp
+        && data.updatedAtMs is int
+        && data.updatedAtMs > 0;
+    }
+
+    // Collection: /campusMessengerUserState/{actorId}
+    match /campusMessengerUserState/{actorId} {
+      allow get: if isValidId(actorId)
+        && isPortalActorId(actorId)
+        && (resource == null || (existing().campusId == 'ics-academy' && existing().actorId == actorId));
+      allow list: if false;
+      allow create: if isValidId(actorId)
+        && isValidMessengerUserState(incoming())
+        && incoming().actorId == actorId
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(actorId)
+        && resource != null
+        && isValidMessengerUserState(incoming())
+        && incoming().campusId == existing().campusId
+        && incoming().actorId == existing().actorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'deletedMessageIds',
+          'clearedRoomAtMs',
+          'starredMessageIds',
+          'shortcutRoomIds',
+          'customLists',
+          'chatSettings',
+          'updatedAtMs'
+        ]);
+      allow delete: if false;
+    }
+
+    function isPrincipalActorId(actorId) {
+      return actorId is string
+        && actorId.size() >= 11
+        && actorId.size() <= 64
+        && actorId.matches('^principal-[a-zA-Z0-9_\\-]+$');
+    }
+
+    // Validation Blueprint: CampusLibraryChange
+    function isValidLibraryCatalogChange(data) {
+      return data.keys().hasAll([
+          'id',
+          'campusId',
+          'itemType',
+          'title',
+          'category',
+          'isDeleted',
+          'updatedByActorId',
+          'updatedByName',
+          'createdAt',
+          'updatedAtMs'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'campusId',
+          'itemType',
+          'title',
+          'category',
+          'arabicCategory',
+          'code',
+          'author',
+          'volumes',
+          'publisher',
+          'shelf',
+          'isDeleted',
+          'updatedByActorId',
+          'updatedByName',
+          'createdAt',
+          'updatedAtMs'
+        ])
+        && isValidId(data.id)
+        && data.id.size() >= 2
+        && data.campusId == 'ics-academy'
+        && data.itemType is string
+        && (data.itemType == 'kitab' || data.itemType == 'book')
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 240
+        && data.category is string
+        && data.category.size() >= 1
+        && data.category.size() <= 80
+        && (!('arabicCategory' in data) || (data.arabicCategory is string && data.arabicCategory.size() <= 80))
+        && (!('code' in data) || (data.code is string && data.code.size() <= 32))
+        && (!('author' in data) || (data.author is string && data.author.size() <= 160))
+        && (!('volumes' in data) || (data.volumes is string && data.volumes.size() <= 40))
+        && (!('publisher' in data) || (data.publisher is string && data.publisher.size() <= 120))
+        && (!('shelf' in data) || (data.shelf is string && data.shelf.size() <= 80))
+        && data.isDeleted is bool
+        && isPrincipalActorId(data.updatedByActorId)
+        && data.updatedByName is string
+        && data.updatedByName.size() >= 1
+        && data.updatedByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAtMs is int
+        && data.updatedAtMs > 0;
+    }
+
+    // Collection: /campusLibraryChanges/{itemId}
+    match /campusLibraryChanges/{itemId} {
+      allow get: if isValidId(itemId)
+        && resource != null
+        && existing().campusId == 'ics-academy';
+      allow list: if existing().campusId == 'ics-academy';
+      allow create: if isValidId(itemId)
+        && isValidLibraryCatalogChange(incoming())
+        && incoming().id == itemId
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(itemId)
+        && resource != null
+        && isValidLibraryCatalogChange(incoming())
+        && incoming().id == existing().id
+        && incoming().campusId == existing().campusId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'itemType',
+          'title',
+          'category',
+          'arabicCategory',
+          'code',
+          'author',
+          'volumes',
+          'publisher',
+          'shelf',
+          'isDeleted',
+          'updatedByActorId',
+          'updatedByName',
+          'updatedAtMs'
+        ]);
+      allow delete: if false;
+    }
+
+    // Validation Blueprint: CampusWebPushSub
+    function isValidWebPushSub(data) {
+      return data.keys().hasAll([
+          'id',
+          'campusId',
+          'endpoint',
+          'p256dh',
+          'auth',
+          'actorId',
+          'actorRole',
+          'actorName',
+          'className',
+          'assignedClasses',
+          'platform',
+          'createdAt',
+          'updatedAtMs'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'campusId',
+          'endpoint',
+          'p256dh',
+          'auth',
+          'actorId',
+          'actorRole',
+          'actorName',
+          'className',
+          'assignedClasses',
+          'platform',
+          'createdAt',
+          'updatedAtMs'
+        ])
+        && data.id is string
+        && data.id.size() == 45
+        && data.id.matches('^wsub_[a-f0-9]{40}$')
+        && data.campusId == 'ics-academy'
+        && data.endpoint is string
+        && data.endpoint.size() >= 16
+        && data.endpoint.size() <= 600
+        && data.endpoint.matches('^https://.*')
+        && data.p256dh is string
+        && data.p256dh.size() >= 16
+        && data.p256dh.size() <= 200
+        && data.p256dh.matches('^[A-Za-z0-9_\\-]+={0,2}$')
+        && data.auth is string
+        && data.auth.size() >= 8
+        && data.auth.size() <= 100
+        && data.auth.matches('^[A-Za-z0-9_\\-]+={0,2}$')
+        && isPortalActorId(data.actorId)
+        && data.actorRole is string
+        && (data.actorRole == 'student' || data.actorRole == 'usthad' || data.actorRole == 'principal')
+        && data.actorName is string
+        && data.actorName.size() >= 1
+        && data.actorName.size() <= 120
+        && data.className is string
+        && data.className.size() <= 60
+        && data.assignedClasses is list
+        && data.assignedClasses.size() <= 20
+        && (data.assignedClasses.size() == 0 || data.assignedClasses[0] is string)
+        && data.platform is string
+        && data.platform.size() >= 2
+        && data.platform.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAtMs is int
+        && data.updatedAtMs > 0;
+    }
+
+    // Collection: /campusWebPushSubs/{subId}
+    match /campusWebPushSubs/{subId} {
+      allow get: if subId.matches('^wsub_[a-f0-9]{40}$')
+        && resource != null
+        && existing().campusId == 'ics-academy';
+      allow list: if existing().campusId == 'ics-academy';
+      allow create: if subId.matches('^wsub_[a-f0-9]{40}$')
+        && isValidWebPushSub(incoming())
+        && incoming().id == subId
+        && incoming().createdAt == request.time;
+      allow update: if subId.matches('^wsub_[a-f0-9]{40}$')
+        && resource != null
+        && isValidWebPushSub(incoming())
+        && incoming().id == existing().id
+        && incoming().campusId == existing().campusId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'endpoint',
+          'p256dh',
+          'auth',
+          'actorId',
+          'actorRole',
+          'actorName',
+          'className',
+          'assignedClasses',
+          'platform',
+          'updatedAtMs'
+        ]);
+      allow delete: if subId.matches('^wsub_[a-f0-9]{40}$')
+        && resource != null
+        && existing().campusId == 'ics-academy';
+    }
+
+    // Validation Blueprint: CampusLeavePermission
+    function isValidCampusLeavePermission(data) {
+      return data.keys().hasAll([
+          'studentId',
+          'campusId',
+          'className',
+          'studentName',
+          'status',
+          'requestedAction',
+          'allowedAction',
+          'reregisterType',
+          'requestedAtMs',
+          'grantedAtMs',
+          'grantedById',
+          'grantedByName',
+          'grantedByRole',
+          'targetRecordId',
+          'lastUsedAtMs',
+          'createdAt',
+          'updatedAtMs'
+        ])
+        && data.keys().hasOnly([
+          'studentId',
+          'campusId',
+          'className',
+          'studentName',
+          'status',
+          'requestedAction',
+          'allowedAction',
+          'reregisterType',
+          'requestedAtMs',
+          'grantedAtMs',
+          'grantedById',
+          'grantedByName',
+          'grantedByRole',
+          'targetRecordId',
+          'lastUsedAtMs',
+          'createdAt',
+          'updatedAtMs'
+        ])
+        && data.studentId is string
+        && data.studentId.size() >= 4
+        && data.studentId.size() <= 64
+        && data.studentId.matches('^st[d]?-[a-zA-Z0-9_\\-]+$')
+        && data.campusId == 'ics-academy'
+        && data.className is string
+        && data.className.size() >= 1
+        && data.className.size() <= 40
+        && data.studentName is string
+        && data.studentName.size() >= 1
+        && data.studentName.size() <= 120
+        && data.status is string
+        && (data.status == 'locked' || data.status == 'requested' || data.status == 'allowed')
+        && data.requestedAction is string
+        && (data.requestedAction == 'none' || data.requestedAction == 'leave' || data.requestedAction == 'return')
+        && data.allowedAction is string
+        && (data.allowedAction == 'none' || data.allowedAction == 'leave' || data.allowedAction == 'return' || data.allowedAction == 'reregister')
+        && data.reregisterType is string
+        && (data.reregisterType == 'none' || data.reregisterType == 'leave' || data.reregisterType == 'return')
+        && data.requestedAtMs is int
+        && data.requestedAtMs >= 0
+        && data.grantedAtMs is int
+        && data.grantedAtMs >= 0
+        && data.grantedById is string
+        && data.grantedById.size() <= 64
+        && (data.grantedById == '' || isPortalActorId(data.grantedById))
+        && data.grantedByName is string
+        && data.grantedByName.size() <= 120
+        && data.grantedByRole is string
+        && (data.grantedByRole == 'none' || data.grantedByRole == 'usthad' || data.grantedByRole == 'principal')
+        && data.targetRecordId is string
+        && data.targetRecordId.size() <= 128
+        && data.lastUsedAtMs is int
+        && data.lastUsedAtMs >= 0
+        && data.createdAt is timestamp
+        && data.updatedAtMs is int
+        && data.updatedAtMs > 0;
+    }
+
+    // Collection: /campusLeavePermissions/{studentId}
+    match /campusLeavePermissions/{studentId} {
+      allow get: if isValidId(studentId)
+        && studentId.matches('^st[d]?-[a-zA-Z0-9_\\-]+$')
+        && (resource == null || (existing().campusId == 'ics-academy' && existing().studentId == studentId));
+      allow list: if existing().campusId == 'ics-academy';
+      allow create: if isValidId(studentId)
+        && studentId.matches('^st[d]?-[a-zA-Z0-9_\\-]+$')
+        && isValidCampusLeavePermission(incoming())
+        && incoming().studentId == studentId
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(studentId)
+        && studentId.matches('^st[d]?-[a-zA-Z0-9_\\-]+$')
+        && resource != null
+        && isValidCampusLeavePermission(incoming())
+        && incoming().studentId == existing().studentId
+        && incoming().campusId == existing().campusId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'className',
+          'studentName',
+          'status',
+          'requestedAction',
+          'allowedAction',
+          'reregisterType',
+          'requestedAtMs',
+          'grantedAtMs',
+          'grantedById',
+          'grantedByName',
+          'grantedByRole',
+          'targetRecordId',
+          'lastUsedAtMs',
+          'updatedAtMs'
+        ]);
+      allow delete: if false;
+    }
+
+    // Validation Blueprint: CampusProfilePhoto
+    function isValidCampusProfilePhoto(data) {
+      return data.keys().hasAll([
+          'actorId',
+          'campusId',
+          'actorRole',
+          'actorName',
+          'avatarUrl',
+          'createdAt',
+          'updatedAtMs'
+        ])
+        && data.keys().hasOnly([
+          'actorId',
+          'campusId',
+          'actorRole',
+          'actorName',
+          'avatarUrl',
+          'createdAt',
+          'updatedAtMs'
+        ])
+        && isPortalActorId(data.actorId)
+        && data.campusId == 'ics-academy'
+        && data.actorRole is string
+        && (data.actorRole == 'student' || data.actorRole == 'usthad' || data.actorRole == 'principal')
+        && data.actorName is string
+        && data.actorName.size() >= 1
+        && data.actorName.size() <= 120
+        && data.avatarUrl is string
+        && data.avatarUrl.size() >= 1
+        && data.avatarUrl.size() <= 250000
+        && (
+          data.avatarUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,.*')
+          || data.avatarUrl.matches('^/.*')
+          || data.avatarUrl.matches('^https://.*')
+        )
+        && data.createdAt is timestamp
+        && data.updatedAtMs is int
+        && data.updatedAtMs > 0;
+    }
+
+    // Collection: /campusProfilePhotos/{actorId}
+    match /campusProfilePhotos/{actorId} {
+      allow get: if isValidId(actorId)
+        && isPortalActorId(actorId)
+        && (resource == null || (existing().campusId == 'ics-academy' && existing().actorId == actorId));
+      allow list: if existing().campusId == 'ics-academy';
+      allow create: if isValidId(actorId)
+        && isPortalActorId(actorId)
+        && isValidCampusProfilePhoto(incoming())
+        && incoming().actorId == actorId
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(actorId)
+        && isPortalActorId(actorId)
+        && resource != null
+        && isValidCampusProfilePhoto(incoming())
+        && incoming().actorId == existing().actorId
+        && incoming().campusId == existing().campusId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'actorRole',
+          'actorName',
+          'avatarUrl',
+          'updatedAtMs'
+        ]);
+      allow delete: if false;
+    }
+
+    function isValidLiveConfigId(configId) {
+      return configId is string
+        && configId.size() >= 14
+        && configId.size() <= 32
+        && (
+          configId == 'academy_admin_config'
+          || configId == 'custom_notices'
+          || configId == 'attendance_overrides'
+          || configId == 'staff_meetings'
+        );
+    }
+
+    // Validation Blueprint: CampusLiveConfig
+    function isValidCampusLiveConfig(data) {
+      return data.keys().hasAll([
+          'id',
+          'campusId',
+          'stateKind',
+          'payload',
+          'updatedByActorId',
+          'updatedByName',
+          'createdAt',
+          'updatedAtMs'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'campusId',
+          'stateKind',
+          'payload',
+          'updatedByActorId',
+          'updatedByName',
+          'createdAt',
+          'updatedAtMs'
+        ])
+        && isValidLiveConfigId(data.id)
+        && data.campusId == 'ics-academy'
+        && isValidLiveConfigId(data.stateKind)
+        && data.stateKind == data.id
+        && data.payload is map
+        && data.payload.size() <= 50
+        && isStaffOrManagerActorId(data.updatedByActorId)
+        && data.updatedByName is string
+        && data.updatedByName.size() >= 1
+        && data.updatedByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAtMs is int
+        && data.updatedAtMs > 0;
+    }
+
+    // Collection: /campusLiveConfig/{configId}
+    match /campusLiveConfig/{configId} {
+      allow get: if isValidLiveConfigId(configId)
+        && (resource == null || (existing().campusId == 'ics-academy' && existing().id == configId));
+      allow list: if existing().campusId == 'ics-academy';
+      allow create: if isValidLiveConfigId(configId)
+        && isValidCampusLiveConfig(incoming())
+        && incoming().id == configId
+        && incoming().createdAt == request.time;
+      allow update: if isValidLiveConfigId(configId)
+        && resource != null
+        && isValidCampusLiveConfig(incoming())
+        && incoming().id == existing().id
+        && incoming().campusId == existing().campusId
+        && incoming().stateKind == existing().stateKind
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'payload',
+          'updatedByActorId',
+          'updatedByName',
+          'updatedAtMs'
+        ]);
+      allow delete: if false;
+    }
+
+    // Validation Blueprint: CampusPeriodAttendance
+    function isValidCampusPeriodAttendance(data) {
+      return data.keys().hasAll([
+          'id',
+          'campusId',
+          'submissionKey',
+          'date',
+          'className',
+          'periodIndex',
+          'periodLabel',
+          'periodTime',
+          'subject',
+          'teacher',
+          'submittedByLeaderId',
+          'submittedByName',
+          'submittedAt',
+          'records',
+          'sessionStatus',
+          'updatedByActorId',
+          'isDeleted',
+          'createdAt',
+          'updatedAtMs'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'campusId',
+          'submissionKey',
+          'date',
+          'className',
+          'periodIndex',
+          'periodLabel',
+          'periodTime',
+          'subject',
+          'teacher',
+          'submittedByLeaderId',
+          'submittedByName',
+          'submittedByRole',
+          'submittedAt',
+          'lastEditedByName',
+          'lastEditedByRole',
+          'lastEditedById',
+          'lastEditedAt',
+          'editCount',
+          'records',
+          'reasons',
+          'sessionStatus',
+          'notHeldReason',
+          'markedNotHeldBy',
+          'substituteUsthad',
+          'updatedByActorId',
+          'isDeleted',
+          'deletedAtMs',
+          'createdAt',
+          'updatedAtMs'
+        ])
+        && isValidId(data.id)
+        && data.campusId == 'ics-academy'
+        && data.submissionKey is string
+        && data.submissionKey.size() >= 4
+        && data.submissionKey.size() <= 128
+        && data.date is string
+        && data.date.size() >= 8
+        && data.date.size() <= 20
+        && data.className is string
+        && data.className.size() >= 1
+        && data.className.size() <= 40
+        && data.periodIndex is int
+        && data.periodIndex >= 1
+        && data.periodIndex <= 15
+        && data.periodLabel is string
+        && data.periodLabel.size() >= 1
+        && data.periodLabel.size() <= 40
+        && data.periodTime is string
+        && data.periodTime.size() <= 40
+        && data.subject is string
+        && data.subject.size() <= 200
+        && data.teacher is string
+        && data.teacher.size() <= 120
+        && data.submittedByLeaderId is string
+        && data.submittedByLeaderId.size() >= 1
+        && data.submittedByLeaderId.size() <= 64
+        && data.submittedByName is string
+        && data.submittedByName.size() >= 1
+        && data.submittedByName.size() <= 120
+        && (!('submittedByRole' in data) || (data.submittedByRole is string && data.submittedByRole.size() <= 40))
+        && data.submittedAt is string
+        && data.submittedAt.size() >= 1
+        && data.submittedAt.size() <= 40
+        && (!('lastEditedByName' in data) || (data.lastEditedByName is string && data.lastEditedByName.size() <= 120))
+        && (!('lastEditedByRole' in data) || (data.lastEditedByRole is string && data.lastEditedByRole.size() <= 40))
+        && (!('lastEditedById' in data) || (data.lastEditedById is string && data.lastEditedById.size() <= 64))
+        && (!('lastEditedAt' in data) || (data.lastEditedAt is string && data.lastEditedAt.size() <= 40))
+        && (!('editCount' in data) || (data.editCount is int && data.editCount >= 0 && data.editCount <= 1000))
+        && data.records is map
+        && data.records.size() <= 120
+        && (!('reasons' in data) || (data.reasons is map && data.reasons.size() <= 120))
+        && data.sessionStatus is string
+        && (
+          data.sessionStatus == 'conducted'
+          || data.sessionStatus == 'not-held'
+          || data.sessionStatus == 'substituted'
+        )
+        && (!('notHeldReason' in data) || (data.notHeldReason is string && data.notHeldReason.size() <= 200))
+        && (!('markedNotHeldBy' in data) || (data.markedNotHeldBy is string && data.markedNotHeldBy.size() <= 120))
+        && (!('substituteUsthad' in data) || (data.substituteUsthad is map && data.substituteUsthad.size() <= 6))
+        && isPortalActorId(data.updatedByActorId)
+        && data.isDeleted is bool
+        && (!('deletedAtMs' in data) || (data.deletedAtMs is int && data.deletedAtMs >= 0))
+        && data.createdAt is timestamp
+        && data.updatedAtMs is int
+        && data.updatedAtMs > 0;
+    }
+
+    // Collection: /campusPeriodAttendance/{submissionId}
+    match /campusPeriodAttendance/{submissionId} {
+      allow get: if isValidId(submissionId)
+        && resource != null
+        && existing().campusId == 'ics-academy'
+        && existing().updatedAtMs > 0;
+      allow list: if existing().updatedAtMs > 0;
+      allow create: if isValidId(submissionId)
+        && isValidCampusPeriodAttendance(incoming())
+        && incoming().id == submissionId
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(submissionId)
+        && resource != null
+        && isValidCampusPeriodAttendance(incoming())
+        && incoming().id == existing().id
+        && incoming().campusId == existing().campusId
+        && incoming().submissionKey == existing().submissionKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'date',
+          'className',
+          'periodIndex',
+          'periodLabel',
+          'periodTime',
+          'subject',
+          'teacher',
+          'submittedByLeaderId',
+          'submittedByName',
+          'submittedByRole',
+          'submittedAt',
+          'lastEditedByName',
+          'lastEditedByRole',
+          'lastEditedById',
+          'lastEditedAt',
+          'editCount',
+          'records',
+          'reasons',
+          'sessionStatus',
+          'notHeldReason',
+          'markedNotHeldBy',
+          'substituteUsthad',
+          'updatedByActorId',
+          'isDeleted',
+          'deletedAtMs',
           'updatedAtMs'
         ]);
       allow delete: if false;

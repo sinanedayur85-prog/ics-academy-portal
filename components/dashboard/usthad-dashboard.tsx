@@ -413,10 +413,10 @@ export function UsthadDashboard() {
   }
 
   // Strictly filter students to the logged-in Class Usthad's active assigned class
-  const classStudents = useMemo(
-    () => students.filter((s) => s.className === activeClassName),
-    [activeClassName],
-  )
+  const classStudents = useMemo(() => {
+    void configVersion
+    return students.filter((s) => s.className === activeClassName)
+  }, [activeClassName, configVersion])
 
   // Shared Attendance Overrides
   const [attendanceOverrides, setAttendanceOverrides] = useState<AttendanceOverrideMap>(() =>
@@ -500,6 +500,27 @@ export function UsthadDashboard() {
   // Notice Board Publisher State
   const [customNotices, setCustomNotices] = useState<Notice[]>(() => loadCustomNotices())
   const [noticeTitle, setNoticeTitle] = useState('')
+
+  useEffect(() => {
+    const syncAttendance = () => setAttendanceOverrides(loadAttendanceOverrides())
+    const syncNotices = () => setCustomNotices(loadCustomNotices())
+    const syncAll = () => {
+      setAttendanceOverrides(loadAttendanceOverrides())
+      setCustomNotices(loadCustomNotices())
+    }
+    window.addEventListener('ics-attendance-updated', syncAttendance)
+    window.addEventListener('ics-period-attendance-updated', syncAttendance)
+    window.addEventListener('ics-notices-updated', syncNotices)
+    window.addEventListener('ics-academy-config-updated', syncAll)
+    window.addEventListener('storage', syncAll)
+    return () => {
+      window.removeEventListener('ics-attendance-updated', syncAttendance)
+      window.removeEventListener('ics-period-attendance-updated', syncAttendance)
+      window.removeEventListener('ics-notices-updated', syncNotices)
+      window.removeEventListener('ics-academy-config-updated', syncAll)
+      window.removeEventListener('storage', syncAll)
+    }
+  }, [])
   const [noticeCategory, setNoticeCategory] = useState<Notice['category']>('Hostel')
   const [noticePinned, setNoticePinned] = useState(true)
   const [noticeBody, setNoticeBody] = useState('')

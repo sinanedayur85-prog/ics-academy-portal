@@ -1916,6 +1916,12 @@ export function saveAttendanceOverrides(map: AttendanceOverrideMap): void {
       }
     }
 
+    void writeCampusLiveConfigToFirestore(
+      'attendance_overrides',
+      { overrides: map },
+      Date.now(),
+    )
+
     pushCampusSyncToServer({
       attendanceOverrides: map,
       ...(notif ? { notification: notif } : {}),
@@ -1968,6 +1974,12 @@ export function saveCustomNotices(customList: Notice[]): void {
         href: '#notices',
       })
     }
+
+    void writeCampusLiveConfigToFirestore(
+      'custom_notices',
+      { items: customList.slice(0, 100) },
+      Date.now(),
+    )
 
     pushCampusSyncToServer({
       customNotices: customList,
@@ -2890,18 +2902,20 @@ export function savePeriodAttendanceSubmissions(
   try {
     const prev = loadPeriodAttendanceSubmissions()
 
-    let changedSub: PeriodAttendanceSubmission | null = null
+    const changedSubs: PeriodAttendanceSubmission[] = []
     let isUpdate = false
     for (const k of Object.keys(map)) {
       const cur = map[k]
       const old = prev[k]
       if (!old || !isPeriodSubmissionDataIdentical(old, cur)) {
-        changedSub = cur
-        isUpdate = Boolean(old)
-        break
+        if (changedSubs.length === 0) {
+          isUpdate = Boolean(old)
+        }
+        changedSubs.push(cur)
       }
     }
 
+    const changedSub = changedSubs[0] ?? null
     if (!changedSub) {
       return
     }
@@ -2942,6 +2956,10 @@ export function savePeriodAttendanceSubmissions(
         actorName: actorDisplay,
         href: '#attendance',
       })
+    }
+
+    for (const subItem of changedSubs) {
+      void writePeriodAttendanceToFirestore(subItem, { isDeleted: false })
     }
 
     pushCampusSyncToServer({
@@ -2988,6 +3006,27 @@ export function deletePeriodAttendanceSubmission(
         href: '#attendance',
       })
     }
+
+    const keyParts = key.split('__')
+    const tombstoneSub: PeriodAttendanceSubmission = targetSub ?? {
+      key,
+      date: keyParts[0] || new Date().toISOString().slice(0, 10),
+      className: keyParts[1] || 'BS 3',
+      periodIndex: Math.max(1, Math.min(15, Number(keyParts[2]) || 1)),
+      periodLabel: `Period ${Math.max(1, Math.min(15, Number(keyParts[2]) || 1))}`,
+      periodTime: '',
+      subject: '',
+      teacher: '',
+      submittedByLeaderId: actorInfo?.role || 'ADM-001',
+      submittedByName: actorInfo?.name || ACADEMY_PRINCIPAL.name,
+      submittedAt: new Date(deletedAtMs).toISOString(),
+      records: {},
+      sessionStatus: 'conducted',
+    }
+    void writePeriodAttendanceToFirestore(tombstoneSub, {
+      isDeleted: true,
+      deletedAtMs,
+    })
 
     pushCampusSyncToServer({
       deletedPeriodKey: key,
@@ -4090,6 +4129,12 @@ export function saveAcademyAdminConfig(
         })
       }
 
+      void writeCampusLiveConfigToFirestore(
+        'academy_admin_config',
+        stamped as unknown as Record<string, unknown>,
+        stamped.updatedAtMs,
+      )
+
       void pushCampusSyncToServer({
         academyAdminConfig: stamped,
         ...(notif ? { notification: notif } : {}),
@@ -4659,7 +4704,7 @@ export function ensureGovernanceRtdbSync(): void {
             ...local,
             principalUsthadId: nextPrincipal,
             staffSecretaryUsthadId: nextSecretary,
-            updatedAtMs: Math.max(Date.now(), val.updatedAtMs || 0),
+            updatedAtMs: val.updatedAtMs || local.updatedAtMs || Date.now(),
           }
           try {
             window.localStorage.setItem(ACADEMY_ADMIN_CONFIG_STORAGE_KEY, JSON.stringify(merged))
@@ -4740,6 +4785,11 @@ export function saveStaffMeetingRecord(record: StaffMeetingRecord): StaffMeeting
       rtdbRef(rtdb, `${RTDB_STAFF_MEETINGS_PATH}/${sanitizeRtdbKey(stamped.id)}`),
       stamped,
     ).catch(() => {})
+    void writeCampusLiveConfigToFirestore(
+      'staff_meetings',
+      { meetings: sorted.slice(0, 200) },
+      stamped.updatedAtMs,
+    )
   }
   return stamped
 }
@@ -4756,6 +4806,11 @@ export function deleteStaffMeetingRecord(meetingId: string): void {
   void rtdbRemove(
     rtdbRef(rtdb, `${RTDB_STAFF_MEETINGS_PATH}/${sanitizeRtdbKey(meetingId)}`),
   ).catch(() => {})
+  void writeCampusLiveConfigToFirestore(
+    'staff_meetings',
+    { meetings: remaining.slice(0, 200) },
+    Date.now(),
+  )
 }
 
 export function subscribeStaffMeetings(
@@ -5216,17 +5271,507 @@ function isRoomTargetedToCurrentSession(
   return false
 }
 
+type CampusLiveConfigId =
+  | 'academy_admin_config'
+  | 'custom_notices'
+  | 'attendance_overrides'
+  | 'staff_meetings'
+
+const FS_LAST_APPLIED_CONFIG_MS_PREFIX = 'ics_fs_last_live_cfg_ms_'
+const localLiveConfigWriteMs: Partial<Record<CampusLiveConfigId, number>> = {}
+
+function stripUndefinedForFirestore<T>(input: T): T {
+  if (input === null || input === undefined) return input
+  if (Array.isArray(input)) {
+    return input
+      .filter((item) => item !== undefined)
+      .map((item) => stripUndefinedForFirestore(item)) as unknown as T
+  }
+  if (typeof input === 'object') {
+    const out: Record<string, unknown> = {}
+    for (const [key, val] of Object.entries(input as Record<string, unknown>)) {
+      if (val !== undefined) {
+        out[key] = stripUndefinedForFirestore(val)
+      }
+    }
+    return out as T
+  }
+  return input
+}
+
+function sanitizeFirestoreDocId(raw: string): string {
+  const cleaned = String(raw || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .slice(0, 128)
+  return cleaned.length >= 4 ? cleaned : `doc_${Date.now()}`
+}
+
+function resolveStaffOrManagerActorForFirestore(): { actorId: string; actorName: string } {
+  const session = getCurrentSessionIdentity()
+  const rawId = session.actorId?.startsWith('usthad-')
+    ? getCanonicalUsthadId(session.actorId)
+    : session.actorId || ''
+  if (/^(usthad|principal|manager)-[a-zA-Z0-9_-]+$/.test(rawId) && rawId.length <= 64) {
+    return {
+      actorId: rawId,
+      actorName: (session.actorName || ACADEMY_PRINCIPAL.name).slice(0, 120),
+    }
+  }
+  const fallbackPrincipalId = getCanonicalUsthadId(ACADEMY_PRINCIPAL.usthadId || 'usthad-07')
+  return {
+    actorId: /^(usthad|principal)-[a-zA-Z0-9_-]+$/.test(fallbackPrincipalId)
+      ? fallbackPrincipalId
+      : 'principal-1',
+    actorName: (ACADEMY_PRINCIPAL.name || 'Principal').slice(0, 120),
+  }
+}
+
+function resolvePortalActorForFirestore(fallbackId?: string): string {
+  const session = getCurrentSessionIdentity()
+  const candidate = session.actorId?.startsWith('usthad-')
+    ? getCanonicalUsthadId(session.actorId)
+    : session.actorId || ''
+  if (/^(st[d]?|usthad|principal|manager)-[a-zA-Z0-9_-]+$/.test(candidate) && candidate.length <= 64) {
+    return candidate
+  }
+  if (
+    fallbackId &&
+    /^(st[d]?|usthad|principal|manager)-[a-zA-Z0-9_-]+$/.test(fallbackId) &&
+    fallbackId.length <= 64
+  ) {
+    return fallbackId
+  }
+  return resolveStaffOrManagerActorForFirestore().actorId
+}
+
+async function writeCampusLiveConfigToFirestore(
+  configId: CampusLiveConfigId,
+  payload: Record<string, unknown>,
+  updatedAtMs: number,
+): Promise<void> {
+  if (typeof window === 'undefined') return
+  const safeUpdatedAtMs = Math.max(1, Math.floor(updatedAtMs || Date.now()))
+  localLiveConfigWriteMs[configId] = safeUpdatedAtMs
+  try {
+    window.localStorage.setItem(
+      `${FS_LAST_APPLIED_CONFIG_MS_PREFIX}${configId}`,
+      String(safeUpdatedAtMs),
+    )
+  } catch {
+    // Ignore storage errors
+  }
+
+  const actor = resolveStaffOrManagerActorForFirestore()
+  const cleanedPayload = stripUndefinedForFirestore(payload)
+  const docRef = doc(db, 'campusLiveConfig', configId)
+  const firestorePath = `campusLiveConfig/${configId}`
+
+  const updateFields = {
+    payload: cleanedPayload,
+    updatedByActorId: actor.actorId,
+    updatedByName: actor.actorName,
+    updatedAtMs: safeUpdatedAtMs,
+  }
+
+  try {
+    await updateDoc(docRef, updateFields)
+  } catch {
+    try {
+      await setDoc(docRef, {
+        id: configId,
+        campusId: 'ics-academy',
+        stateKind: configId,
+        ...updateFields,
+        createdAt: serverTimestamp(),
+      })
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error)
+      if (msg.includes('permission') || msg.includes('insufficient')) {
+        try {
+          handleFirestoreError(error, OperationType.WRITE, firestorePath)
+        } catch {
+          // Logged cleanly
+        }
+      }
+    }
+  }
+}
+
+async function writePeriodAttendanceToFirestore(
+  sub: PeriodAttendanceSubmission,
+  options?: { isDeleted?: boolean; deletedAtMs?: number },
+): Promise<void> {
+  if (typeof window === 'undefined' || !sub || !sub.key) return
+  const docId = sanitizeFirestoreDocId(sub.key)
+  const isDeleted = Boolean(options?.isDeleted)
+  const updatedAtMs = Math.max(
+    1,
+    Math.floor(
+      isDeleted
+        ? options?.deletedAtMs || Date.now()
+        : new Date(sub.lastEditedAt || sub.submittedAt || Date.now()).getTime() || Date.now(),
+    ),
+  )
+
+  const sessionStatus: PeriodSessionStatus =
+    sub.sessionStatus === 'not-held' || sub.sessionStatus === 'substituted'
+      ? sub.sessionStatus
+      : 'conducted'
+
+  const baseFields: Record<string, unknown> = {
+    date: String(sub.date || new Date().toISOString().slice(0, 10)).slice(0, 20),
+    className: String(sub.className || 'BS 3').slice(0, 40),
+    periodIndex: Math.max(1, Math.min(15, Math.floor(Number(sub.periodIndex) || 1))),
+    periodLabel: String(sub.periodLabel || `Period ${sub.periodIndex || 1}`).slice(0, 40),
+    periodTime: String(sub.periodTime || '').slice(0, 40),
+    subject: String(sub.subject || '').slice(0, 200),
+    teacher: String(sub.teacher || '').slice(0, 120),
+    submittedByLeaderId: String(sub.submittedByLeaderId || 'ADM-001').slice(0, 64),
+    submittedByName: String(sub.submittedByName || ACADEMY_PRINCIPAL.name).slice(0, 120),
+    submittedAt: String(sub.submittedAt || new Date().toISOString()).slice(0, 40),
+    records: stripUndefinedForFirestore(sub.records ?? {}),
+    sessionStatus,
+    updatedByActorId: resolvePortalActorForFirestore(sub.lastEditedById),
+    isDeleted,
+    updatedAtMs,
+  }
+
+  if (sub.submittedByRole) baseFields.submittedByRole = String(sub.submittedByRole).slice(0, 40)
+  if (sub.lastEditedByName) baseFields.lastEditedByName = String(sub.lastEditedByName).slice(0, 120)
+  if (sub.lastEditedByRole) baseFields.lastEditedByRole = String(sub.lastEditedByRole).slice(0, 40)
+  if (sub.lastEditedById) baseFields.lastEditedById = String(sub.lastEditedById).slice(0, 64)
+  if (sub.lastEditedAt) baseFields.lastEditedAt = String(sub.lastEditedAt).slice(0, 40)
+  if (typeof sub.editCount === 'number' && sub.editCount >= 0) {
+    baseFields.editCount = Math.min(1000, Math.floor(sub.editCount))
+  }
+  if (sub.reasons && Object.keys(sub.reasons).length > 0) {
+    baseFields.reasons = stripUndefinedForFirestore(sub.reasons)
+  }
+  if (sub.notHeldReason) baseFields.notHeldReason = String(sub.notHeldReason).slice(0, 200)
+  if (sub.markedNotHeldBy) baseFields.markedNotHeldBy = String(sub.markedNotHeldBy).slice(0, 120)
+  if (sub.substituteUsthad) {
+    baseFields.substituteUsthad = stripUndefinedForFirestore({
+      usthadId: String(sub.substituteUsthad.usthadId || '').slice(0, 64),
+      usthadName: String(sub.substituteUsthad.usthadName || '').slice(0, 120),
+      assignedBy: String(sub.substituteUsthad.assignedBy || '').slice(0, 120),
+      assignedAt: String(sub.substituteUsthad.assignedAt || '').slice(0, 40),
+    })
+  }
+  if (isDeleted) {
+    baseFields.deletedAtMs = Math.max(0, Math.floor(options?.deletedAtMs || updatedAtMs))
+  }
+
+  const docRef = doc(db, 'campusPeriodAttendance', docId)
+  const firestorePath = `campusPeriodAttendance/${docId}`
+
+  try {
+    await updateDoc(docRef, baseFields)
+  } catch {
+    try {
+      await setDoc(docRef, {
+        id: docId,
+        campusId: 'ics-academy',
+        submissionKey: String(sub.key).slice(0, 128),
+        ...baseFields,
+        createdAt: serverTimestamp(),
+      })
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error)
+      if (msg.includes('permission') || msg.includes('insufficient')) {
+        try {
+          handleFirestoreError(error, OperationType.WRITE, firestorePath)
+        } catch {
+          // Logged cleanly
+        }
+      }
+    }
+  }
+}
+
+let liveCampusFirestoreSubscribed = false
+
+/**
+ * Real-time Firestore sync (<200ms) across every Student, Class Leader, Usthad, Principal, and Manager device:
+ * 1. /campusLiveConfig: Timetables, Active Semester, Student/Usthad/Leader Rosters, Announcements & Holidays,
+ *    Monthly Attendance Overrides, Staff Meetings, and Manager Governance.
+ * 2. /campusPeriodAttendance: Daily Period-by-Period Attendance, Substitutions, Not Held status, and resets.
+ */
+export function ensureLiveCampusFirestoreSync(): void {
+  if (typeof window === 'undefined' || liveCampusFirestoreSubscribed) return
+  liveCampusFirestoreSubscribed = true
+
+  // 1. Live campus config listener (4 documents total: academy_admin_config, custom_notices, attendance_overrides, staff_meetings)
+  try {
+    const liveConfigQuery = query(
+      collection(db, 'campusLiveConfig'),
+      where('campusId', '==', 'ics-academy'),
+    )
+    onSnapshot(
+      liveConfigQuery,
+      (snapshot) => {
+        snapshot.forEach((docSnap) => {
+          try {
+            const raw = docSnap.data() as {
+              id?: string
+              stateKind?: CampusLiveConfigId
+              payload?: Record<string, unknown>
+              updatedAtMs?: number
+            }
+            if (!raw || !raw.payload || typeof raw.payload !== 'object') return
+            const kind = (raw.stateKind || raw.id || docSnap.id) as CampusLiveConfigId
+            const remoteUpdatedAtMs = typeof raw.updatedAtMs === 'number' ? raw.updatedAtMs : 0
+            if (remoteUpdatedAtMs <= 0) return
+
+            // Skip immediate echo of our own identical write
+            if (localLiveConfigWriteMs[kind] === remoteUpdatedAtMs) return
+
+            const lastAppliedKey = `${FS_LAST_APPLIED_CONFIG_MS_PREFIX}${kind}`
+            const lastAppliedMs = Number(window.localStorage.getItem(lastAppliedKey) || '0')
+
+            if (kind === 'academy_admin_config') {
+              const incomingCfg = raw.payload as unknown as AcademyAdminConfig
+              const cfgUpdatedAtMs =
+                typeof incomingCfg.updatedAtMs === 'number' && incomingCfg.updatedAtMs > 0
+                  ? incomingCfg.updatedAtMs
+                  : remoteUpdatedAtMs
+              const localCfg = loadAcademyAdminConfig()
+              if (remoteUpdatedAtMs !== lastAppliedMs || cfgUpdatedAtMs > (localCfg.updatedAtMs || 0)) {
+                const stampedRemote: AcademyAdminConfig = {
+                  ...incomingCfg,
+                  updatedAtMs: cfgUpdatedAtMs,
+                }
+                window.localStorage.setItem(
+                  ACADEMY_ADMIN_CONFIG_STORAGE_KEY,
+                  JSON.stringify(stampedRemote),
+                )
+                window.localStorage.setItem(lastAppliedKey, String(remoteUpdatedAtMs))
+                applyAcademyAdminConfig(stampedRemote)
+                window.dispatchEvent(new CustomEvent('ics-academy-config-updated'))
+                window.dispatchEvent(new CustomEvent('ics-attendance-updated'))
+                window.dispatchEvent(new CustomEvent('ics-period-attendance-updated'))
+              }
+            } else if (kind === 'custom_notices') {
+              const items = raw.payload.items
+              if (Array.isArray(items) && remoteUpdatedAtMs !== lastAppliedMs) {
+                window.localStorage.setItem(
+                  CUSTOM_NOTICES_STORAGE_KEY,
+                  JSON.stringify(items.slice(0, 100)),
+                )
+                window.localStorage.setItem(lastAppliedKey, String(remoteUpdatedAtMs))
+                window.dispatchEvent(new CustomEvent('ics-notices-updated'))
+                window.dispatchEvent(new CustomEvent('ics-attendance-updated'))
+              }
+            } else if (kind === 'attendance_overrides') {
+              const overrides = raw.payload.overrides
+              if (overrides && typeof overrides === 'object' && remoteUpdatedAtMs !== lastAppliedMs) {
+                window.localStorage.setItem(
+                  ATTENDANCE_OVERRIDES_STORAGE_KEY,
+                  JSON.stringify(overrides),
+                )
+                window.localStorage.setItem(lastAppliedKey, String(remoteUpdatedAtMs))
+                window.dispatchEvent(new CustomEvent('ics-attendance-updated'))
+              }
+            } else if (kind === 'staff_meetings') {
+              const meetings = raw.payload.meetings
+              if (Array.isArray(meetings) && remoteUpdatedAtMs !== lastAppliedMs) {
+                window.localStorage.setItem(
+                  STAFF_MEETINGS_STORAGE_KEY,
+                  JSON.stringify(meetings.slice(0, 200)),
+                )
+                window.localStorage.setItem(lastAppliedKey, String(remoteUpdatedAtMs))
+                window.dispatchEvent(new CustomEvent('ics-staff-meetings-updated'))
+              }
+            }
+          } catch {
+            // Ignore malformed doc
+          }
+        })
+      },
+      (error) => {
+        const msg = error instanceof Error ? error.message : String(error)
+        if (msg.includes('permission') || msg.includes('insufficient')) {
+          try {
+            handleFirestoreError(error, OperationType.LIST, 'campusLiveConfig')
+          } catch {
+            // Logged cleanly
+          }
+        }
+      },
+    )
+  } catch {
+    // Ignore listener attach error
+  }
+
+  // 2. Live daily period attendance listener
+  try {
+    const periodAttQuery = query(
+      collection(db, 'campusPeriodAttendance'),
+      where('updatedAtMs', '>', 0),
+      orderBy('updatedAtMs', 'desc'),
+      limit(250),
+    )
+    onSnapshot(
+      periodAttQuery,
+      (snapshot) => {
+        try {
+          if (snapshot.empty) return
+          const localSubs = loadPeriodAttendanceSubmissions()
+          const mergedSubs: Record<string, PeriodAttendanceSubmission> = { ...localSubs }
+          const localDeleted = loadDeletedPeriodKeys()
+          const mergedDeleted: Record<string, number> = { ...localDeleted }
+
+          let subsChanged = false
+          let deletedChanged = false
+
+          snapshot.forEach((docSnap) => {
+            const raw = docSnap.data() as Record<string, unknown>
+            if (!raw || typeof raw.submissionKey !== 'string') return
+            const key = raw.submissionKey
+            const remoteUpdatedAtMs = typeof raw.updatedAtMs === 'number' ? raw.updatedAtMs : 0
+            if (remoteUpdatedAtMs <= 0) return
+
+            if (raw.isDeleted === true) {
+              const delTs =
+                typeof raw.deletedAtMs === 'number' && raw.deletedAtMs > 0
+                  ? raw.deletedAtMs
+                  : remoteUpdatedAtMs
+              if (!mergedDeleted[key] || delTs > mergedDeleted[key]) {
+                mergedDeleted[key] = delTs
+                deletedChanged = true
+              }
+              const existing = mergedSubs[key]
+              if (existing) {
+                const existingMs = new Date(
+                  existing.lastEditedAt || existing.submittedAt || 0,
+                ).getTime()
+                if (delTs >= existingMs) {
+                  delete mergedSubs[key]
+                  subsChanged = true
+                }
+              }
+              return
+            }
+
+            const existingDelTs = mergedDeleted[key] || 0
+            if (existingDelTs > remoteUpdatedAtMs) {
+              return
+            }
+
+            const existing = mergedSubs[key]
+            const existingMs = existing
+              ? new Date(existing.lastEditedAt || existing.submittedAt || 0).getTime()
+              : 0
+
+            const incomingSub: PeriodAttendanceSubmission = {
+              key,
+              date: String(raw.date || ''),
+              className: String(raw.className || ''),
+              periodIndex: Number(raw.periodIndex) || 1,
+              periodLabel: String(raw.periodLabel || ''),
+              periodTime: String(raw.periodTime || ''),
+              subject: String(raw.subject || ''),
+              teacher: String(raw.teacher || ''),
+              submittedByLeaderId: String(raw.submittedByLeaderId || ''),
+              submittedByName: String(raw.submittedByName || ''),
+              submittedByRole:
+                raw.submittedByRole === 'Class Leader' ||
+                raw.submittedByRole === 'Class Usthad' ||
+                raw.submittedByRole === 'Principal'
+                  ? raw.submittedByRole
+                  : undefined,
+              submittedAt: String(raw.submittedAt || new Date(remoteUpdatedAtMs).toISOString()),
+              lastEditedByName:
+                typeof raw.lastEditedByName === 'string' ? raw.lastEditedByName : undefined,
+              lastEditedByRole:
+                raw.lastEditedByRole === 'Class Leader' ||
+                raw.lastEditedByRole === 'Class Usthad' ||
+                raw.lastEditedByRole === 'Principal'
+                  ? raw.lastEditedByRole
+                  : undefined,
+              lastEditedById:
+                typeof raw.lastEditedById === 'string' ? raw.lastEditedById : undefined,
+              lastEditedAt: typeof raw.lastEditedAt === 'string' ? raw.lastEditedAt : undefined,
+              editCount: typeof raw.editCount === 'number' ? raw.editCount : undefined,
+              records:
+                raw.records && typeof raw.records === 'object'
+                  ? (raw.records as Record<string, PeriodAttendanceStatus>)
+                  : {},
+              reasons:
+                raw.reasons && typeof raw.reasons === 'object'
+                  ? (raw.reasons as Record<string, string>)
+                  : undefined,
+              sessionStatus:
+                raw.sessionStatus === 'not-held' || raw.sessionStatus === 'substituted'
+                  ? raw.sessionStatus
+                  : 'conducted',
+              notHeldReason:
+                typeof raw.notHeldReason === 'string' ? raw.notHeldReason : undefined,
+              markedNotHeldBy:
+                typeof raw.markedNotHeldBy === 'string' ? raw.markedNotHeldBy : undefined,
+              substituteUsthad:
+                raw.substituteUsthad && typeof raw.substituteUsthad === 'object'
+                  ? (raw.substituteUsthad as SubstituteUsthadAssignment)
+                  : undefined,
+            }
+
+            if (
+              !existing ||
+              remoteUpdatedAtMs > existingMs ||
+              (remoteUpdatedAtMs >= existingMs && !isPeriodSubmissionDataIdentical(existing, incomingSub))
+            ) {
+              mergedSubs[key] = incomingSub
+              if (key in mergedDeleted && remoteUpdatedAtMs > mergedDeleted[key]) {
+                delete mergedDeleted[key]
+                deletedChanged = true
+              }
+              subsChanged = true
+            }
+          })
+
+          if (deletedChanged) {
+            saveDeletedPeriodKeys(mergedDeleted)
+          }
+          if (subsChanged) {
+            window.localStorage.setItem(
+              PERIOD_ATTENDANCE_STORAGE_KEY,
+              JSON.stringify(mergedSubs),
+            )
+            window.dispatchEvent(new CustomEvent('ics-period-attendance-updated'))
+            window.dispatchEvent(new CustomEvent('ics-attendance-updated'))
+          }
+        } catch {
+          // Ignore snapshot merge errors
+        }
+      },
+      (error) => {
+        const msg = error instanceof Error ? error.message : String(error)
+        if (msg.includes('permission') || msg.includes('insufficient')) {
+          try {
+            handleFirestoreError(error, OperationType.LIST, 'campusPeriodAttendance')
+          } catch {
+            // Logged cleanly
+          }
+        }
+      },
+    )
+  } catch {
+    // Ignore listener attach error
+  }
+}
+
 /**
  * Real-time Firestore listener (<200ms) across ais-dev, ais-pre, vercel.app, Android APK, and iOS PWA:
- * 1. Receives incoming campusNotifications immediately and triggers popup + phone notification sound.
- * 2. Listens to incoming campusChatMessages on any screen (even outside Messenger) to immediately write
- *    Firestore `deliveredTo` receipts (turning sender's grey ✓ into Double Grey Tick ✓✓) and emit chat notification if missed.
+ * 1. Ensures live campus config & period attendance listeners are active.
+ * 2. Receives incoming campusNotifications immediately and triggers popup + phone notification sound.
  */
 export function subscribeRealtimeCampusNotificationsAndDelivery(
   overrideStudentId?: string,
   overrideClassName?: string,
 ): () => void {
   if (typeof window === 'undefined') return () => {}
+
+  ensureLiveCampusFirestoreSync()
 
   const unsubscribes: Array<() => void> = []
 
@@ -5365,6 +5910,15 @@ export function subscribeRealtimeCampusNotificationsAndDelivery(
         // Ignore cleanup errors
       }
     }
+  }
+}
+
+// Start real-time Firebase Firestore campus config & period attendance listeners on browser boot
+if (typeof window !== 'undefined') {
+  try {
+    ensureLiveCampusFirestoreSync()
+  } catch {
+    // Ignore init errors
   }
 }
 

@@ -24,6 +24,7 @@ const CIRCUMFERENCE = 2 * Math.PI * RADIUS
 export function AttendanceCard({ student }: { student: Student }) {
   const [overrides, setOverrides] = useState<AttendanceOverrideMap>({})
   const [customNotices, setCustomNotices] = useState<Notice[]>([])
+  const [liveTick, setLiveTick] = useState(0)
   const [monthSearch, setMonthSearch] = useState('')
   const [monthFilterType, setMonthFilterType] = useState<'all' | 'has-absent' | 'has-leave'>('all')
 
@@ -37,22 +38,27 @@ export function AttendanceCard({ student }: { student: Student }) {
     function syncAll() {
       setOverrides(loadAttendanceOverrides())
       setCustomNotices(loadCustomNotices())
+      setLiveTick((t) => t + 1)
     }
     syncAll()
     window.addEventListener('ics-attendance-updated', syncAll)
+    window.addEventListener('ics-period-attendance-updated', syncAll)
     window.addEventListener('ics-notices-updated', syncAll)
+    window.addEventListener('ics-academy-config-updated', syncAll)
     window.addEventListener('storage', syncAll)
     return () => {
       window.removeEventListener('ics-attendance-updated', syncAll)
+      window.removeEventListener('ics-period-attendance-updated', syncAll)
       window.removeEventListener('ics-notices-updated', syncAll)
+      window.removeEventListener('ics-academy-config-updated', syncAll)
       window.removeEventListener('storage', syncAll)
     }
   }, [])
 
-  const effective = useMemo(
-    () => getEffectiveStudentAttendance(student, overrides, customNotices, selectedYear),
-    [student, overrides, customNotices, selectedYear],
-  )
+  const effective = useMemo(() => {
+    void liveTick
+    return getEffectiveStudentAttendance(student, overrides, customNotices, selectedYear)
+  }, [student, overrides, customNotices, selectedYear, liveTick])
   const months = effective.monthlyAttendance
 
   const selectedMonth =

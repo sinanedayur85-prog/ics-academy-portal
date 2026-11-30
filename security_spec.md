@@ -12,8 +12,10 @@
    - `CampusChatRoomMeta`: Exact keys `['campusId', 'roomId', 'onlyAdminsCanPost', 'pinnedMessageId', 'updatedByActorId', 'createdAt', 'updatedAtMs']`.
    - `CampusChatPresence`: Exact keys `['campusId', 'actorId', 'actorName', 'actorRole', 'lastSeenMs', 'isOnline', 'hideOnline', 'typingRoomId', 'typingMode', 'typingUpdatedAtMs', 'createdAt']`.
    - `CampusNotification`: Append-only (`update`/`delete` forbidden), strict key & size checks, `createdAt == request.time`.
+   - `CampusLiveConfig`: Restricted to fixed document IDs `['academy_admin_config', 'custom_notices', 'attendance_overrides', 'staff_meetings']`, `campusId == 'ics-academy'`, staff/Principal/Manager actor ID (`^(usthad|principal|manager)-[a-zA-Z0-9_\-]+$`), bounded native map `payload`, `createdAt == request.time` on create and immutable on update, `delete` forbidden.
+   - `CampusPeriodAttendance`: Strict `isValidId(submissionId)`, `campusId == 'ics-academy'`, canonical `updatedByActorId`, bounded `records <= 120` & `reasons <= 120`, valid `sessionStatus in ['conducted', 'not-held', 'substituted']`, `createdAt == request.time` on create and immutable on update, `delete` forbidden (soft-delete via `isDeleted`).
 4. **Query Enforcer Invariant**: No blanket `if true;` or `isSignedIn();` reads; every `allow list` validates `resource.data`.
-5. **Immutability & Terminal Integrity**: `id`, `uid`, `campusId`, `roomId`, `senderId`, `createdAt`, `createdAtMs` cannot be modified after creation. Tombstoned messages (`isDeleted == true`) cannot be resurrected.
+5. **Immutability & Terminal Integrity**: `id`, `uid`, `campusId`, `roomId`, `senderId`, `stateKind`, `submissionKey`, `createdAt`, `createdAtMs` cannot be modified after creation. Tombstoned messages (`isDeleted == true`) cannot be resurrected.
 
 ## 2. The "Dirty Dozen" Payloads
 
@@ -29,3 +31,5 @@
 10. **Sender / Immutable Field Hijack on Chat Update**: Updating `senderId` or `text` on `/campusChatMessages/{id}`.
 11. **Value Poisoning on LeaveRecord**: Setting `recordType` to `'admin_override'` instead of `'application' | 'return'`.
 12. **Shadow Field / Oversized Array on CampusChatMessage**: Injecting `deliveredTo` $> 200$ items or `ghostField: true` on `/campusChatMessages/{id}`.
+13. **Student Privilege Escalation on CampusLiveConfig**: `updatedByActorId: 'std-101'` attempting to overwrite `/campusLiveConfig/academy_admin_config`.
+14. **Arbitrary Doc ID / Invalid SessionStatus on CampusLiveConfig & CampusPeriodAttendance**: Writing unknown `configId` (`hacked_config`) or invalid `sessionStatus: 'hacked'` to `/campusPeriodAttendance/{id}`.

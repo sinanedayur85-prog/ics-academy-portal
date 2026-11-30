@@ -57,6 +57,18 @@ service cloud.firestore {
           actorId.matches('^st[d]?-[a-zA-Z0-9_\\-]+$')
           || actorId.matches('^usthad-[a-zA-Z0-9_\\-]+$')
           || actorId.matches('^principal-[a-zA-Z0-9_\\-]+$')
+          || actorId.matches('^manager-[a-zA-Z0-9_\\-]+$')
+        );
+    }
+
+    function isStaffOrManagerActorId(actorId) {
+      return actorId is string
+        && actorId.size() >= 4
+        && actorId.size() <= 64
+        && (
+          actorId.matches('^usthad-[a-zA-Z0-9_\\-]+$')
+          || actorId.matches('^principal-[a-zA-Z0-9_\\-]+$')
+          || actorId.matches('^manager-[a-zA-Z0-9_\\-]+$')
         );
     }
 
@@ -1384,6 +1396,242 @@ service cloud.firestore {
           'actorRole',
           'actorName',
           'avatarUrl',
+          'updatedAtMs'
+        ]);
+      allow delete: if false;
+    }
+
+    function isValidLiveConfigId(configId) {
+      return configId is string
+        && configId.size() >= 14
+        && configId.size() <= 32
+        && (
+          configId == 'academy_admin_config'
+          || configId == 'custom_notices'
+          || configId == 'attendance_overrides'
+          || configId == 'staff_meetings'
+        );
+    }
+
+    // Validation Blueprint: CampusLiveConfig
+    function isValidCampusLiveConfig(data) {
+      return data.keys().hasAll([
+          'id',
+          'campusId',
+          'stateKind',
+          'payload',
+          'updatedByActorId',
+          'updatedByName',
+          'createdAt',
+          'updatedAtMs'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'campusId',
+          'stateKind',
+          'payload',
+          'updatedByActorId',
+          'updatedByName',
+          'createdAt',
+          'updatedAtMs'
+        ])
+        && isValidLiveConfigId(data.id)
+        && data.campusId == 'ics-academy'
+        && isValidLiveConfigId(data.stateKind)
+        && data.stateKind == data.id
+        && data.payload is map
+        && data.payload.size() <= 50
+        && isStaffOrManagerActorId(data.updatedByActorId)
+        && data.updatedByName is string
+        && data.updatedByName.size() >= 1
+        && data.updatedByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAtMs is int
+        && data.updatedAtMs > 0;
+    }
+
+    // Collection: /campusLiveConfig/{configId}
+    match /campusLiveConfig/{configId} {
+      allow get: if isValidLiveConfigId(configId)
+        && (resource == null || (existing().campusId == 'ics-academy' && existing().id == configId));
+      allow list: if existing().campusId == 'ics-academy';
+      allow create: if isValidLiveConfigId(configId)
+        && isValidCampusLiveConfig(incoming())
+        && incoming().id == configId
+        && incoming().createdAt == request.time;
+      allow update: if isValidLiveConfigId(configId)
+        && resource != null
+        && isValidCampusLiveConfig(incoming())
+        && incoming().id == existing().id
+        && incoming().campusId == existing().campusId
+        && incoming().stateKind == existing().stateKind
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'payload',
+          'updatedByActorId',
+          'updatedByName',
+          'updatedAtMs'
+        ]);
+      allow delete: if false;
+    }
+
+    // Validation Blueprint: CampusPeriodAttendance
+    function isValidCampusPeriodAttendance(data) {
+      return data.keys().hasAll([
+          'id',
+          'campusId',
+          'submissionKey',
+          'date',
+          'className',
+          'periodIndex',
+          'periodLabel',
+          'periodTime',
+          'subject',
+          'teacher',
+          'submittedByLeaderId',
+          'submittedByName',
+          'submittedAt',
+          'records',
+          'sessionStatus',
+          'updatedByActorId',
+          'isDeleted',
+          'createdAt',
+          'updatedAtMs'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'campusId',
+          'submissionKey',
+          'date',
+          'className',
+          'periodIndex',
+          'periodLabel',
+          'periodTime',
+          'subject',
+          'teacher',
+          'submittedByLeaderId',
+          'submittedByName',
+          'submittedByRole',
+          'submittedAt',
+          'lastEditedByName',
+          'lastEditedByRole',
+          'lastEditedById',
+          'lastEditedAt',
+          'editCount',
+          'records',
+          'reasons',
+          'sessionStatus',
+          'notHeldReason',
+          'markedNotHeldBy',
+          'substituteUsthad',
+          'updatedByActorId',
+          'isDeleted',
+          'deletedAtMs',
+          'createdAt',
+          'updatedAtMs'
+        ])
+        && isValidId(data.id)
+        && data.campusId == 'ics-academy'
+        && data.submissionKey is string
+        && data.submissionKey.size() >= 4
+        && data.submissionKey.size() <= 128
+        && data.date is string
+        && data.date.size() >= 8
+        && data.date.size() <= 20
+        && data.className is string
+        && data.className.size() >= 1
+        && data.className.size() <= 40
+        && data.periodIndex is int
+        && data.periodIndex >= 1
+        && data.periodIndex <= 15
+        && data.periodLabel is string
+        && data.periodLabel.size() >= 1
+        && data.periodLabel.size() <= 40
+        && data.periodTime is string
+        && data.periodTime.size() <= 40
+        && data.subject is string
+        && data.subject.size() <= 200
+        && data.teacher is string
+        && data.teacher.size() <= 120
+        && data.submittedByLeaderId is string
+        && data.submittedByLeaderId.size() >= 1
+        && data.submittedByLeaderId.size() <= 64
+        && data.submittedByName is string
+        && data.submittedByName.size() >= 1
+        && data.submittedByName.size() <= 120
+        && (!('submittedByRole' in data) || (data.submittedByRole is string && data.submittedByRole.size() <= 40))
+        && data.submittedAt is string
+        && data.submittedAt.size() >= 1
+        && data.submittedAt.size() <= 40
+        && (!('lastEditedByName' in data) || (data.lastEditedByName is string && data.lastEditedByName.size() <= 120))
+        && (!('lastEditedByRole' in data) || (data.lastEditedByRole is string && data.lastEditedByRole.size() <= 40))
+        && (!('lastEditedById' in data) || (data.lastEditedById is string && data.lastEditedById.size() <= 64))
+        && (!('lastEditedAt' in data) || (data.lastEditedAt is string && data.lastEditedAt.size() <= 40))
+        && (!('editCount' in data) || (data.editCount is int && data.editCount >= 0 && data.editCount <= 1000))
+        && data.records is map
+        && data.records.size() <= 120
+        && (!('reasons' in data) || (data.reasons is map && data.reasons.size() <= 120))
+        && data.sessionStatus is string
+        && (
+          data.sessionStatus == 'conducted'
+          || data.sessionStatus == 'not-held'
+          || data.sessionStatus == 'substituted'
+        )
+        && (!('notHeldReason' in data) || (data.notHeldReason is string && data.notHeldReason.size() <= 200))
+        && (!('markedNotHeldBy' in data) || (data.markedNotHeldBy is string && data.markedNotHeldBy.size() <= 120))
+        && (!('substituteUsthad' in data) || (data.substituteUsthad is map && data.substituteUsthad.size() <= 6))
+        && isPortalActorId(data.updatedByActorId)
+        && data.isDeleted is bool
+        && (!('deletedAtMs' in data) || (data.deletedAtMs is int && data.deletedAtMs >= 0))
+        && data.createdAt is timestamp
+        && data.updatedAtMs is int
+        && data.updatedAtMs > 0;
+    }
+
+    // Collection: /campusPeriodAttendance/{submissionId}
+    match /campusPeriodAttendance/{submissionId} {
+      allow get: if isValidId(submissionId)
+        && resource != null
+        && existing().campusId == 'ics-academy'
+        && existing().updatedAtMs > 0;
+      allow list: if existing().updatedAtMs > 0;
+      allow create: if isValidId(submissionId)
+        && isValidCampusPeriodAttendance(incoming())
+        && incoming().id == submissionId
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(submissionId)
+        && resource != null
+        && isValidCampusPeriodAttendance(incoming())
+        && incoming().id == existing().id
+        && incoming().campusId == existing().campusId
+        && incoming().submissionKey == existing().submissionKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'date',
+          'className',
+          'periodIndex',
+          'periodLabel',
+          'periodTime',
+          'subject',
+          'teacher',
+          'submittedByLeaderId',
+          'submittedByName',
+          'submittedByRole',
+          'submittedAt',
+          'lastEditedByName',
+          'lastEditedByRole',
+          'lastEditedById',
+          'lastEditedAt',
+          'editCount',
+          'records',
+          'reasons',
+          'sessionStatus',
+          'notHeldReason',
+          'markedNotHeldBy',
+          'substituteUsthad',
+          'updatedByActorId',
+          'isDeleted',
+          'deletedAtMs',
           'updatedAtMs'
         ]);
       allow delete: if false;

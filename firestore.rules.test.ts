@@ -12,6 +12,8 @@ export interface DirtyDozenTestCase {
     | 'digitalKitabs'
     | 'campusChatMessages'
     | 'campusNotifications'
+    | 'campusLiveConfig'
+    | 'campusPeriodAttendance'
   operation: 'create' | 'read' | 'update' | 'delete'
   auth: { uid: string; email_verified: boolean } | null
   docId: string
@@ -217,6 +219,53 @@ export const dirtyDozenTestCases: DirtyDozenTestCase[] = [
       href: '#campus-chat',
       createdAtMs: 1793980600000,
       ghostAdminOverride: true,
+    },
+    expectedResult: 'PERMISSION_DENIED',
+  },
+  {
+    id: 13,
+    name: 'Student Privilege Escalation on CampusLiveConfig',
+    collection: 'campusLiveConfig',
+    operation: 'create',
+    auth: null,
+    docId: 'academy_admin_config',
+    payload: {
+      id: 'academy_admin_config',
+      campusId: 'ics-academy',
+      stateKind: 'academy_admin_config',
+      payload: { activeSemester: 1 },
+      updatedByActorId: 'std-101',
+      updatedByName: 'Student',
+      updatedAtMs: 1793980600000,
+    },
+    expectedResult: 'PERMISSION_DENIED',
+  },
+  {
+    id: 14,
+    name: 'Invalid SessionStatus on CampusPeriodAttendance',
+    collection: 'campusPeriodAttendance',
+    operation: 'create',
+    auth: null,
+    docId: '2026-11-30__BS_5__1',
+    payload: {
+      id: '2026-11-30__BS_5__1',
+      campusId: 'ics-academy',
+      submissionKey: '2026-11-30__BS 5__1',
+      date: '2026-11-30',
+      className: 'BS 5',
+      periodIndex: 1,
+      periodLabel: 'Period 1',
+      periodTime: '6:30 am – 7:15 am',
+      subject: 'البخاري',
+      teacher: 'الأستاذ شيخنا',
+      submittedByLeaderId: 'UST-07',
+      submittedByName: 'Usthad',
+      submittedAt: '2026-11-30T06:30:00Z',
+      records: {},
+      sessionStatus: 'hacked_status',
+      updatedByActorId: 'usthad-07',
+      isDeleted: false,
+      updatedAtMs: 1793980600000,
     },
     expectedResult: 'PERMISSION_DENIED',
   },
