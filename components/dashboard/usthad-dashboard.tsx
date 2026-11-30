@@ -89,6 +89,7 @@ import {
   notices as defaultNotices,
   parseMonthId,
   publishCampusNotification,
+  sanitizeTimetableTeacher,
   saveAttendanceOverrides,
   saveCustomNotices,
   students,
@@ -3218,7 +3219,7 @@ export function UsthadDashboard() {
                               >
                                 {normalizeArabicTimetableText(slot.subject)}
                               </p>
-                              {slot.teacher.trim() && (
+                              {sanitizeTimetableTeacher(slot.teacher) && (
                                 <p
                                   className={cn(
                                     'mt-0.5 text-muted-foreground',
@@ -3227,7 +3228,7 @@ export function UsthadDashboard() {
                                       : 'text-xs',
                                   )}
                                 >
-                                  {slot.teacher}
+                                  {sanitizeTimetableTeacher(slot.teacher)}
                                 </p>
                               )}
                             </div>
@@ -3347,7 +3348,7 @@ export function UsthadDashboard() {
                       const slot = semSlots[idx]
                       if (!slot) return null
                       const normalizedSubject = normalizeArabicTimetableText(slot.subject)
-                      const trimmedTeacher = slot.teacher.trim()
+                      const trimmedTeacher = sanitizeTimetableTeacher(slot.teacher)
                       if (!normalizedSubject && !trimmedTeacher) return null
                       const isNonTeaching = isNonTeachingTimetableSlot(slot)
                       const isMine =

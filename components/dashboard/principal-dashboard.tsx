@@ -122,6 +122,7 @@ import {
   saveCustomNotices,
   savePeriodAttendanceSubmissions,
   saveUsthadProfileByPrincipal,
+  sanitizeTimetableTeacher,
   setActiveSemesterByPrincipal,
   students,
   toMonthId,
@@ -4008,11 +4009,11 @@ export function PrincipalDashboard() {
                         })),
                         semester1: ttDraft.semester1.map((s) => ({
                           subject: normalizeArabicTimetableText(s.subject),
-                          teacher: s.teacher.trim(),
+                          teacher: sanitizeTimetableTeacher(s.teacher),
                         })),
                         semester2: ttDraft.semester2.map((s) => ({
                           subject: normalizeArabicTimetableText(s.subject),
-                          teacher: s.teacher.trim(),
+                          teacher: sanitizeTimetableTeacher(s.teacher),
                         })),
                       }
                       saveClassTimetableByPrincipal(ttEditClass, normalizedDraft)
@@ -4097,134 +4098,294 @@ export function PrincipalDashboard() {
                     </div>
 
                     <div className="flex flex-col gap-3">
-                      {ttDraft.periods.map((period, idx) => {
-                        const semKey = ttEditSemesterTab === 1 ? 'semester1' : 'semester2'
-                        const slot = ttDraft[semKey][idx] ?? { subject: '', teacher: '' }
-                        const subjectHasArabic = /[\u0600-\u06FF]/.test(slot.subject)
-                        const teacherHasArabic = /[\u0600-\u06FF]/.test(slot.teacher)
-                        return (
-                          <div
-                            key={`${idx}-${period.label}`}
-                            className="grid gap-3 rounded-2xl bg-muted/40 p-3.5 sm:grid-cols-12 sm:items-end"
-                          >
-                            <div className="flex flex-col gap-1 sm:col-span-3">
-                              <Label className="text-[11px] font-bold text-[#0077CC] uppercase dark:text-[#0095F6]">
-                                {period.label} Timing
-                              </Label>
-                              <Input
-                                value={period.time}
-                                onChange={(e) => {
-                                  const nextPeriods = ttDraft.periods.map((p, pIdx) =>
-                                    pIdx === idx ? { ...p, time: e.target.value } : p,
-                                  )
-                                  setTtDraft({ ...ttDraft, periods: nextPeriods })
-                                }}
-                                placeholder="6:00 am – 7:00 am"
-                                className="h-9 rounded-xl font-mono text-xs"
-                              />
-                            </div>
+                      {(() => {
+                        const defaultClassTt = getDefaultClassTimetable(ttEditClass)
+                        const parsePartTo24h = (part: string): string => {
+                          const match = String(part || '')
+                            .trim()
+                            .match(/^(\d{1,2}):(\d{2})\s*(am|pm)?$/i)
+                          if (!match) return ''
+                          let h = parseInt(match[1], 10)
+                          const m = match[2]
+                          const mer = (match[3] || '').toLowerCase()
+                          if (mer === 'pm' && h < 12) h += 12
+                          if (mer === 'am' && h === 12) h = 0
+                          if (h < 0 || h > 23) return ''
+                          return `${String(h).padStart(2, '0')}:${m}`
+                        }
+                        const format24hTo12h = (hhmm: string): string => {
+                          const match = hhmm.match(/^(\d{2}):(\d{2})$/)
+                          if (!match) return ''
+                          const h24 = parseInt(match[1], 10)
+                          const min = match[2]
+                          const mer = h24 >= 12 ? 'pm' : 'am'
+                          const h12 = h24 % 12 === 0 ? 12 : h24 % 12
+                          return `${h12}:${min} ${mer}`
+                        }
+                        const arabicUsthadNames = TIMETABLE_ARABIC_USTHADS.map((o) => o.arabicName)
 
-                            <div className="flex flex-col gap-1 sm:col-span-4">
-                              <Label className="text-[11px] font-semibold text-foreground">
-                                Semester {ttEditSemesterTab} Subject / Kitab (Arabic)
-                              </Label>
-                              <Input
-                                value={slot.subject}
-                                dir={subjectHasArabic ? 'rtl' : 'ltr'}
-                                onChange={(e) => {
-                                  const nextSlots = ttDraft[semKey].map((s, sIdx) =>
-                                    sIdx === idx ? { ...s, subject: e.target.value } : s,
-                                  )
-                                  setTtDraft({ ...ttDraft, [semKey]: nextSlots })
-                                }}
-                                onBlur={(e) => {
-                                  const normalized = normalizeArabicTimetableText(e.target.value)
-                                  if (normalized !== slot.subject) {
-                                    const nextSlots = ttDraft[semKey].map((s, sIdx) =>
-                                      sIdx === idx ? { ...s, subject: normalized } : s,
-                                    )
-                                    setTtDraft({ ...ttDraft, [semKey]: nextSlots })
-                                  }
-                                }}
-                                placeholder="مثال: فتح المعين / وقت الإستحمام والغسيل (leave blank if empty)"
-                                className={cn(
-                                  'h-9 rounded-xl text-xs font-semibold',
-                                  subjectHasArabic && 'font-arabic text-sm',
-                                )}
-                              />
-                            </div>
+                        return ttDraft.periods.map((period, idx) => {
+                          const semKey = ttEditSemesterTab === 1 ? 'semester1' : 'semester2'
+                          const slot = ttDraft[semKey][idx] ?? { subject: '', teacher: '' }
+                          const cleanTeacher = sanitizeTimetableTeacher(slot.teacher)
+                          const subjectHasArabic = /[\u0600-\u06FF]/.test(slot.subject)
+                          const teacherHasArabic = /[\u0600-\u06FF]/.test(cleanTeacher)
+                          const defaultTime = defaultClassTt.periods[idx]?.time || ''
+                          const isCustomTime = Boolean(
+                            defaultTime &&
+                              period.time.trim() &&
+                              period.time.trim().toLowerCase() !== defaultTime.trim().toLowerCase(),
+                          )
+                          const [rawStart = '', rawEnd = ''] = period.time.split(/[–-]/).map((p) => p.trim())
+                          const start24 = parsePartTo24h(rawStart)
+                          const end24 = parsePartTo24h(rawEnd)
 
-                            <div className="flex flex-col gap-1 sm:col-span-5">
-                              <Label className="text-[11px] font-semibold text-cyan">
-                                Teaching Usthad (Arabic — optional)
-                              </Label>
-                              <div className="flex items-center gap-1.5">
+                          const isTeacherInDropdown =
+                            !cleanTeacher || arabicUsthadNames.includes(cleanTeacher)
+                          const dropdownValue = !cleanTeacher
+                            ? '__NONE__'
+                            : isTeacherInDropdown
+                              ? cleanTeacher
+                              : '__CUSTOM__'
+
+                          return (
+                            <div
+                              key={`${idx}-${period.label}`}
+                              className="grid gap-3 rounded-2xl bg-muted/40 p-3.5 sm:grid-cols-12 sm:items-start"
+                            >
+                              {/* Column 1: Per-Class, Per-Period Custom Timing */}
+                              <div className="flex flex-col gap-1.5 sm:col-span-4">
+                                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                  <Label className="text-[11px] font-bold text-[#0077CC] uppercase dark:text-[#0095F6]">
+                                    {period.label} Timing
+                                  </Label>
+                                  <div className="flex items-center gap-1.5">
+                                    {isCustomTime ? (
+                                      <>
+                                        <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                                          Custom Time
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            const nextPeriods = ttDraft.periods.map((p, pIdx) =>
+                                              pIdx === idx ? { ...p, time: defaultTime } : p,
+                                            )
+                                            setTtDraft({ ...ttDraft, periods: nextPeriods })
+                                          }}
+                                          className="inline-flex items-center gap-0.5 rounded-full bg-card px-2 py-0.5 text-[10px] font-semibold text-muted-foreground hover:text-foreground"
+                                          title={`Reset to default (${defaultTime})`}
+                                        >
+                                          <RotateCcw className="size-2.5" aria-hidden="true" />
+                                          Reset
+                                        </button>
+                                      </>
+                                    ) : (
+                                      <span className="text-[10px] font-medium text-muted-foreground">
+                                        Per-class editable
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
                                 <Input
-                                  value={slot.teacher}
-                                  dir={teacherHasArabic ? 'rtl' : 'ltr'}
+                                  value={period.time}
                                   onChange={(e) => {
-                                    const nextSlots = ttDraft[semKey].map((s, sIdx) =>
-                                      sIdx === idx ? { ...s, teacher: e.target.value } : s,
+                                    const nextPeriods = ttDraft.periods.map((p, pIdx) =>
+                                      pIdx === idx ? { ...p, time: e.target.value } : p,
                                     )
-                                    setTtDraft({ ...ttDraft, [semKey]: nextSlots })
+                                    setTtDraft({ ...ttDraft, periods: nextPeriods })
                                   }}
-                                  placeholder="— بدون أستاذ —"
+                                  placeholder="6:30 am – 7:30 am"
                                   className={cn(
-                                    'h-9 rounded-xl text-xs',
-                                    teacherHasArabic && 'font-arabic text-sm',
+                                    'h-10 rounded-xl font-mono text-xs font-semibold',
+                                    isCustomTime && 'border-amber-500/50 bg-amber-500/[0.06]',
                                   )}
                                 />
-                                <ThemeSelect
-                                  aria-label={`Select Arabic Usthad for ${period.label}`}
-                                  value=""
+                                <div className="grid grid-cols-2 gap-1.5">
+                                  <div className="flex flex-col gap-0.5">
+                                    <span className="text-[10px] font-medium text-muted-foreground">
+                                      Start
+                                    </span>
+                                    <input
+                                      type="time"
+                                      aria-label={`${period.label} start time`}
+                                      value={start24}
+                                      onChange={(e) => {
+                                        const formattedStart = format24hTo12h(e.target.value)
+                                        if (!formattedStart) return
+                                        const existingEnd = rawEnd || formattedStart
+                                        const nextTime = `${formattedStart} – ${existingEnd}`
+                                        const nextPeriods = ttDraft.periods.map((p, pIdx) =>
+                                          pIdx === idx ? { ...p, time: nextTime } : p,
+                                        )
+                                        setTtDraft({ ...ttDraft, periods: nextPeriods })
+                                      }}
+                                      className="h-8 w-full rounded-lg border border-border/60 bg-card px-2 text-[11px] font-semibold text-foreground outline-none focus:border-[#0095F6]"
+                                    />
+                                  </div>
+                                  <div className="flex flex-col gap-0.5">
+                                    <span className="text-[10px] font-medium text-muted-foreground">
+                                      End
+                                    </span>
+                                    <input
+                                      type="time"
+                                      aria-label={`${period.label} end time`}
+                                      value={end24}
+                                      onChange={(e) => {
+                                        const formattedEnd = format24hTo12h(e.target.value)
+                                        if (!formattedEnd) return
+                                        const existingStart = rawStart || formattedEnd
+                                        const nextTime = `${existingStart} – ${formattedEnd}`
+                                        const nextPeriods = ttDraft.periods.map((p, pIdx) =>
+                                          pIdx === idx ? { ...p, time: nextTime } : p,
+                                        )
+                                        setTtDraft({ ...ttDraft, periods: nextPeriods })
+                                      }}
+                                      className="h-8 w-full rounded-lg border border-border/60 bg-card px-2 text-[11px] font-semibold text-foreground outline-none focus:border-[#0095F6]"
+                                    />
+                                  </div>
+                                </div>
+                              </div>
+
+                              {/* Column 2: Arabic Subject / Kitab */}
+                              <div className="flex flex-col gap-1.5 sm:col-span-4">
+                                <Label className="text-[11px] font-semibold text-foreground">
+                                  Semester {ttEditSemesterTab} Subject / Kitab (Arabic)
+                                </Label>
+                                <Input
+                                  value={slot.subject}
+                                  dir={subjectHasArabic ? 'rtl' : 'ltr'}
+                                  lang={subjectHasArabic ? 'ar' : 'en'}
                                   onChange={(e) => {
-                                    if (!e.target.value) return
-                                    const nextTeacher = e.target.value === '__NONE__' ? '' : e.target.value
                                     const nextSlots = ttDraft[semKey].map((s, sIdx) =>
-                                      sIdx === idx ? { ...s, teacher: nextTeacher } : s,
+                                      sIdx === idx ? { ...s, subject: e.target.value } : s,
                                     )
                                     setTtDraft({ ...ttDraft, [semKey]: nextSlots })
                                   }}
-                                  className="h-9 w-36 shrink-0 rounded-xl border-0 bg-card px-2 font-arabic text-xs font-semibold text-muted-foreground outline-none"
-                                >
-                                  <option value="">اختر الأستاذ...</option>
-                                  <option value="__NONE__">— بدون أستاذ (No Usthad) —</option>
-                                  {TIMETABLE_ARABIC_USTHADS.map((opt) => (
-                                    <option key={opt.arabicName} value={opt.arabicName}>
-                                      {opt.arabicName}
-                                    </option>
-                                  ))}
-                                </ThemeSelect>
-                                {ttDraft.periods.length > 1 && (
-                                  <DeleteActionMenu
-                                    ariaLabel={`Options for ${period.label}`}
-                                    buttonClassName="h-9 w-9 rounded-xl"
-                                    onConfirmDelete={() => {
-                                      const nextPeriods = ttDraft.periods
-                                        .filter((_, pIdx) => pIdx !== idx)
-                                        .map((p, newIdx) => ({
-                                          ...p,
-                                          label: `Period ${newIdx + 1}`,
-                                        }))
-                                      const nextSem1 = ttDraft.semester1.filter(
-                                        (_, sIdx) => sIdx !== idx,
+                                  onBlur={(e) => {
+                                    const normalized = normalizeArabicTimetableText(e.target.value)
+                                    if (normalized !== slot.subject) {
+                                      const nextSlots = ttDraft[semKey].map((s, sIdx) =>
+                                        sIdx === idx ? { ...s, subject: normalized } : s,
                                       )
-                                      const nextSem2 = ttDraft.semester2.filter(
-                                        (_, sIdx) => sIdx !== idx,
-                                      )
-                                      setTtDraft({
-                                        periods: nextPeriods,
-                                        semester1: nextSem1,
-                                        semester2: nextSem2,
-                                      })
+                                      setTtDraft({ ...ttDraft, [semKey]: nextSlots })
+                                    }
+                                  }}
+                                  placeholder="مثال: فتح المعين / وقت الإستحمام والغسيل"
+                                  className={cn(
+                                    'h-10 rounded-xl font-semibold text-foreground',
+                                    subjectHasArabic
+                                      ? 'font-arabic text-right text-base font-bold'
+                                      : 'text-xs',
+                                  )}
+                                />
+                              </div>
+
+                              {/* Column 3: Crystal-Clear Full-Width Arabic Usthad Selector */}
+                              <div className="flex flex-col gap-1.5 sm:col-span-4">
+                                <Label className="text-[11px] font-semibold text-cyan">
+                                  Teaching Usthad (Arabic — optional)
+                                </Label>
+                                <div className="flex items-center gap-1.5">
+                                  <ThemeSelect
+                                    aria-label={`Select Arabic Usthad for ${period.label}`}
+                                    value={dropdownValue}
+                                    onChange={(e) => {
+                                      const val = e.target.value
+                                      if (val === '__NONE__') {
+                                        const nextSlots = ttDraft[semKey].map((s, sIdx) =>
+                                          sIdx === idx ? { ...s, teacher: '' } : s,
+                                        )
+                                        setTtDraft({ ...ttDraft, [semKey]: nextSlots })
+                                      } else if (val === '__CUSTOM__') {
+                                        const nextSlots = ttDraft[semKey].map((s, sIdx) =>
+                                          sIdx === idx
+                                            ? {
+                                                ...s,
+                                                teacher:
+                                                  cleanTeacher && !isTeacherInDropdown
+                                                    ? cleanTeacher
+                                                    : 'الأستاذ ',
+                                              }
+                                            : s,
+                                        )
+                                        setTtDraft({ ...ttDraft, [semKey]: nextSlots })
+                                      } else {
+                                        const nextSlots = ttDraft[semKey].map((s, sIdx) =>
+                                          sIdx === idx ? { ...s, teacher: val } : s,
+                                        )
+                                        setTtDraft({ ...ttDraft, [semKey]: nextSlots })
+                                      }
                                     }}
+                                    className="h-10 flex-1 min-w-0 rounded-xl border border-border/70 bg-card px-3 font-arabic text-base font-bold text-foreground outline-none"
+                                  >
+                                    <option value="__NONE__">
+                                      بدون أستاذ (Blank in PDF)
+                                    </option>
+                                    {TIMETABLE_ARABIC_USTHADS.map((opt) => (
+                                      <option key={opt.arabicName} value={opt.arabicName}>
+                                        {opt.arabicName}
+                                      </option>
+                                    ))}
+                                    <option value="__CUSTOM__">
+                                      Other / Custom Usthad Name...
+                                    </option>
+                                  </ThemeSelect>
+                                  {ttDraft.periods.length > 1 && (
+                                    <DeleteActionMenu
+                                      ariaLabel={`Options for ${period.label}`}
+                                      buttonClassName="h-10 w-10 shrink-0 rounded-xl"
+                                      onConfirmDelete={() => {
+                                        const nextPeriods = ttDraft.periods
+                                          .filter((_, pIdx) => pIdx !== idx)
+                                          .map((p, newIdx) => ({
+                                            ...p,
+                                            label: `Period ${newIdx + 1}`,
+                                          }))
+                                        const nextSem1 = ttDraft.semester1.filter(
+                                          (_, sIdx) => sIdx !== idx,
+                                        )
+                                        const nextSem2 = ttDraft.semester2.filter(
+                                          (_, sIdx) => sIdx !== idx,
+                                        )
+                                        setTtDraft({
+                                          periods: nextPeriods,
+                                          semester1: nextSem1,
+                                          semester2: nextSem2,
+                                        })
+                                      }}
+                                    />
+                                  )}
+                                </div>
+                                {dropdownValue === '__CUSTOM__' && (
+                                  <Input
+                                    value={slot.teacher}
+                                    dir={teacherHasArabic ? 'rtl' : 'ltr'}
+                                    lang={teacherHasArabic ? 'ar' : 'en'}
+                                    onChange={(e) => {
+                                      const nextSlots = ttDraft[semKey].map((s, sIdx) =>
+                                        sIdx === idx ? { ...s, teacher: e.target.value } : s,
+                                      )
+                                      setTtDraft({ ...ttDraft, [semKey]: nextSlots })
+                                    }}
+                                    onBlur={(e) => {
+                                      const sanitized = sanitizeTimetableTeacher(e.target.value)
+                                      if (sanitized !== slot.teacher) {
+                                        const nextSlots = ttDraft[semKey].map((s, sIdx) =>
+                                          sIdx === idx ? { ...s, teacher: sanitized } : s,
+                                        )
+                                        setTtDraft({ ...ttDraft, [semKey]: nextSlots })
+                                      }
+                                    }}
+                                    placeholder="Type Usthad name in Arabic (or leave blank)"
+                                    className="h-9 rounded-xl font-arabic text-right text-base font-bold text-foreground"
                                   />
                                 )}
                               </div>
                             </div>
-                          </div>
-                        )
-                      })}
+                          )
+                        })
+                      })()}
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
@@ -4234,7 +4395,7 @@ export function PrincipalDashboard() {
                         </span>
                       ) : (
                         <span className="text-xs text-muted-foreground">
-                          Total {ttDraft.periods.length} Periods • Leave Usthad blank for routine/break slots • Arabic hamza auto-normalized on save
+                          Total {ttDraft.periods.length} Periods • Custom period timings show directly on the Master PDF • “بدون أستاذ” leaves the Usthad line completely blank in PDF
                         </span>
                       )}
                       <Button

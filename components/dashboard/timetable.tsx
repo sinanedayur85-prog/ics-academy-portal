@@ -9,6 +9,7 @@ import {
   isNonTeachingTimetableSlot,
   loadPeriodAttendanceSubmissions,
   normalizeArabicTimetableText,
+  sanitizeTimetableTeacher,
   type PeriodAttendanceSubmission,
   type Student,
 } from '@/components/dashboard/data'
@@ -95,7 +96,7 @@ export function Timetable({ student }: { student: Student }) {
           const slot = slots[periodIndex]
           if (!slot) return null
           const normalizedSubject = normalizeArabicTimetableText(slot.subject)
-          const teacherName = String(slot.teacher || '').trim()
+          const teacherName = sanitizeTimetableTeacher(slot.teacher)
           const isNonTeaching = isNonTeachingTimetableSlot(slot)
           if (!normalizedSubject && !teacherName) return null
 

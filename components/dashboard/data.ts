@@ -852,6 +852,29 @@ export function normalizeArabicTimetableText(raw?: string | null): string {
     .replace(/\bالرياضة\s+والإستحمام\b/g, 'الرياضة والإستحمام')
 }
 
+/**
+ * Ensures "No Usthad" / "بدون أستاذ" placeholder selections are always stored and rendered
+ * as an empty string so nothing prints in the teacher slot of timetable PDFs or cards.
+ */
+export function sanitizeTimetableTeacher(raw?: string | null): string {
+  const cleaned = String(raw || '').trim()
+  if (!cleaned) return ''
+  const lowered = cleaned.toLowerCase()
+  if (
+    lowered === '__none__' ||
+    lowered === 'none' ||
+    lowered === 'no usthad' ||
+    lowered === 'no teacher' ||
+    lowered === '-' ||
+    lowered === '—' ||
+    cleaned.includes('بدون أستاذ') ||
+    cleaned.includes('بدون استاذ')
+  ) {
+    return ''
+  }
+  return cleaned
+}
+
 export type TimetableArabicUsthadOption = {
   arabicName: string
   englishName: string
@@ -4437,11 +4460,11 @@ export function saveClassTimetableByPrincipal(
     })),
     semester1: timetable.semester1.map((s) => ({
       subject: normalizeArabicTimetableText(s.subject),
-      teacher: String(s.teacher || '').trim(),
+      teacher: sanitizeTimetableTeacher(s.teacher),
     })),
     semester2: timetable.semester2.map((s) => ({
       subject: normalizeArabicTimetableText(s.subject),
-      teacher: String(s.teacher || '').trim(),
+      teacher: sanitizeTimetableTeacher(s.teacher),
     })),
   }
   const existingTt = getClassSemesterTimetableByClassName(normClass)

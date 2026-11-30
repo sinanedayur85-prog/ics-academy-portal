@@ -48,6 +48,7 @@ import {
   normalizeClassName,
   notices as defaultNotices,
   pullCampusStateFromServer,
+  sanitizeTimetableTeacher,
   setPrincipalByManager,
   setStaffSecretaryByManager,
   students,
@@ -718,7 +719,7 @@ export function InstitutionManagerDashboard() {
                   const slot = selectedTimetableSlots[idx]
                   if (!slot) return null
                   const subj = normalizeArabicTimetableText(slot.subject)
-                  const teach = String(slot.teacher || '').trim()
+                  const teach = sanitizeTimetableTeacher(slot.teacher)
                   if (!subj && !teach) return null
                   const isArSubj = ARABIC_CHAR_REGEX.test(subj)
                   const isArTeach = ARABIC_CHAR_REGEX.test(teach)

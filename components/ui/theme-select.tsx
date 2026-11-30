@@ -85,6 +85,11 @@ export function ThemeSelect({
   }>({ left: 0, width: 220, maxHeight: 280 })
 
   const showSearch = options.length > 10
+  const hasArabicOptions = useMemo(
+    () => options.some((opt) => /[\u0600-\u06FF]/.test(opt.label)),
+    [options],
+  )
+  const isSelectedArabic = /[\u0600-\u06FF]/.test(selectedOption?.label ?? "")
 
   const filteredOptions = useMemo(() => {
     if (!searchQuery.trim()) return options
@@ -99,7 +104,7 @@ export function ThemeSelect({
     const viewportH = window.innerHeight
     const margin = 12
 
-    const desiredWidth = Math.max(rect.width, 200)
+    const desiredWidth = Math.max(rect.width, hasArabicOptions ? 300 : 200)
     const width = Math.min(desiredWidth, viewportW - margin * 2)
     let left = rect.left
     if (left + width > viewportW - margin) {
@@ -115,14 +120,14 @@ export function ThemeSelect({
         top: rect.bottom + 6,
         left,
         width,
-        maxHeight: Math.min(320, Math.max(160, spaceBelow - 8)),
+        maxHeight: Math.min(360, Math.max(180, spaceBelow - 8)),
       })
     } else {
       setMenuStyle({
         bottom: viewportH - rect.top + 6,
         left,
         width,
-        maxHeight: Math.min(320, Math.max(160, spaceAbove - 8)),
+        maxHeight: Math.min(360, Math.max(180, spaceAbove - 8)),
       })
     }
   }
@@ -211,9 +216,17 @@ export function ThemeSelect({
           isOpen ? "bg-accent dark:bg-[#1C2329]" : ""
         } ${disabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer active:scale-[0.985]"}`}
       >
-        <span className="truncate flex-1">{selectedOption?.label ?? ""}</span>
+        <span
+          dir={isSelectedArabic ? "rtl" : undefined}
+          lang={isSelectedArabic ? "ar" : undefined}
+          className={`truncate flex-1 ${
+            isSelectedArabic ? "font-arabic text-base font-bold leading-snug text-right" : ""
+          }`}
+        >
+          {selectedOption?.label ?? ""}
+        </span>
         <ChevronDown
-          className={`h-4 w-4 shrink-0 opacity-70 transition-transform duration-200 ${
+          className={`h-4 w-4 shrink-0 opacity-80 transition-transform duration-200 ${
             isOpen ? "rotate-180 text-[#0077CC] dark:text-[#0095F6]" : ""
           }`}
         />
@@ -233,10 +246,10 @@ export function ThemeSelect({
               width: `${menuStyle.width}px`,
               zIndex: 9999,
             }}
-            className="overflow-hidden rounded-3xl bg-white/98 dark:bg-[#0B1014]/98 backdrop-blur-xl shadow-[0_20px_55px_rgba(0,0,0,0.28)] dark:shadow-[0_24px_65px_rgba(0,0,0,0.85)] animate-in fade-in zoom-in-95 duration-150"
+            className="overflow-hidden rounded-3xl border border-border/70 bg-white dark:bg-[#0E1419] shadow-[0_20px_55px_rgba(0,0,0,0.28)] dark:shadow-[0_24px_65px_rgba(0,0,0,0.85)] animate-in fade-in zoom-in-95 duration-150"
           >
             {showSearch && (
-              <div className="p-2.5 bg-[#F3F5F7] dark:bg-black">
+              <div className="border-b border-border/50 p-2.5 bg-[#F3F5F7] dark:bg-[#080C10]">
                 <div className="relative flex items-center">
                   <Search className="w-4 h-4 text-[#657786] dark:text-[#8E9AA4] absolute left-3 pointer-events-none" />
                   <input
@@ -244,15 +257,17 @@ export function ThemeSelect({
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search..."
-                    className="w-full rounded-full bg-white dark:bg-[#141A1F] border-0 pl-9 pr-3.5 py-2 text-xs font-medium text-[#0F1419] dark:text-[#F5F7FA] placeholder:text-[#657786] dark:placeholder:text-[#8E9AA4] focus:outline-none"
+                    placeholder={hasArabicOptions ? "ابحث عن الأستاذ / Search..." : "Search..."}
+                    className={`w-full rounded-full bg-white dark:bg-[#141A1F] border border-border/50 pl-9 pr-3.5 py-2 font-medium text-[#0F1419] dark:text-[#F5F7FA] placeholder:text-[#657786] dark:placeholder:text-[#8E9AA4] focus:outline-none ${
+                      hasArabicOptions ? "font-arabic text-sm" : "text-xs"
+                    }`}
                   />
                 </div>
               </div>
             )}
 
             <div
-              style={{ maxHeight: `${menuStyle.maxHeight - (showSearch ? 52 : 0)}px` }}
+              style={{ maxHeight: `${menuStyle.maxHeight - (showSearch ? 56 : 0)}px` }}
               className="overflow-y-auto overscroll-contain p-2 space-y-1 custom-scrollbar"
             >
               {filteredOptions.length === 0 ? (
@@ -262,6 +277,7 @@ export function ThemeSelect({
               ) : (
                 filteredOptions.map((opt, idx) => {
                   const isSelected = opt.value === currentValue
+                  const isArabicOption = /[\u0600-\u06FF]/.test(opt.label)
                   return (
                     <button
                       key={`${opt.value}-${idx}`}
@@ -272,15 +288,25 @@ export function ThemeSelect({
                       onClick={() => {
                         if (!opt.disabled) handleSelect(opt.value)
                       }}
-                      className={`w-full flex items-center justify-between gap-2.5 rounded-2xl px-3.5 py-2.5 text-left text-xs font-semibold transition-colors ${
+                      className={`w-full flex items-center justify-between gap-2.5 rounded-2xl px-3.5 py-2.5 transition-colors ${
+                        isArabicOption
+                          ? "flex-row-reverse text-right font-arabic text-[16px] sm:text-[17px] font-bold leading-relaxed"
+                          : "text-left text-xs font-semibold"
+                      } ${
                         opt.disabled
                           ? "opacity-40 cursor-not-allowed text-muted-foreground"
                           : isSelected
-                            ? "bg-[#0095F6]/15 text-[#0077CC] dark:text-[#0095F6]"
-                            : "text-[#0F1419] dark:text-[#F5F7FA] hover:bg-[#F3F5F7] dark:hover:bg-[#141A1F] active:bg-[#E8ECEF] dark:active:bg-[#1C2329]"
+                            ? "bg-[#0095F6]/15 text-[#0077CC] dark:text-[#38BDF8]"
+                            : "text-[#0B1218] dark:text-[#FFFFFF] hover:bg-[#F1F5F9] dark:hover:bg-[#19222A] active:bg-[#E2E8F0] dark:active:bg-[#222D37]"
                       }`}
                     >
-                      <span className="leading-snug break-words pr-1">{opt.label}</span>
+                      <span
+                        dir={isArabicOption ? "rtl" : undefined}
+                        lang={isArabicOption ? "ar" : undefined}
+                        className={`flex-1 break-words ${isArabicOption ? "pl-1" : "pr-1 leading-snug"}`}
+                      >
+                        {opt.label}
+                      </span>
                       {isSelected && (
                         <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#0095F6] text-white">
                           <Check className="h-3 w-3 stroke-[3]" />
