@@ -81,6 +81,7 @@ import {
   ACADEMY_PRINCIPAL,
   CLASS_USTHADS,
   OFFICIAL_CLASS_USTHADS,
+  compareAcademyClassOrder,
   ensureCleanLaunchStorage,
   getCanonicalUsthadId,
   publishCampusNotification,
@@ -8490,15 +8491,17 @@ export function CampusMessenger({
                       (u.designation || '').toLowerCase().includes(nq) ||
                       u.className.toLowerCase().includes(nq)),
                 )
-                const matchingStudents = students.filter(
-                  (s) =>
-                    s.id !== actor.id &&
-                    (nq
-                      ? s.name.toLowerCase().includes(nq) ||
-                        s.className.toLowerCase().includes(nq) ||
-                        s.admissionNo.toLowerCase().includes(nq)
-                      : studentBatchFilter === 'ALL' || s.className === studentBatchFilter),
-                )
+                const matchingStudents = students
+                  .filter(
+                    (s) =>
+                      s.id !== actor.id &&
+                      (nq
+                        ? s.name.toLowerCase().includes(nq) ||
+                          s.className.toLowerCase().includes(nq) ||
+                          s.admissionNo.toLowerCase().includes(nq)
+                        : studentBatchFilter === 'ALL' || s.className === studentBatchFilter),
+                  )
+                  .sort((a, b) => compareAcademyClassOrder(a.className, b.className))
 
                 return (
                   <>

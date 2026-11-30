@@ -57,17 +57,17 @@ export type AcademyClassInfo = {
 }
 
 export const ACADEMY_CLASSES: AcademyClassInfo[] = [
-  { id: 'batch-14', className: '8th', fullLabel: 'Class 8th', batch: 'Batch 14' },
-  { id: 'batch-13', className: '9th', fullLabel: 'Class 9th', batch: 'Batch 13' },
-  { id: 'batch-12', className: '10th', fullLabel: 'Class 10th', batch: 'Batch 12' },
-  { id: 'batch-11', className: 'HS 1', fullLabel: 'Class HS 1', batch: 'Batch 11' },
+  { id: 'batch-05', className: 'BS 5', fullLabel: 'Class BS 5', batch: 'Batch 05' },
+  { id: 'batch-06', className: 'BS 4', fullLabel: 'Class BS 4', batch: 'Batch 06' },
+  { id: 'batch-07', className: 'BS 3', fullLabel: 'Class BS 3', batch: 'Batch 07' },
+  { id: 'batch-08', className: 'BS 2', fullLabel: 'Class BS 2', batch: 'Batch 08' },
+  { id: 'batch-09', className: 'BS 1', fullLabel: 'Class BS 1', batch: 'Batch 09' },
   { id: 'batch-10', className: 'HS 2A', fullLabel: 'Class HS 2A', batch: 'Batch 10' },
   { id: 'batch-10b', className: 'HS 2B', fullLabel: 'Class HS 2B', batch: 'Batch 10' },
-  { id: 'batch-09', className: 'BS 1', fullLabel: 'Class BS 1', batch: 'Batch 09' },
-  { id: 'batch-08', className: 'BS 2', fullLabel: 'Class BS 2', batch: 'Batch 08' },
-  { id: 'batch-07', className: 'BS 3', fullLabel: 'Class BS 3', batch: 'Batch 07' },
-  { id: 'batch-06', className: 'BS 4', fullLabel: 'Class BS 4', batch: 'Batch 06' },
-  { id: 'batch-05', className: 'BS 5', fullLabel: 'Class BS 5', batch: 'Batch 05' },
+  { id: 'batch-11', className: 'HS 1', fullLabel: 'Class HS 1', batch: 'Batch 11' },
+  { id: 'batch-12', className: '10th', fullLabel: 'Class 10th', batch: 'Batch 12' },
+  { id: 'batch-13', className: '9th', fullLabel: 'Class 9th', batch: 'Batch 13' },
+  { id: 'batch-14', className: '8th', fullLabel: 'Class 8th', batch: 'Batch 14' },
 ]
 
 export function normalizeClassName(raw?: string): string {
@@ -673,35 +673,46 @@ export type Notice = {
 }
 
 export const ALL_ACADEMY_CLASS_NAMES: string[] = [
-  '8th',
-  '9th',
-  '10th',
-  'HS 1',
-  'HS 2A',
-  'HS 2B',
-  'BS 1',
-  'BS 2',
-  'BS 3',
-  'BS 4',
   'BS 5',
-]
-
-export const HIGH_SCHOOL_CLASS_NAMES: string[] = [
-  '8th',
-  '9th',
-  '10th',
-  'HS 1',
+  'BS 4',
+  'BS 3',
+  'BS 2',
+  'BS 1',
   'HS 2A',
   'HS 2B',
+  'HS 1',
+  '10th',
+  '9th',
+  '8th',
 ]
 
 export const BS_DEGREE_CLASS_NAMES: string[] = [
-  'BS 1',
-  'BS 2',
-  'BS 3',
-  'BS 4',
   'BS 5',
+  'BS 4',
+  'BS 3',
+  'BS 2',
+  'BS 1',
 ]
+
+export const HIGH_SCHOOL_CLASS_NAMES: string[] = [
+  'HS 2A',
+  'HS 2B',
+  'HS 1',
+  '10th',
+  '9th',
+  '8th',
+]
+
+export function compareAcademyClassOrder(a?: string, b?: string): number {
+  const normA = normalizeClassName(a)
+  const normB = normalizeClassName(b)
+  const idxA = ALL_ACADEMY_CLASS_NAMES.indexOf(normA)
+  const idxB = ALL_ACADEMY_CLASS_NAMES.indexOf(normB)
+  if (idxA !== -1 && idxB !== -1) return idxA - idxB
+  if (idxA !== -1) return -1
+  if (idxB !== -1) return 1
+  return normA.localeCompare(normB)
+}
 
 export function getNoticeTargetClasses(notice: Notice): string[] {
   const raw = notice.targetClasses ?? notice.holidayMeta?.targetClasses
@@ -719,7 +730,10 @@ export function isNoticeVisibleForClass(notice: Notice, studentClass?: string): 
 }
 
 export function formatTargetClassesBadge(targetClasses?: string[]): string {
-  const normalized = (targetClasses ?? []).map((c) => normalizeClassName(c)).filter(Boolean)
+  const normalized = (targetClasses ?? [])
+    .map((c) => normalizeClassName(c))
+    .filter(Boolean)
+    .sort(compareAcademyClassOrder)
   if (
     normalized.length === 0 ||
     normalized.includes('ALL') ||
@@ -730,17 +744,17 @@ export function formatTargetClassesBadge(targetClasses?: string[]): string {
   if (normalized.length === 1) {
     return `Class ${normalized[0]} Only`
   }
-  const isExactHighSchool =
-    normalized.length === HIGH_SCHOOL_CLASS_NAMES.length &&
-    HIGH_SCHOOL_CLASS_NAMES.every((c) => normalized.includes(c))
-  if (isExactHighSchool) {
-    return 'High School Classes (8th–HS 2)'
-  }
   const isExactBsDegree =
     normalized.length === BS_DEGREE_CLASS_NAMES.length &&
     BS_DEGREE_CLASS_NAMES.every((c) => normalized.includes(c))
   if (isExactBsDegree) {
-    return 'BS Degree Classes (BS 1–BS 5)'
+    return 'BS Degree Classes (BS 5–BS 1)'
+  }
+  const isExactHighSchool =
+    normalized.length === HIGH_SCHOOL_CLASS_NAMES.length &&
+    HIGH_SCHOOL_CLASS_NAMES.every((c) => normalized.includes(c))
+  if (isExactHighSchool) {
+    return 'High School Classes (HS 2A–8th)'
   }
   return `${normalized.length} Classes (${normalized.join(', ')})`
 }
@@ -1361,38 +1375,10 @@ export const OFFICIAL_CLASS_USTHADS: ClassUsthad[] = [
  * neither SHAIKHUNA HAMZA USTHAD nor Manager Usthad Muhammed Naeem Saqafi is ever a Class Usthad).
  */
 export const CLASS_USTHADS: ClassUsthad[] = [
-  OFFICIAL_CLASS_USTHADS[6], // 8th (Batch 14) — Usthad Muhammed Hashim Saqafi (UST-14) ONLY
-  OFFICIAL_CLASS_USTHADS[5], // 9th (Batch 13) — Usthad Midhlaj Ahsani (UST-13)
-  OFFICIAL_CLASS_USTHADS[4], // 10th (Batch 12) — Usthad Favaz Saqafi (UST-12)
-  OFFICIAL_CLASS_USTHADS[3], // HS 1 (Batch 11) — Usthad Muhammed Musthafa Saqafi (UST-11)
-  {
-    id: 'usthad-06-hs2a',
-    staffId: 'UST-06',
-    name: 'Usthad Razaq Saqafi',
-    shortName: 'Usthad Razaq Saqafi',
-    designation: 'Class Usthad',
-    institutionalRole: 'Class Usthad',
-    teachingBatches: ['HS 2A', 'HS 2B', 'BS 4'],
-    className: 'HS 2A',
-    fullClassLabel: 'Class HS 2A',
-    batch: 'Batch 10',
-    batchCode: '10',
-    specialization: 'Qatr al-Nada, Tafsir & Arabic Literature',
-  },
-  {
-    id: 'usthad-06-hs2b',
-    staffId: 'UST-06',
-    name: 'Usthad Razaq Saqafi',
-    shortName: 'Usthad Razaq Saqafi',
-    designation: 'Class Usthad',
-    institutionalRole: 'Class Usthad',
-    teachingBatches: ['HS 2B', 'HS 2A', 'BS 4'],
-    className: 'HS 2B',
-    fullClassLabel: 'Class HS 2B',
-    batch: 'Batch 10',
-    batchCode: '10',
-    specialization: 'Qatr al-Nada, Tafsir & Arabic Literature',
-  },
+  OFFICIAL_CLASS_USTHADS[1], // BS 5 (Batch 05) — Usthad Hafiz Fazlul Abid Naeemi (Swadr, UST-05)
+  OFFICIAL_CLASS_USTHADS[2], // BS 4 (Batch 06) — Usthad Razaq Saqafi (UST-06)
+  OFFICIAL_CLASS_USTHADS[0], // BS 3 (Batch 07) — Usthad Muhammed Yasir Ahsani (Principal & Class Usthad, UST-07)
+  OFFICIAL_CLASS_USTHADS[7], // BS 2 (Batch 08) — Usthad Alavudheen Ahsani (UST-08)
   {
     id: 'usthad-07-bs1',
     staffId: 'UST-07',
@@ -1409,10 +1395,38 @@ export const CLASS_USTHADS: ClassUsthad[] = [
     batchCode: '09',
     specialization: 'Principal • Shafi’i Jurisprudence & Jam’ al-Jawami’',
   }, // BS 1 (Batch 09) — Usthad Muhammed Yasir Ahsani (Principal & Class Usthad, UST-07)
-  OFFICIAL_CLASS_USTHADS[7], // BS 2 (Batch 08) — Usthad Alavudheen Ahsani (UST-08)
-  OFFICIAL_CLASS_USTHADS[0], // BS 3 (Batch 07) — Usthad Muhammed Yasir Ahsani (Principal & Class Usthad, UST-07)
-  OFFICIAL_CLASS_USTHADS[2], // BS 4 (Batch 06) — Usthad Razaq Saqafi (UST-06)
-  OFFICIAL_CLASS_USTHADS[1], // BS 5 (Batch 05) — Usthad Hafiz Fazlul Abid Naeemi (Swadr, UST-05)
+  {
+    id: 'usthad-06-hs2a',
+    staffId: 'UST-06',
+    name: 'Usthad Razaq Saqafi',
+    shortName: 'Usthad Razaq Saqafi',
+    designation: 'Class Usthad',
+    institutionalRole: 'Class Usthad',
+    teachingBatches: ['BS 4', 'HS 2A', 'HS 2B'],
+    className: 'HS 2A',
+    fullClassLabel: 'Class HS 2A',
+    batch: 'Batch 10',
+    batchCode: '10',
+    specialization: 'Qatr al-Nada, Tafsir & Arabic Literature',
+  },
+  {
+    id: 'usthad-06-hs2b',
+    staffId: 'UST-06',
+    name: 'Usthad Razaq Saqafi',
+    shortName: 'Usthad Razaq Saqafi',
+    designation: 'Class Usthad',
+    institutionalRole: 'Class Usthad',
+    teachingBatches: ['BS 4', 'HS 2A', 'HS 2B'],
+    className: 'HS 2B',
+    fullClassLabel: 'Class HS 2B',
+    batch: 'Batch 10',
+    batchCode: '10',
+    specialization: 'Qatr al-Nada, Tafsir & Arabic Literature',
+  },
+  OFFICIAL_CLASS_USTHADS[3], // HS 1 (Batch 11) — Usthad Muhammed Musthafa Saqafi (UST-11)
+  OFFICIAL_CLASS_USTHADS[4], // 10th (Batch 12) — Usthad Favaz Saqafi (UST-12)
+  OFFICIAL_CLASS_USTHADS[5], // 9th (Batch 13) — Usthad Midhlaj Ahsani (UST-13)
+  OFFICIAL_CLASS_USTHADS[6], // 8th (Batch 14) — Usthad Muhammed Hashim Saqafi (UST-14) ONLY
 ]
 
 export type UsthadScheduledPeriodSlot = {
@@ -1518,7 +1532,9 @@ export function getUsthadScheduledPeriodsAcrossClasses(
   semester: 1 | 2 = CURRENT_SEMESTER,
 ): UsthadScheduledPeriodSlot[] {
   const result: UsthadScheduledPeriodSlot[] = []
-  const allClassKeys = Object.keys(CLASS_SEMESTER_SCHEDULES)
+  const allClassKeys = Array.from(
+    new Set([...ALL_ACADEMY_CLASS_NAMES, ...Object.keys(CLASS_SEMESTER_SCHEDULES)]),
+  )
   for (const className of allClassKeys) {
     const schedule = CLASS_SEMESTER_SCHEDULES[className]
     if (!schedule) continue
@@ -1541,7 +1557,7 @@ export function getUsthadScheduledPeriodsAcrossClasses(
   return result.sort((a, b) => {
     const diff = parseTimetableStartMinutes(a.time) - parseTimetableStartMinutes(b.time)
     if (diff !== 0) return diff
-    return a.className.localeCompare(b.className)
+    return compareAcademyClassOrder(a.className, b.className)
   })
 }
 
@@ -1563,7 +1579,7 @@ export function getUsthadTeachingClasses(
   addClass(usthad.className)
   const scheduled = getUsthadScheduledPeriodsAcrossClasses(usthad, semester)
   scheduled.forEach((slot) => addClass(slot.className))
-  return Array.from(seen)
+  return Array.from(seen).sort(compareAcademyClassOrder)
 }
 
 export function getAssignedClassesForUsthad(
@@ -2371,28 +2387,34 @@ export const CLASS_LEADERS: ClassLeaderInfo[] = (() => {
     assistantAdmissionNo?: string
   }[] = [
     {
-      className: '8th',
-      batchCode: '14',
-      mainAdmissionNo: 'ICS2K261407', // Fuad Saneen M
-      assistantAdmissionNo: 'ICS2K261410', // Muhammed Savad M
+      className: 'BS 5',
+      batchCode: '05',
+      mainAdmissionNo: 'ICS2K170505', // Muhammed Shabeer. MPT
+      assistantAdmissionNo: 'ICS2K170504', // Muhammed Muslih. MV
     },
     {
-      className: '9th',
-      batchCode: '13',
-      mainAdmissionNo: 'ICS2K251317', // Muhammed Shaheem. M
-      assistantAdmissionNo: 'ICS2K251305', // Muhammed Saneeh. OK
+      className: 'BS 4',
+      batchCode: '06',
+      mainAdmissionNo: 'ICS2K180609', // Muhammed Rafi. V
+      assistantAdmissionNo: 'ICS2K180602', // Abdul Bais. V
     },
     {
-      className: '10th',
-      batchCode: '12',
-      mainAdmissionNo: 'ICS2K241202', // Muhammed Fathah. EK
-      assistantAdmissionNo: 'ICS2K241214', // Shamnad. C
+      className: 'BS 3',
+      batchCode: '07',
+      mainAdmissionNo: 'ICS2K190706', // Muhammed Shahid. M
+      assistantAdmissionNo: 'ICS2K190701', // Muhammed Junaid. P
     },
     {
-      className: 'HS 1',
-      batchCode: '11',
-      mainAdmissionNo: 'ICS2K231102', // Ismaeel Faheem. MP
-      assistantAdmissionNo: 'ICS2K231119', // Muhammed Bishal. P
+      className: 'BS 2',
+      batchCode: '08',
+      mainAdmissionNo: 'ICS2K200801', // Muhammed Hibathullah. K
+      assistantAdmissionNo: 'ICS2K230802', // Muhammed Muzammil. MK
+    },
+    {
+      className: 'BS 1',
+      batchCode: '09',
+      mainAdmissionNo: 'ICS2K210901', // Muhammed Rabeeh. C
+      assistantAdmissionNo: 'ICS2K210902', // Muhammed Sa'ad. KM
     },
     {
       className: 'HS 2A',
@@ -2407,34 +2429,28 @@ export const CLASS_LEADERS: ClassLeaderInfo[] = (() => {
       assistantAdmissionNo: 'ICS2K251005', // Ahmed Arif Fawaz
     },
     {
-      className: 'BS 1',
-      batchCode: '09',
-      mainAdmissionNo: 'ICS2K210901', // Muhammed Rabeeh. C
-      assistantAdmissionNo: 'ICS2K210902', // Muhammed Sa'ad. KM
+      className: 'HS 1',
+      batchCode: '11',
+      mainAdmissionNo: 'ICS2K231102', // Ismaeel Faheem. MP
+      assistantAdmissionNo: 'ICS2K231119', // Muhammed Bishal. P
     },
     {
-      className: 'BS 2',
-      batchCode: '08',
-      mainAdmissionNo: 'ICS2K200801', // Muhammed Hibathullah. K
-      assistantAdmissionNo: 'ICS2K230802', // Muhammed Muzammil. MK
+      className: '10th',
+      batchCode: '12',
+      mainAdmissionNo: 'ICS2K241202', // Muhammed Fathah. EK
+      assistantAdmissionNo: 'ICS2K241214', // Shamnad. C
     },
     {
-      className: 'BS 3',
-      batchCode: '07',
-      mainAdmissionNo: 'ICS2K190706', // Muhammed Shahid. M
-      assistantAdmissionNo: 'ICS2K190701', // Muhammed Junaid. P
+      className: '9th',
+      batchCode: '13',
+      mainAdmissionNo: 'ICS2K251317', // Muhammed Shaheem. M
+      assistantAdmissionNo: 'ICS2K251305', // Muhammed Saneeh. OK
     },
     {
-      className: 'BS 4',
-      batchCode: '06',
-      mainAdmissionNo: 'ICS2K180609', // Muhammed Rafi. V
-      assistantAdmissionNo: 'ICS2K180602', // Abdul Bais. V
-    },
-    {
-      className: 'BS 5',
-      batchCode: '05',
-      mainAdmissionNo: 'ICS2K170505', // Muhammed Shabeer. MPT
-      assistantAdmissionNo: 'ICS2K170504', // Muhammed Muslih. MV
+      className: '8th',
+      batchCode: '14',
+      mainAdmissionNo: 'ICS2K261407', // Fuad Saneen M
+      assistantAdmissionNo: 'ICS2K261410', // Muhammed Savad M
     },
   ]
 

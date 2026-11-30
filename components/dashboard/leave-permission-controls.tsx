@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react'
 import {
+  compareAcademyClassOrder,
   normalizeClassName,
   type Student,
 } from '@/components/dashboard/data'
@@ -56,7 +57,7 @@ export function LeavePermissionControls({
     for (const s of eligibleStudents) {
       seen.add(s.className)
     }
-    return Array.from(seen)
+    return Array.from(seen).sort(compareAcademyClassOrder)
   }, [classFilterOptions, eligibleStudents])
 
   const eligibleIdSet = useMemo(
@@ -86,28 +87,30 @@ export function LeavePermissionControls({
 
   const filteredStudents = useMemo(() => {
     const q = search.trim().toLowerCase()
-    return eligibleStudents.filter((student) => {
-      if (
-        selectedClass !== 'ALL' &&
-        normalizeClassName(student.className) !== normalizeClassName(selectedClass)
-      ) {
-        return false
-      }
-      const perm = permissionsMap[student.id]
-      if (statusFilter === 'requested' && perm?.status !== 'requested') return false
-      if (
-        statusFilter === 'allowed' &&
-        !(perm?.status === 'allowed' && perm.allowedAction !== 'none')
-      ) {
-        return false
-      }
-      if (!q) return true
-      return (
-        student.name.toLowerCase().includes(q) ||
-        student.admissionNo.toLowerCase().includes(q) ||
-        student.className.toLowerCase().includes(q)
-      )
-    })
+    return eligibleStudents
+      .filter((student) => {
+        if (
+          selectedClass !== 'ALL' &&
+          normalizeClassName(student.className) !== normalizeClassName(selectedClass)
+        ) {
+          return false
+        }
+        const perm = permissionsMap[student.id]
+        if (statusFilter === 'requested' && perm?.status !== 'requested') return false
+        if (
+          statusFilter === 'allowed' &&
+          !(perm?.status === 'allowed' && perm.allowedAction !== 'none')
+        ) {
+          return false
+        }
+        if (!q) return true
+        return (
+          student.name.toLowerCase().includes(q) ||
+          student.admissionNo.toLowerCase().includes(q) ||
+          student.className.toLowerCase().includes(q)
+        )
+      })
+      .sort((a, b) => compareAcademyClassOrder(a.className, b.className))
   }, [eligibleStudents, selectedClass, statusFilter, search, permissionsMap])
 
   async function handleGrant(

@@ -2480,12 +2480,12 @@ export function UsthadDashboard() {
                         label: `My Class Only (${usthad.className})`,
                       },
                       {
-                        id: 'high-school',
-                        label: 'High School Classes (8th – HS 2)',
+                        id: 'bs-degree',
+                        label: 'BS Degree Classes (BS 5 – BS 1)',
                       },
                       {
-                        id: 'bs-degree',
-                        label: 'BS Degree Classes (BS 1 – BS 5)',
+                        id: 'high-school',
+                        label: 'High School Classes (HS 2A – 8th)',
                       },
                       {
                         id: 'custom',

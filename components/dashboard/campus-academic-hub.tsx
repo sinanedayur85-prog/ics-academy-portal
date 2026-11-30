@@ -49,6 +49,7 @@ import {
   CLASS_USTHADS,
   OFFICIAL_CLASS_USTHADS,
   buildMonthMetaForId,
+  compareAcademyClassOrder,
   doesUsthadMatchTeacherName,
   findUsthadForTeacherName,
   getActiveSemester,
@@ -554,7 +555,9 @@ export function buildUsthadTeachingSyllabusRows(
     }
   }
 
-  return Array.from(resultMap.values())
+  return Array.from(resultMap.values()).sort((a, b) =>
+    compareAcademyClassOrder(a.className, b.className),
+  )
 }
 
 function ClassZadulKhairManager({

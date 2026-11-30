@@ -89,6 +89,7 @@ import {
   addStudentByPrincipal,
   assignClassLeadersByPrincipal,
   assignClassUsthadByPrincipal,
+  compareAcademyClassOrder,
   ensureCleanLaunchStorage,
   formatTargetClassesBadge,
   getActiveAcademyClosure,
@@ -482,10 +483,10 @@ export function PrincipalDashboard() {
   // ==================== PRINCIPAL ADMIN MANAGEMENT STATES ====================
   // 1. Student Add / Edit / Remove State
   const [editingStudentId, setEditingStudentId] = useState<string | null>(null)
-  const [studentFormClass, setStudentFormClass] = useState<string>('8th')
+  const [studentFormClass, setStudentFormClass] = useState<string>('BS 5')
   const [studentFormName, setStudentFormName] = useState<string>('')
   const [studentFormAdmissionNo, setStudentFormAdmissionNo] = useState<string>(() =>
-    getNextSuggestedAdmissionNo('8th'),
+    getNextSuggestedAdmissionNo('BS 5'),
   )
   const [activeSemesterToast, setActiveSemesterToast] = useState<string | null>(null)
   const [studentAdminToast, setStudentAdminToast] = useState<string | null>(null)
@@ -509,13 +510,13 @@ export function PrincipalDashboard() {
   const [usthadProfileToast, setUsthadProfileToast] = useState<string | null>(null)
 
   // 3. Class Leader Assignment State
-  const [leaderEditClass, setLeaderEditClass] = useState<string>('8th')
+  const [leaderEditClass, setLeaderEditClass] = useState<string>('BS 5')
   const [leaderMainStudentId, setLeaderMainStudentId] = useState<string>(() => {
-    const leaders = getClassLeadersForClass('8th')
+    const leaders = getClassLeadersForClass('BS 5')
     return leaders[0]?.studentId ?? students[0]?.id ?? 'std-1'
   })
   const [leaderAssistantStudentId, setLeaderAssistantStudentId] = useState<string>(() => {
-    const leaders = getClassLeadersForClass('8th')
+    const leaders = getClassLeadersForClass('BS 5')
     return leaders[1]?.studentId ?? leaders[0]?.studentId ?? students[1]?.id ?? 'std-2'
   })
   const [leaderAdminToast, setLeaderAdminToast] = useState<string | null>(null)
@@ -837,19 +838,21 @@ export function PrincipalDashboard() {
   // Filtered students for Campus Directory
   const filteredDirectoryStudents = useMemo(() => {
     const q = directorySearch.trim().toLowerCase()
-    return enrichedCampusStudents.filter((item) => {
-      if (directoryClassFilter !== 'ALL' && item.student.className !== directoryClassFilter) {
-        return false
-      }
-      if (directoryStatusFilter === 'academy' && item.isOnLeave) return false
-      if (directoryStatusFilter === 'leave' && !item.isOnLeave) return false
-      if (!q) return true
-      return (
-        item.student.name.toLowerCase().includes(q) ||
-        item.student.admissionNo.toLowerCase().includes(q) ||
-        item.student.className.toLowerCase().includes(q)
-      )
-    })
+    return enrichedCampusStudents
+      .filter((item) => {
+        if (directoryClassFilter !== 'ALL' && item.student.className !== directoryClassFilter) {
+          return false
+        }
+        if (directoryStatusFilter === 'academy' && item.isOnLeave) return false
+        if (directoryStatusFilter === 'leave' && !item.isOnLeave) return false
+        if (!q) return true
+        return (
+          item.student.name.toLowerCase().includes(q) ||
+          item.student.admissionNo.toLowerCase().includes(q) ||
+          item.student.className.toLowerCase().includes(q)
+        )
+      })
+      .sort((a, b) => compareAcademyClassOrder(a.student.className, b.student.className))
   }, [
     enrichedCampusStudents,
     directoryClassFilter,
@@ -4414,12 +4417,12 @@ export function PrincipalDashboard() {
                           label: 'All 11 Classes',
                         },
                         {
-                          id: 'high-school',
-                          label: 'High School (8th – HS 2)',
+                          id: 'bs-degree',
+                          label: 'BS Degree (BS 5 – BS 1)',
                         },
                         {
-                          id: 'bs-degree',
-                          label: 'BS Degree (BS 1 – BS 5)',
+                          id: 'high-school',
+                          label: 'High School (HS 2A – 8th)',
                         },
                         {
                           id: 'custom',

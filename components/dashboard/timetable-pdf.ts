@@ -6,6 +6,7 @@ import {
   BS_DEGREE_CLASS_NAMES,
   CLASS_USTHADS,
   HIGH_SCHOOL_CLASS_NAMES,
+  compareAcademyClassOrder,
   doesUsthadMatchTeacherName,
   getActiveSemester,
   getClassSemesterTimetableByClassName,
@@ -297,7 +298,7 @@ async function emitPdfOutput(pdf: jsPDF, fileName: string, mode: 'download' | 'p
 
 /**
  * 1. Principal Master Timetable — ALL 11 Classes in ONE crisp A4 Landscape 100% Vector Grid PDF
- * Rows = All 11 Classes (High School 8th–HS 2B & BS Degree BS 1–BS 5)
+ * Rows = All 11 Classes (BS Degree BS 5–BS 1 & High School HS 2A–8th)
  * Columns = Periods 1 to Max Periods (with time, subject & Usthad in every cell)
  */
 export async function exportAllClassesMasterTimetablePdf(params: {
@@ -351,7 +352,7 @@ export async function exportAllClassesMasterTimetablePdf(params: {
     headerH: 20,
     eyebrow: 'OFFICIAL MASTER ACADEMIC TIMETABLE • ALL 11 CLASSES',
     subtitleLine1: `Islamic Cultural Society • Manhappatta, Kerala  •  Semester ${semester} (Academic Year 2026–27)`,
-    subtitleLine2: `High School (${HIGH_SCHOOL_CLASS_NAMES.join(', ')})  |  BS Degree (${BS_DEGREE_CLASS_NAMES.join(', ')})`,
+    subtitleLine2: `BS Degree (${BS_DEGREE_CLASS_NAMES.join(', ')})  |  High School (${HIGH_SCHOOL_CLASS_NAMES.join(', ')})`,
     badgeTop: 'MASTER MATRIX',
     badgeMain: `SEMESTER ${semester}`,
     badgeSub: `11 Classes • ${todayFormatted}`,
@@ -395,20 +396,20 @@ export async function exportAllClassesMasterTimetablePdf(params: {
   const availableH = footerY - 3.5 - y - dividerGap
   const rowH = Math.min(14.5, Math.floor((availableH / schedulesByClass.length) * 10) / 10)
 
-  let insertedDegreeDivider = false
+  let insertedHighSchoolDivider = false
 
   schedulesByClass.forEach((entry, rowIdx) => {
-    if (entry.isBsDegree && !insertedDegreeDivider) {
-      insertedDegreeDivider = true
-      pdf.setFillColor(236, 253, 245)
-      pdf.setDrawColor(16, 185, 129)
+    if (!entry.isBsDegree && !insertedHighSchoolDivider) {
+      insertedHighSchoolDivider = true
+      pdf.setFillColor(241, 245, 249)
+      pdf.setDrawColor(100, 116, 139)
       pdf.setLineWidth(0.25)
       pdf.rect(marginX, y, contentWidth, dividerGap, 'FD')
       setFont('bold')
       pdf.setFontSize(4.7)
-      pdf.setTextColor(4, 120, 87)
+      pdf.setTextColor(30, 41, 59)
       pdf.text(
-        'BS DEGREE WING (BS 1 – BS 5) • EXTENDED DARS & KITAB SCHEDULE',
+        'HIGH SCHOOL WING (HS 2A – 8th) • SECONDARY ACADEMIC & KITAB SCHEDULE',
         marginX + 3,
         y + 1.85,
       )
@@ -784,7 +785,9 @@ export async function exportUsthadPersonalTimetablePdf(params: {
   const { usthad, mode } = params
   const semester = params.semester ?? getActiveSemester()
   const scheduled = getUsthadScheduledPeriodsAcrossClasses(usthad, semester)
-  const uniqueClasses = Array.from(new Set(scheduled.map((s) => s.className)))
+  const uniqueClasses = Array.from(new Set(scheduled.map((s) => s.className))).sort(
+    compareAcademyClassOrder,
+  )
 
   const { pdf, logoDataUrl, hasUthman, setFont, setBrandFont } = await createLandscapeVectorPdf()
 
