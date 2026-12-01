@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import {
   BookOpenCheck,
@@ -97,6 +97,7 @@ export function InstitutionManagerDashboard() {
   const [directoryClassFilter, setDirectoryClassFilter] = useState<string>('ALL')
   const [pdfBusy, setPdfBusy] = useState<string | null>(null)
   const [govToast, setGovToast] = useState<string | null>(null)
+  const scrollAreaRef = useRef<HTMLDivElement>(null)
 
   // Governance selection state (the ONLY editable controls for the Manager)
   const [selectedPrincipalId, setSelectedPrincipalId] = useState<string>(() =>
@@ -270,158 +271,56 @@ export function InstitutionManagerDashboard() {
       .slice(0, 5)
       .every((s) => String(s?.subject || '').trim().toUpperCase() === 'SCHOOL CLASSES')
 
-  const tabs: Array<{ id: InstitutionTab; label: string; icon: typeof Building2 }> = [
-    { id: 'governance', label: 'Leadership & Appointments', icon: ShieldCheck },
-    { id: 'overview', label: 'All Classes Live', icon: Eye },
-    { id: 'timetable', label: 'Arabic Timetables', icon: CalendarClock },
-    { id: 'syllabus', label: 'Syllabus & Staff Meetings', icon: BookOpenCheck },
-    { id: 'directory', label: 'Faculty & Students', icon: Users },
-    { id: 'notices', label: 'Notices & Holidays', icon: Megaphone },
+  const tabs: Array<{
+    id: InstitutionTab
+    label: string
+    shortLabel: string
+    icon: typeof Building2
+  }> = [
+    { id: 'governance', label: 'Leadership & Appointments', shortLabel: 'Lead', icon: ShieldCheck },
+    { id: 'overview', label: 'All Classes Live', shortLabel: 'Live', icon: Eye },
+    { id: 'timetable', label: 'Arabic Timetables', shortLabel: 'Schedule', icon: CalendarClock },
+    { id: 'syllabus', label: 'Syllabus & Meetings', shortLabel: 'Syllabus', icon: BookOpenCheck },
+    { id: 'directory', label: 'Faculty & Students', shortLabel: 'People', icon: Users },
+    { id: 'notices', label: 'Notices & Holidays', shortLabel: 'Notices', icon: Megaphone },
   ]
 
+  function handleSelectTab(nextTab: InstitutionTab) {
+    setActiveTab(nextTab)
+    if (scrollAreaRef.current) {
+      scrollAreaRef.current.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  }
+
+  function handleSignOut() {
+    window.dispatchEvent(new CustomEvent('ics-logout'))
+  }
+
   return (
-    <div className="min-h-svh bg-background text-foreground">
-      {/* Top Institutional Header */}
-      <header className="sticky top-0 z-40 border-b border-border/50 bg-background/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
-          <Link href="/" className="flex items-center gap-2.5">
-            <BrandLogoMark className="h-8 w-auto shrink-0 sm:h-10" />
-            <BrandWordmark
-              className="pt-[2px]"
-              gapClassName="gap-[1px]"
-              topClassName="translate-y-[1px] text-[15px] sm:text-lg font-bold text-[#009245] dark:text-[#89C53F] leading-none"
-              bottomClassName="text-[8.5px] sm:text-[10px] font-semibold text-[#0077CC] dark:text-[#0095F6] leading-none"
-            />
-          </Link>
+    <div className="lg:min-h-svh bg-background text-foreground transition-colors duration-300 max-lg:fixed max-lg:inset-0 max-lg:flex max-lg:flex-col max-lg:overflow-hidden lg:pl-64">
+      {/* Desktop Sidebar */}
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-border/50 bg-background pt-[var(--safe-top)] transition-colors duration-300 lg:flex">
+        <Link
+          href="/"
+          className="flex h-20 items-center gap-3 px-6"
+          aria-label="ICS Academy Manhappatta home"
+        >
+          <BrandLogoMark className="h-10 w-auto shrink-0" />
+          <BrandWordmark
+            className="pt-[2px]"
+            gapClassName="gap-[1px]"
+            topClassName="translate-y-[1px] text-lg font-bold text-[#009245] dark:text-[#89C53F] leading-none"
+            bottomClassName="text-[10px] font-semibold text-[#0077CC] dark:text-[#0095F6] leading-none"
+          />
+        </Link>
 
-          <div className="hidden lg:block">
-            <p className="text-[0.7rem] font-semibold uppercase tracking-[0.18em] text-amber-600 dark:text-amber-400">
-              Institution Portal · Manager Oversight
-            </p>
-            <p className="text-sm font-semibold text-foreground">
-              {ACADEMY_MANAGER.name}{' '}
-              <span className="font-arabic text-base font-bold text-[#0077CC] dark:text-[#0095F6]">
-                ({ACADEMY_MANAGER.arabicName})
-              </span>
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <AppUpdateButton />
-            <CampusNotificationBell className="text-foreground/85 hover:text-foreground dark:text-white/90 dark:hover:text-white" />
-            <ThemeToggle className="text-foreground/85 hover:text-foreground dark:text-white/90 dark:hover:text-white" />
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => window.dispatchEvent(new CustomEvent('ics-logout'))}
-              className="h-9 rounded-full px-3.5 text-xs font-semibold"
-            >
-              <LogOut className="mr-1.5 size-3.5" aria-hidden="true" />
-              Sign Out
-            </Button>
-          </div>
-        </div>
-      </header>
-
-      <CampusNotificationBar />
-
-      <main className="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-6 sm:px-6 md:py-8 lg:px-8">
-        {/* Welcome Banner */}
-        <div className="flex flex-col justify-between gap-4 rounded-3xl bg-gradient-to-br from-amber-500/14 via-card to-card p-5 sm:p-6 md:flex-row md:items-center">
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500 px-3 py-0.5 text-[11px] font-extrabold uppercase tracking-wider text-white">
-                <Building2 className="size-3.5" aria-hidden="true" />
-                Institution Manager
-              </span>
-              <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2.5 py-0.5 text-[11px] font-semibold text-muted-foreground">
-                <Eye className="size-3" aria-hidden="true" />
-                Read-Only Campus Monitor + Leadership Appointments
-              </span>
-            </div>
-            <h1 className="font-display text-2xl font-bold text-foreground sm:text-3xl">
-              <span className="font-arabic text-3xl text-foreground sm:text-4xl">
-                {ACADEMY_MANAGER.arabicName}
-              </span>
-            </h1>
-            <p className="text-xs font-medium text-muted-foreground sm:text-sm">
-              {ACADEMY_MANAGER.name} · {ACADEMY_MANAGER.designation}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              size="sm"
-              disabled={pdfBusy !== null}
-              onClick={() => void handleMasterTimetablePdf('download')}
-              className="h-9 rounded-full bg-[#0095F6] px-4 text-xs font-semibold text-white hover:bg-[#0077CC]"
-            >
-              <Download className="mr-1.5 size-3.5" aria-hidden="true" />
-              {pdfBusy === 'download' ? 'Generating PDF...' : 'Master Timetable PDF'}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={pdfBusy !== null}
-              onClick={() => void handleMasterTimetablePdf('print')}
-              className="h-9 rounded-full px-3.5 text-xs font-semibold"
-            >
-              <Printer className="mr-1.5 size-3.5" aria-hidden="true" />
-              Print
-            </Button>
-          </div>
-        </div>
-
-        {/* 4-Column Executive KPI Strip */}
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <div className="rounded-2xl bg-card p-4">
-            <p className="text-xs font-medium text-muted-foreground">Active Principal</p>
-            <p className="mt-1.5 truncate font-display text-base font-bold text-foreground sm:text-lg">
-              {ACADEMY_PRINCIPAL.name}
-            </p>
-            <p className="mt-0.5 font-mono text-[11px] font-semibold text-[#0077CC] dark:text-[#0095F6]">
-              {ACADEMY_PRINCIPAL.usthadStaffId} · {ACADEMY_PRINCIPAL.assignedClassesLabel}
-            </p>
-          </div>
-
-          <div className="rounded-2xl bg-card p-4">
-            <p className="text-xs font-medium text-muted-foreground">Active Staff Secretary</p>
-            <p className="mt-1.5 truncate font-display text-base font-bold text-foreground sm:text-lg">
-              {activeSecretary ? activeSecretary.name : 'Not Appointed'}
-            </p>
-            <p className="mt-0.5 font-mono text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
-              {activeSecretary
-                ? `${activeSecretary.staffId} · Jamiathul Hind Syllabus`
-                : 'Select in Leadership tab'}
-            </p>
-          </div>
-
-          <div className="rounded-2xl bg-card p-4">
-            <p className="text-xs font-medium text-muted-foreground">Total Da’wa Students</p>
-            <p className="mt-1.5 font-display text-2xl font-bold tabular-nums text-foreground">
-              {students.length}
-            </p>
-            <p className="mt-0.5 text-[11px] text-muted-foreground">
-              11 Classes · {totalOnLeave} On Leave
-            </p>
-          </div>
-
-          <div className="rounded-2xl bg-card p-4">
-            <p className="text-xs font-medium text-muted-foreground">Today’s Periods ({selectedDate})</p>
-            <p className="mt-1.5 font-display text-2xl font-bold tabular-nums text-[#0077CC] dark:text-[#0095F6]">
-              {totalConductedToday} / {totalTeachingToday}
-            </p>
-            <p className="mt-0.5 text-[11px] text-muted-foreground">
-              Semester {activeSemester} Conducted
-            </p>
-          </div>
-        </div>
-
-        {/* Navigation Tab Bar */}
-        <div className="flex flex-wrap items-center gap-1.5 rounded-2xl bg-card p-1.5">
+        <nav aria-label="Institution Manager Portal" className="flex flex-1 flex-col gap-1 p-4">
+          <p className="px-3 pb-2 text-[0.7rem] font-semibold uppercase tracking-[0.18em] text-amber-600 dark:text-amber-400">
+            Institution Portal
+          </p>
           {tabs.map((t) => {
             const Icon = t.icon
             const active = activeTab === t.id
@@ -429,20 +328,201 @@ export function InstitutionManagerDashboard() {
               <button
                 key={t.id}
                 type="button"
-                onClick={() => setActiveTab(t.id)}
+                onClick={() => handleSelectTab(t.id)}
                 className={cn(
-                  'inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition-all',
+                  'group flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-left text-sm font-medium transition-all duration-150 active:scale-[0.98]',
                   active
-                    ? 'bg-[#0095F6] text-white'
+                    ? 'bg-[#0095F6]/14 font-semibold text-[#0077CC] dark:text-[#0095F6]'
                     : 'text-muted-foreground hover:bg-muted hover:text-foreground',
                 )}
               >
-                <Icon className="size-3.5 shrink-0" aria-hidden="true" />
-                {t.label}
+                <Icon
+                  className={cn(
+                    'size-4.5 shrink-0 transition-colors',
+                    active ? 'text-[#0095F6]' : 'group-hover:text-[#0095F6]',
+                  )}
+                  strokeWidth={active ? 2.15 : 1.85}
+                  aria-hidden="true"
+                />
+                <span className="truncate">{t.label}</span>
               </button>
             )
           })}
+        </nav>
+
+        <div className="p-4">
+          <button
+            type="button"
+            onClick={handleSignOut}
+            className="flex w-full items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-red-500/12 hover:text-red-500"
+          >
+            <LogOut className="size-4" aria-hidden="true" />
+            Sign Out
+          </button>
         </div>
+      </aside>
+
+      {/* Top Sticky Header with Phone Safe-Area Inset */}
+      <header className="z-40 shrink-0 border-b border-border/50 bg-background/95 pt-[var(--safe-top)] backdrop-blur-md transition-colors duration-300 lg:sticky lg:top-0">
+        <div className="flex h-16 items-center justify-between gap-2 px-3 sm:h-20 sm:gap-4 sm:px-5 md:px-8">
+          <Link
+            href="/"
+            className="flex min-w-0 shrink-0 items-center gap-2 sm:gap-3 lg:hidden"
+            aria-label="ICS Academy Manhappatta home"
+          >
+            <BrandLogoMark className="h-8 w-auto shrink-0 sm:h-10" />
+            <BrandWordmark
+              className="pt-[2px]"
+              gapClassName="gap-[1px]"
+              topClassName="translate-y-[1px] text-[14px] sm:text-lg font-bold text-[#009245] dark:text-[#89C53F] leading-none"
+              bottomClassName="text-[8px] sm:text-[10px] font-semibold text-[#0077CC] dark:text-[#0095F6] leading-none"
+            />
+          </Link>
+
+          <div className="hidden min-w-0 lg:block">
+            <p className="text-[0.7rem] font-semibold uppercase tracking-[0.18em] text-amber-600 dark:text-amber-400">
+              Institution Portal · Manager Oversight
+            </p>
+            <p className="truncate text-sm font-semibold text-foreground">
+              {ACADEMY_MANAGER.name}
+            </p>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
+            <AppUpdateButton />
+            <CampusNotificationBell className="text-foreground/85 hover:text-foreground dark:text-white/90 dark:hover:text-white" />
+            <ThemeToggle className="text-foreground/85 hover:text-foreground dark:text-white/90 dark:hover:text-white" />
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={handleSignOut}
+              aria-label="Sign Out"
+              className="h-9 rounded-full px-2.5 text-xs font-semibold sm:px-3.5"
+            >
+              <LogOut className="size-3.5 sm:mr-1.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Sign Out</span>
+            </Button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Scroll Viewport */}
+      <div
+        ref={scrollAreaRef}
+        className="max-lg:flex-1 max-lg:min-h-0 max-lg:w-full max-lg:overflow-y-auto max-lg:overflow-x-hidden max-lg:overscroll-y-contain"
+      >
+        <CampusNotificationBar />
+
+        <main className="mx-auto flex w-full max-w-7xl flex-col gap-5 px-3.5 py-5 sm:gap-6 sm:px-5 sm:py-7 md:px-8 lg:py-9">
+          {/* Welcome Banner — English Manager Name */}
+          <div
+            className={cn(
+              'flex flex-col justify-between gap-4 rounded-3xl bg-gradient-to-br from-amber-500/14 via-card to-card p-4 sm:p-6 md:flex-row md:items-center',
+              activeTab !== 'governance' && activeTab !== 'overview' && 'hidden lg:flex',
+            )}
+          >
+            <div className="min-w-0 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-amber-700 dark:text-amber-400">
+                  <Building2 className="size-3.5 shrink-0" aria-hidden="true" />
+                  Institution Manager
+                </span>
+                <span aria-hidden="true" className="text-muted-foreground/60">
+                  ·
+                </span>
+                <span className="text-muted-foreground">
+                  Campus Oversight &amp; Leadership Appointments
+                </span>
+              </div>
+              <h1 className="font-display text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
+                {ACADEMY_MANAGER.name}
+              </h1>
+              <p className="text-xs font-medium text-muted-foreground sm:text-sm">
+                {ACADEMY_MANAGER.designation}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <Button
+                type="button"
+                size="sm"
+                disabled={pdfBusy !== null}
+                onClick={() => void handleMasterTimetablePdf('download')}
+                className="h-10 rounded-full bg-[#0095F6] px-4 text-xs font-semibold text-white hover:bg-[#0077CC]"
+              >
+                <Download className="mr-1.5 size-3.5" aria-hidden="true" />
+                {pdfBusy === 'download' ? 'Generating PDF...' : 'Master Timetable PDF'}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={pdfBusy !== null}
+                onClick={() => void handleMasterTimetablePdf('print')}
+                className="h-10 rounded-full px-3.5 text-xs font-semibold"
+              >
+                <Printer className="mr-1.5 size-3.5" aria-hidden="true" />
+                Print
+              </Button>
+            </div>
+          </div>
+
+          {/* 4-Column Executive KPI Strip */}
+          <div
+            className={cn(
+              'grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4',
+              activeTab !== 'governance' && activeTab !== 'overview' && 'hidden lg:grid',
+            )}
+          >
+            <div className="min-w-0 rounded-2xl bg-card p-3.5 sm:p-4">
+              <p className="text-[11px] font-medium text-muted-foreground sm:text-xs">
+                Active Principal
+              </p>
+              <p className="mt-1 truncate font-display text-sm font-bold text-foreground sm:text-lg">
+                {ACADEMY_PRINCIPAL.name}
+              </p>
+              <p className="mt-0.5 truncate font-mono text-[10.5px] font-semibold text-[#0077CC] dark:text-[#0095F6] sm:text-[11px]">
+                {ACADEMY_PRINCIPAL.usthadStaffId} · {ACADEMY_PRINCIPAL.assignedClassesLabel}
+              </p>
+            </div>
+
+            <div className="min-w-0 rounded-2xl bg-card p-3.5 sm:p-4">
+              <p className="text-[11px] font-medium text-muted-foreground sm:text-xs">
+                Staff Secretary
+              </p>
+              <p className="mt-1 truncate font-display text-sm font-bold text-foreground sm:text-lg">
+                {activeSecretary ? activeSecretary.name : 'Not Appointed'}
+              </p>
+              <p className="mt-0.5 truncate font-mono text-[10.5px] font-semibold text-emerald-600 dark:text-emerald-400 sm:text-[11px]">
+                {activeSecretary ? `${activeSecretary.staffId} · Syllabus` : 'Select in Lead tab'}
+              </p>
+            </div>
+
+            <div className="min-w-0 rounded-2xl bg-card p-3.5 sm:p-4">
+              <p className="text-[11px] font-medium text-muted-foreground sm:text-xs">
+                Total Students
+              </p>
+              <p className="mt-1 font-display text-xl font-bold tabular-nums text-foreground sm:text-2xl">
+                {students.length}
+              </p>
+              <p className="mt-0.5 truncate text-[10.5px] text-muted-foreground sm:text-[11px]">
+                11 Classes · {totalOnLeave} On Leave
+              </p>
+            </div>
+
+            <div className="min-w-0 rounded-2xl bg-card p-3.5 sm:p-4">
+              <p className="text-[11px] font-medium text-muted-foreground sm:text-xs">
+                Today’s Periods
+              </p>
+              <p className="mt-1 font-display text-xl font-bold tabular-nums text-[#0077CC] dark:text-[#0095F6] sm:text-2xl">
+                {totalConductedToday} / {totalTeachingToday}
+              </p>
+              <p className="mt-0.5 truncate text-[10.5px] text-muted-foreground sm:text-[11px]">
+                Sem {activeSemester} · {selectedDate}
+              </p>
+            </div>
+          </div>
 
         {/* TAB 1: GOVERNANCE — ONLY EDITABLE SECTION (PRINCIPAL & STAFF SECRETARY) */}
         {activeTab === 'governance' && (
@@ -590,7 +670,53 @@ export function InstitutionManagerDashboard() {
               />
             }
           >
-            <div className="overflow-x-auto rounded-2xl border border-border/50">
+            {/* Mobile Card List (Zero Horizontal Overflow) */}
+            <div className="flex flex-col gap-2.5 md:hidden">
+              {classOverviewRows.map((row) => (
+                <div
+                  key={`mob_${row.className}`}
+                  className="rounded-2xl border border-border/50 bg-muted/30 p-3.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-display text-sm font-bold text-[#0077CC] dark:text-[#0095F6]">
+                      Class {row.className}
+                    </span>
+                    <span className="font-mono text-xs font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+                      {row.avgAttendance}% Avg
+                    </span>
+                  </div>
+                  <p className="mt-1 truncate text-xs font-semibold text-foreground">
+                    {row.classUsthad?.name || 'Unassigned'}
+                  </p>
+                  {row.leaders.length > 0 && (
+                    <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                      Leaders: {row.leaders.map((l) => l.studentName).join(' · ')}
+                    </p>
+                  )}
+                  <div className="mt-2.5 grid grid-cols-3 gap-2 border-t border-border/40 pt-2.5 text-center text-[11px] tabular-nums">
+                    <div>
+                      <p className="text-muted-foreground">Students</p>
+                      <p className="font-mono text-xs font-bold text-foreground">
+                        {row.studentCount}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-muted-foreground">On Leave</p>
+                      <p className="font-mono text-xs font-bold text-red-500">{row.onLeave}</p>
+                    </div>
+                    <div>
+                      <p className="text-muted-foreground">Periods</p>
+                      <p className="font-mono text-xs font-bold text-foreground">
+                        {row.conductedToday}/{row.teachingPeriods}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Desktop Full Table */}
+            <div className="hidden overflow-x-auto rounded-2xl border border-border/50 md:block">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-border/40 bg-muted/45 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                   <tr>
@@ -606,10 +732,8 @@ export function InstitutionManagerDashboard() {
                 <tbody className="divide-y divide-border/40 tabular-nums">
                   {classOverviewRows.map((row) => (
                     <tr key={row.className} className="hover:bg-muted/25">
-                      <td className="px-3.5 py-3">
-                        <span className="rounded-full bg-[#0095F6]/15 px-2.5 py-0.5 font-bold text-[#0077CC] dark:text-[#0095F6]">
-                          {row.className}
-                        </span>
+                      <td className="px-3.5 py-3 font-bold text-[#0077CC] dark:text-[#0095F6]">
+                        {row.className}
                       </td>
                       <td className="px-3.5 py-3 font-semibold text-foreground">
                         {row.classUsthad?.name || 'Unassigned'}
@@ -846,20 +970,20 @@ export function InstitutionManagerDashboard() {
               title={`All Students (${filteredStudents.length})`}
               icon={ClipboardList}
             >
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                <div className="relative flex-1 min-w-[220px]">
+              <div className="mb-4 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                <div className="relative min-w-0 flex-1">
                   <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
                   <Input
                     value={studentQuery}
                     onChange={(e) => setStudentQuery(e.target.value)}
-                    placeholder="Search student name, admission ID, or class..."
-                    className="h-10 rounded-full pl-9 text-xs"
+                    placeholder="Search student name, ID, or class..."
+                    className="h-10 w-full rounded-full pl-9 text-xs"
                   />
                 </div>
                 <ThemeSelect
                   value={directoryClassFilter}
                   onChange={(e) => setDirectoryClassFilter(e.target.value)}
-                  className="h-10 rounded-full bg-muted/60 px-4 text-xs font-semibold text-foreground outline-none"
+                  className="h-10 w-full rounded-full bg-muted/60 px-4 text-xs font-semibold text-foreground outline-none sm:w-auto"
                 >
                   <option value="ALL">All 11 Classes ({students.length})</option>
                   {ALL_ACADEMY_CLASS_NAMES.map((cls) => (
@@ -870,7 +994,37 @@ export function InstitutionManagerDashboard() {
                 </ThemeSelect>
               </div>
 
-              <div className="max-h-[420px] overflow-auto rounded-2xl border border-border/50">
+              {/* Mobile Student Cards */}
+              <div className="flex max-h-[460px] flex-col gap-2 overflow-y-auto md:hidden">
+                {filteredStudents.map((st) => {
+                  const eff = getEffectiveStudentAttendance(st, overrides, allNotices)
+                  const total =
+                    eff.attendance.present + eff.attendance.absent + eff.attendance.leave
+                  const rate =
+                    total > 0 ? Math.round((eff.attendance.present / total) * 100) : 100
+                  const leader = CLASS_LEADERS.find((l) => l.studentId === st.id)
+                  return (
+                    <div
+                      key={`mob_st_${st.id}`}
+                      className="flex items-center justify-between gap-3 rounded-2xl bg-muted/35 px-3.5 py-3"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-bold text-foreground">{st.name}</p>
+                        <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
+                          {st.admissionNo} · {st.className}
+                          {leader ? ` · ${leader.roleTitle}` : ''}
+                        </p>
+                      </div>
+                      <span className="shrink-0 font-mono text-xs font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+                        {rate}%
+                      </span>
+                    </div>
+                  )
+                })}
+              </div>
+
+              {/* Desktop Student Table */}
+              <div className="hidden max-h-[420px] overflow-auto rounded-2xl border border-border/50 md:block">
                 <table className="w-full text-left text-xs">
                   <thead className="sticky top-0 border-b border-border/40 bg-muted/70 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground backdrop-blur">
                     <tr>
@@ -923,13 +1077,13 @@ export function InstitutionManagerDashboard() {
             <div className="space-y-3">
               {allNotices.map((n) => (
                 <div key={n.id} className="rounded-2xl bg-muted/40 p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="rounded-full bg-[#0095F6]/15 px-2.5 py-0.5 text-[11px] font-bold text-[#0077CC] dark:text-[#0095F6]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span className="font-bold text-[#0077CC] dark:text-[#0095F6]">
                       {n.category}
                     </span>
-                    <span className="font-mono text-[11px] text-muted-foreground">{n.date}</span>
+                    <span className="font-mono tabular-nums text-muted-foreground">{n.date}</span>
                   </div>
-                  <h4 className="mt-2 font-display text-sm font-bold text-foreground sm:text-base">
+                  <h4 className="mt-1.5 font-display text-sm font-bold text-foreground sm:text-base">
                     {n.title}
                   </h4>
                   <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{n.body}</p>
@@ -938,7 +1092,53 @@ export function InstitutionManagerDashboard() {
             </div>
           </Panel>
         )}
-      </main>
+        </main>
+      </div>
+
+      {/* PHONE & TABLET BOTTOM NAVIGATION MENU BAR FOR INSTITUTION MANAGER (Hidden on Desktop lg:) */}
+      <nav
+        aria-label="Institution Manager Bottom Navigation"
+        className="z-50 shrink-0 border-t border-border/50 bg-background/95 pb-[var(--safe-bottom)] backdrop-blur-xl lg:hidden"
+      >
+        <div className="mx-auto grid h-[60px] max-w-xl grid-cols-6 items-center px-1">
+          {tabs.map((tab) => {
+            const Icon = tab.icon
+            const active = activeTab === tab.id
+            return (
+              <button
+                key={`mob_nav_${tab.id}`}
+                type="button"
+                onClick={() => handleSelectTab(tab.id)}
+                className={cn(
+                  'flex flex-col items-center justify-center gap-1 py-1 transition-all duration-150 active:scale-95',
+                  active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                <span
+                  className={cn(
+                    'relative flex h-8 w-11 items-center justify-center rounded-full transition-all duration-150',
+                    active && 'bg-foreground/10 dark:bg-white/12',
+                  )}
+                >
+                  <Icon
+                    className="size-[20px]"
+                    strokeWidth={active ? 2.4 : 1.75}
+                    aria-hidden="true"
+                  />
+                </span>
+                <span
+                  className={cn(
+                    'text-[10px] leading-none',
+                    active ? 'font-bold text-foreground' : 'font-medium',
+                  )}
+                >
+                  {tab.shortLabel}
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      </nav>
     </div>
   )
 }

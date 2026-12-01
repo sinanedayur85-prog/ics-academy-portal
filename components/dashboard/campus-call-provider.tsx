@@ -267,7 +267,7 @@ function resolveInitialActor(
   if (authRole === 'institution') {
     return {
       id: 'manager-naeem-saqafi',
-      name: 'Usthad Muhammed Naeem Saqafi',
+      name: 'Usthad Naeem Saqafi',
       role: 'principal',
       subtitle: 'Manager',
     }

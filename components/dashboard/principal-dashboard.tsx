@@ -2982,7 +2982,7 @@ export function PrincipalDashboard() {
                             required
                             value={usthadFormName}
                             onChange={(e) => setUsthadFormName(e.target.value)}
-                            placeholder="e.g. Usthad Muhammed..."
+                            placeholder="e.g. Usthad Yasir..."
                             className="h-10 rounded-xl text-xs"
                           />
                         </div>

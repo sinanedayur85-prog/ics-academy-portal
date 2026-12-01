@@ -890,7 +890,7 @@ export type TimetableArabicUsthadOption = {
 export const TIMETABLE_ARABIC_USTHADS: TimetableArabicUsthadOption[] = [
   {
     arabicName: 'الأستاذ ياسر الأحسني',
-    englishName: 'Usthad Muhammed Yasir Ahsani',
+    englishName: 'Usthad Yasir Ahsani',
     usthadId: 'usthad-07',
   },
   {
@@ -900,7 +900,7 @@ export const TIMETABLE_ARABIC_USTHADS: TimetableArabicUsthadOption[] = [
   },
   {
     arabicName: 'الأستاذ مصطفى الثقافي',
-    englishName: 'Usthad Muhammed Musthafa Saqafi',
+    englishName: 'Usthad Musthafa Saqafi',
     usthadId: 'usthad-11',
   },
   {
@@ -935,13 +935,13 @@ export const TIMETABLE_ARABIC_USTHADS: TimetableArabicUsthadOption[] = [
   },
   {
     arabicName: 'الأستاذ نعيم الثقافي',
-    englishName: 'Usthad Muhammed Naeem Saqafi',
+    englishName: 'Usthad Naeem Saqafi',
     usthadId: 'manager-naeem-saqafi',
     isManager: true,
   },
   {
     arabicName: 'الأستاذ هاشم الثقافي',
-    englishName: 'Usthad Muhammed Hashim Saqafi',
+    englishName: 'Usthad Hashim Saqafi',
     usthadId: 'usthad-14',
   },
   {
@@ -1189,7 +1189,7 @@ export const ACADEMY_MANAGER: InstitutionManagerProfile = {
   id: 'manager-naeem-saqafi',
   staffId: 'MGR-001',
   defaultPassword: 'ICS@Naeem2026',
-  name: 'Usthad Muhammed Naeem Saqafi',
+  name: 'Usthad Naeem Saqafi',
   arabicName: 'الأستاذ نعيم الثقافي',
   designation: 'Manager • ICS Academy & Da’wa College Manhappatta',
   roleSummary:
@@ -1238,8 +1238,8 @@ export const OFFICIAL_CLASS_USTHADS: ClassUsthad[] = [
   {
     id: 'usthad-07',
     staffId: 'UST-07',
-    name: 'Usthad Muhammed Yasir Ahsani',
-    shortName: 'Usthad Muhammed Yasir Ahsani',
+    name: 'Usthad Yasir Ahsani',
+    shortName: 'Usthad Yasir Ahsani',
     avatarUrl: '/images/yasir-usthad.jpg',
     designation: 'Principal & Class Usthad',
     institutionalRole: 'Principal',
@@ -1282,8 +1282,8 @@ export const OFFICIAL_CLASS_USTHADS: ClassUsthad[] = [
   {
     id: 'usthad-11',
     staffId: 'UST-11',
-    name: 'Usthad Muhammed Musthafa Saqafi',
-    shortName: 'Usthad Muhammed Musthafa Saqafi',
+    name: 'Usthad Musthafa Saqafi',
+    shortName: 'Usthad Musthafa Saqafi',
     designation: 'Class Usthad',
     institutionalRole: 'Class Usthad',
     teachingBatches: ['HS 1'],
@@ -1324,8 +1324,8 @@ export const OFFICIAL_CLASS_USTHADS: ClassUsthad[] = [
   {
     id: 'usthad-14',
     staffId: 'UST-14',
-    name: 'Usthad Muhammed Hashim Saqafi',
-    shortName: 'Usthad Muhammed Hashim Saqafi',
+    name: 'Usthad Hashim Saqafi',
+    shortName: 'Usthad Hashim Saqafi',
     designation: 'Class Usthad',
     institutionalRole: 'Class Usthad',
     teachingBatches: ['8th'],
@@ -1391,8 +1391,8 @@ export const CLASS_USTHADS: ClassUsthad[] = [
   {
     id: 'usthad-07-bs1',
     staffId: 'UST-07',
-    name: 'Usthad Muhammed Yasir Ahsani',
-    shortName: 'Usthad Muhammed Yasir Ahsani',
+    name: 'Usthad Yasir Ahsani',
+    shortName: 'Usthad Yasir Ahsani',
     avatarUrl: '/images/yasir-usthad.jpg',
     designation: 'Principal & Class Usthad',
     institutionalRole: 'Principal',
@@ -2810,8 +2810,8 @@ export const ACADEMY_PRINCIPAL: PrincipalProfile = {
   assignedClassesLabel: 'BS 3 & BS 1',
   assignedBatch: 'Batch 07 & Batch 09',
   avatarUrl: '/images/yasir-usthad.jpg',
-  name: 'Usthad Muhammed Yasir Ahsani',
-  shortName: 'Usthad Muhammed Yasir Ahsani',
+  name: 'Usthad Yasir Ahsani',
+  shortName: 'Usthad Yasir Ahsani',
   designation: "Principal • ICS Academy & Da'wa College Manhappatta",
   qualification: 'Ahsani Scholar in Islamic Jurisprudence & Educational Leadership (Jamiathul Hind)',
   email: 'principal@icsacademy.edu.in',
@@ -3842,12 +3842,17 @@ export function applyAcademyAdminConfig(config: AcademyAdminConfig): void {
 
   students.splice(0, students.length, ...nextStudents)
 
+  const normalizeUsthadDisplayName = (rawName: string): string =>
+    String(rawName || '')
+      .trim()
+      .replace(/^(Usthad\s+)Muhamm[ae]d\s+/i, '$1')
+
   // 3. Rebuild OFFICIAL_CLASS_USTHADS and CLASS_USTHADS in-place
   const usthadEdits = config.editedUsthads ?? {}
   const basePlusAddedUsthads: ClassUsthad[] = [
     ...BASE_OFFICIAL_USTHADS_SNAPSHOT.map((u) => {
       const uEdit = usthadEdits[u.id]
-      const updatedName = uEdit?.name?.trim() || u.name
+      const updatedName = normalizeUsthadDisplayName(uEdit?.name?.trim() || u.name)
       const canonicalUsthadId = getCanonicalProfilePhotoActorId(u.id)
       return {
         ...u,
@@ -3865,7 +3870,7 @@ export function applyAcademyAdminConfig(config: AcademyAdminConfig): void {
     }),
     ...(config.addedUsthads ?? []).map((u) => {
       const uEdit = usthadEdits[u.id]
-      const updatedName = (uEdit?.name || u.name).trim()
+      const updatedName = normalizeUsthadDisplayName(uEdit?.name || u.name)
       const canonicalUsthadId = getCanonicalProfilePhotoActorId(u.id)
       return {
         ...u,
