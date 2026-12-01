@@ -1096,8 +1096,10 @@ jobs:
                                   inboxStyle.setSummaryText(totalCount + " updates");
                               }
 
+                              Bitmap icsLogoBmp = BitmapFactory.decodeResource(getResources(), R.mipmap.ic_launcher);
                               NotificationCompat.Builder builder = new NotificationCompat.Builder(MainActivity.this, CHANNEL_ID)
                                   .setSmallIcon(R.drawable.ic_stat_ics)
+                                  .setLargeIcon(icsLogoBmp)
                                   .setColor(Color.parseColor("#009245"))
                                   .setContentTitle(headerTitle)
                                   .setContentText(contentPreview)
@@ -1644,8 +1646,10 @@ jobs:
                           inbox.addLine(line);
                       }
 
+                      Bitmap icsLogoBmp = BitmapFactory.decodeResource(getResources(), R.mipmap.ic_launcher);
                       NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
                           .setSmallIcon(R.drawable.ic_stat_ics)
+                          .setLargeIcon(icsLogoBmp)
                           .setColor(Color.parseColor("#009245"))
                           .setContentTitle(headerTitle)
                           .setContentText(preview)
@@ -2923,8 +2927,10 @@ jobs:
                       summaryIntent.putExtra(MainActivity.EXTRA_TARGET_HREF, (safeHref != null && !safeHref.isEmpty()) ? safeHref : "#campus-chat");
                       PendingIntent summaryPendingIntent = PendingIntent.getActivity(context, SUMMARY_NOTIFY_ID, summaryIntent, flags);
 
+                      Bitmap icsSummaryLogoBmp = BitmapFactory.decodeResource(context.getResources(), R.mipmap.ic_launcher);
                       NotificationCompat.Builder summaryBuilder = new NotificationCompat.Builder(context, CHANNEL_ID)
                           .setSmallIcon(R.drawable.ic_stat_ics)
+                          .setLargeIcon(icsSummaryLogoBmp)
                           .setColor(Color.parseColor("#009245"))
                           .setContentTitle(summaryTitle)
                           .setContentText(summaryText)
@@ -3554,8 +3560,10 @@ jobs:
                                       : PendingIntent.FLAG_UPDATE_CURRENT;
                                   PendingIntent pendingIntent = PendingIntent.getActivity(this, notifyId, intent, flags);
 
+                                  Bitmap icsNoticeLogoBmp = BitmapFactory.decodeResource(getResources(), R.mipmap.ic_launcher);
                                   NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
                                       .setSmallIcon(R.drawable.ic_stat_ics)
+                                      .setLargeIcon(icsNoticeLogoBmp)
                                       .setColor(Color.parseColor("#009245"))
                                       .setContentTitle(cleanTitle)
                                       .setContentText(cleanBody)

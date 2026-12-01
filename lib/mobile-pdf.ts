@@ -619,7 +619,7 @@ export function triggerSystemNotification(
     const notifOptions: NotificationOptions & { renotify?: boolean } = {
       body: groupedBody,
       icon: isDirectChat && safeAvatarUrl ? safeAvatarUrl : '/icons/icon-192.png',
-      badge: '/icons/icon-192.png',
+      badge: '/images/ics-mark-transparent.png',
       tag: GROUPED_NOTIFICATION_TAG,
       renotify: isFirstInGroup,
       silent: !isFirstInGroup,

@@ -1,5 +1,5 @@
 // ICS Academy Service Worker for Instant Black Launch, Offline Support & Real-Time Web Push (Android + iOS Home Screen PWA)
-const CACHE_NAME = 'ics-academy-pwa-v35';
+const CACHE_NAME = 'ics-academy-pwa-v36';
 const RTDB_BASE_URL = 'https://ics-academy-push-default-rtdb.asia-southeast1.firebasedatabase.app';
 const PRECACHE_URLS = [
   '/',
@@ -338,7 +338,7 @@ self.addEventListener('push', (event) => {
       const notifOptions = {
         body: payload.body || 'Open ICS Academy to view details.',
         icon: payload.icon || '/icons/icon-192.png',
-        badge: '/icons/icon-192.png',
+        badge: '/images/ics-mark-transparent.png',
         tag: payload.tag || `ics-push-${payload.notificationId || Date.now()}`,
         renotify: true,
         silent: false,
