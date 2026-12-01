@@ -1844,17 +1844,21 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
       return notif.targetRecipientId === myActorId
     }
 
-    // 3. Staff Room Group Targeting (Usthads & Principal only)
-    if (notif.targetStaffOnly) {
-      return isStaff
-    }
-
     const normMyClass = normalizePushClassLabel(sub.className)
     const normAssigned = sub.assignedClasses.map(normalizePushClassLabel).filter(Boolean)
     const normTargetClass = normalizePushClassLabel(notif.targetClass)
     const normTargetClasses = Array.isArray(notif.targetClasses)
       ? notif.targetClasses.map(normalizePushClassLabel).filter(Boolean)
       : []
+
+    // 3. Staff Room Group Targeting (Usthads & Principal only)
+    if (notif.targetStaffOnly) {
+      if (!isStaff) return false
+      if (notif.type === 'leave' && normTargetClass && normTargetClass !== 'ALL' && !isPrincipal) {
+        return normAssigned.includes(normTargetClass)
+      }
+      return true
+    }
 
     // 4. Batch Group Chat Targeting
     if (notif.type === 'chat') {
@@ -1897,9 +1901,13 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
         if (!matchesAny) return false
       }
       if (normTargetClass && normTargetClass !== 'ALL') {
-        const matchesSingle =
-          normMyClass === normTargetClass || normAssigned.includes(normTargetClass)
-        if (!matchesSingle) return false
+        if (notif.type === 'leave') {
+          if (!normAssigned.includes(normTargetClass)) return false
+        } else {
+          const matchesSingle =
+            normMyClass === normTargetClass || normAssigned.includes(normTargetClass)
+          if (!matchesSingle) return false
+        }
       }
     }
 

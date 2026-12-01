@@ -905,7 +905,7 @@ export const TIMETABLE_ARABIC_USTHADS: TimetableArabicUsthadOption[] = [
   },
   {
     arabicName: 'الأستاذ مدلاج الأحسني',
-    englishName: 'Usthad Midhlaj Ahsani',
+    englishName: 'Usthad Midlaj Ahsani',
     usthadId: 'usthad-13',
   },
   {
@@ -1310,8 +1310,8 @@ export const OFFICIAL_CLASS_USTHADS: ClassUsthad[] = [
   {
     id: 'usthad-13',
     staffId: 'UST-13',
-    name: 'Usthad Midhlaj Ahsani',
-    shortName: 'Usthad Midhlaj Ahsani',
+    name: 'Usthad Midlaj Ahsani',
+    shortName: 'Usthad Midlaj Ahsani',
     designation: 'Class Usthad',
     institutionalRole: 'Class Usthad',
     teachingBatches: ['9th'],
@@ -1434,7 +1434,7 @@ export const CLASS_USTHADS: ClassUsthad[] = [
   },
   OFFICIAL_CLASS_USTHADS[3], // HS 1 (Batch 11) — Usthad Muhammed Musthafa Saqafi (UST-11)
   OFFICIAL_CLASS_USTHADS[4], // 10th (Batch 12) — Usthad Favaz Saqafi (UST-12)
-  OFFICIAL_CLASS_USTHADS[5], // 9th (Batch 13) — Usthad Midhlaj Ahsani (UST-13)
+  OFFICIAL_CLASS_USTHADS[5], // 9th (Batch 13) — Usthad Midlaj Ahsani (UST-13)
   OFFICIAL_CLASS_USTHADS[6], // 8th (Batch 14) — Usthad Muhammed Hashim Saqafi (UST-14) ONLY
 ]
 
@@ -1501,6 +1501,7 @@ export function parseTimetableStartMinutes(timeRange: string): number {
 function normalizeUsthadNameToken(raw: string): string {
   return String(raw || '')
     .toLowerCase()
+    .replace(/\bmidhlaj\b/g, 'midlaj')
     .replace(/\b(usthad|ustad|muhammed|mohammed|hafiz|shaikhuna|shakhuna|manhappatta)\b/g, ' ')
     .replace(/[^a-z0-9]+/g, ' ')
     .replace(/\s+/g, ' ')
@@ -1510,6 +1511,7 @@ function normalizeUsthadNameToken(raw: string): string {
 function extractPersonalUsthadTokens(raw: string): string[] {
   return String(raw || '')
     .toLowerCase()
+    .replace(/\bmidhlaj\b/g, 'midlaj')
     .replace(
       /\b(usthad|ustad|muhammed|mohammed|hafiz|shaikhuna|shakhuna|manhappatta|abdu|abdul|saqafi|ahsani|naeemi|hudawi|faizy)\b/g,
       ' ',
@@ -3511,6 +3513,15 @@ export function isNotificationVisibleForStudent(
   // 3. Staff Room Group Targeting (Usthads & Principal only)
   if (notif.targetStaffOnly) {
     if (studentId || !session.isStaff) return false
+    // Leave/Return permission requests belong strictly to that class's assigned Class Usthad & Principal
+    if (
+      notif.type === 'leave' &&
+      normTargetClass &&
+      normTargetClass !== 'ALL' &&
+      !session.isPrincipal
+    ) {
+      return normAssignedClasses.includes(normTargetClass)
+    }
     return true
   }
 
@@ -3565,10 +3576,14 @@ export function isNotificationVisibleForStudent(
       if (!matchesAny) return false
     }
     if (normTargetClass && normTargetClass !== 'ALL') {
-      const matchesSingle =
-        normFilter === normTargetClass ||
-        normAssignedClasses.includes(normTargetClass)
-      if (!matchesSingle) return false
+      if (notif.type === 'leave') {
+        if (!normAssignedClasses.includes(normTargetClass)) return false
+      } else {
+        const matchesSingle =
+          normFilter === normTargetClass ||
+          normAssignedClasses.includes(normTargetClass)
+        if (!matchesSingle) return false
+      }
     }
   }
 
@@ -3994,6 +4009,7 @@ export function applyAcademyAdminConfig(config: AcademyAdminConfig): void {
     String(rawName || '')
       .trim()
       .replace(/^(Usthad\s+)Muhamm[ae]d\s+/i, '$1')
+      .replace(/\bMidhlaj\b/gi, 'Midlaj')
 
   // 3. Rebuild OFFICIAL_CLASS_USTHADS and CLASS_USTHADS in-place
   const usthadEdits = config.editedUsthads ?? {}

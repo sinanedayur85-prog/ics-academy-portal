@@ -113,6 +113,7 @@ type ClassLeaderAttendanceCardProps = {
   controlledPeriodIndex?: number
   onControlledPeriodIndexChange?: (periodIndex: number) => void
   inlineFocusedMode?: boolean
+  onAttendanceSubmitted?: (summaryMessage: string) => void
 }
 
 export function ClassLeaderAttendanceCard({
@@ -128,6 +129,7 @@ export function ClassLeaderAttendanceCard({
   controlledPeriodIndex,
   onControlledPeriodIndexChange,
   inlineFocusedMode = false,
+  onAttendanceSubmitted,
 }: ClassLeaderAttendanceCardProps) {
   const [internalDate, setInternalDate] = useState<string>(getTodayDateString)
   const selectedDate = controlledDate ?? internalDate
@@ -571,9 +573,9 @@ export function ClassLeaderAttendanceCard({
     setSubmissions(updated)
     savePeriodAttendanceSubmissions(updated)
     setConfirmDeleteOpen(false)
-    setJustSubmittedMessage(
-      `${activePeriod.label} (${activePeriod.subject}) marked as "Class Not Held". Student attendance is locked for this period.`,
-    )
+    const submittedMsg = `${activePeriod.label} (${activePeriod.subject}) marked as "Class Not Held". Student attendance is locked for this period.`
+    setJustSubmittedMessage(submittedMsg)
+    onAttendanceSubmitted?.(submittedMsg)
   }
 
   function handleSubmitPeriodAttendance() {
@@ -645,11 +647,11 @@ export function ClassLeaderAttendanceCard({
     setSubmissions(updated)
     savePeriodAttendanceSubmissions(updated)
     setConfirmDeleteOpen(false)
-    setJustSubmittedMessage(
-      isUpdatingExisting
-        ? `${activePeriod.label} (${activePeriod.subject}) attendance updated (${summaryCounts.present} Present, ${summaryCounts.absent} Absent, ${summaryCounts.leave} Leave).`
-        : `${activePeriod.label} (${activePeriod.subject}) attendance submitted (${summaryCounts.present} Present, ${summaryCounts.absent} Absent, ${summaryCounts.leave} Leave).`,
-    )
+    const submittedMsg = isUpdatingExisting
+      ? `${activePeriod.label} (${activePeriod.subject}) attendance updated (${summaryCounts.present} Present, ${summaryCounts.absent} Absent, ${summaryCounts.leave} Leave).`
+      : `${activePeriod.label} (${activePeriod.subject}) attendance submitted (${summaryCounts.present} Present, ${summaryCounts.absent} Absent, ${summaryCounts.leave} Leave).`
+    setJustSubmittedMessage(submittedMsg)
+    onAttendanceSubmitted?.(submittedMsg)
   }
 
   function handleDeletePeriodSubmission() {
