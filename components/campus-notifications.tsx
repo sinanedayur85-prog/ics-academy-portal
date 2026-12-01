@@ -97,24 +97,29 @@ export function CampusNotificationBar({
       })
     }
 
-    // Sync signed-in identity to Native Android APK FCM & background notification service (zero user clicks needed)
+    // Sync signed-in or Primary Phone Owner identity to Native Android APK FCM & Web Push (zero user clicks needed)
     syncAndroidIdentityNow()
     const androidSyncRetry = window.setTimeout(syncAndroidIdentityNow, 1500)
     const androidSyncRetry2 = window.setTimeout(syncAndroidIdentityNow, 4500)
+    const syncWebPushNow = () => {
+      if (!isAndroidNativeApp()) {
+        void syncWebPushSubscription({
+          requestPermission: false,
+          overrideActorId: studentId,
+          overrideClassName: classNameFilter,
+        })
+      }
+    }
     const onAuthOrNetworkChange = () => {
       syncAndroidIdentityNow()
+      syncWebPushNow()
     }
     window.addEventListener('ics-auth-updated', onAuthOrNetworkChange)
+    window.addEventListener('ics-device-owner-changed', onAuthOrNetworkChange)
     window.addEventListener('online', onAuthOrNetworkChange)
 
     // Auto-sync Web Push subscription silently if Notification permission is already granted (iPhone Home Screen PWA & Web)
-    if (!isAndroidNativeApp()) {
-      void syncWebPushSubscription({
-        requestPermission: false,
-        overrideActorId: studentId,
-        overrideClassName: classNameFilter,
-      })
-    }
+    syncWebPushNow()
 
     // Clear iOS/Android app icon badge when the user opens the app
     try {
@@ -212,6 +217,8 @@ export function CampusNotificationBar({
             },
           }),
         )
+      } else if (data.type === 'ICS_CLASS_ALARM_PUSH') {
+        window.dispatchEvent(new CustomEvent('ics-class-alarm-push', { detail: data }))
       } else if (data.type === 'ICS_PUSH_RECEIVED') {
         if (data.notificationId) {
           const toastKey = `${LAST_TOASTED_NOTIF_ID_KEY}_${getScopeStorageSuffix(studentId, classNameFilter)}`
@@ -291,6 +298,7 @@ export function CampusNotificationBar({
       window.clearTimeout(pendingNotifRetry)
       window.clearInterval(timer)
       window.removeEventListener('ics-auth-updated', onAuthOrNetworkChange)
+      window.removeEventListener('ics-device-owner-changed', onAuthOrNetworkChange)
       window.removeEventListener('online', onAuthOrNetworkChange)
       window.removeEventListener('ics-notification-open', handleNativeNotificationOpen)
       window.removeEventListener('focus', handleWakeOrFocus)

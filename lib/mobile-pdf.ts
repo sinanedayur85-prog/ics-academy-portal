@@ -94,16 +94,87 @@ export function syncNativeAndroidNotificationIdentity(identity: {
 }
 
 export interface ParsedNotificationTarget {
-  href: string;
-  baseHash: string;
-  roomId?: string;
-  callId?: string;
-  callAction?: 'accept' | 'decline';
+  href: string
+  baseHash: string
+  roomId?: string
+  callId?: string
+  callAction?: 'accept' | 'decline'
+  targetClass?: string
+  periodIndex?: number
 }
 
-const PENDING_NOTIF_HREF_KEY = 'ics_pending_notif_href_v1';
-const PENDING_NOTIF_TS_KEY = 'ics_pending_notif_ts_v1';
-const PENDING_NOTIF_ROOM_KEY = 'ics_pending_notif_room_v1';
+export interface PendingClassAttendanceTarget {
+  className: string
+  periodIndex: number
+  subject?: string
+  timeRange?: string
+  usthadStaffId?: string
+  roleHint?: 'usthad' | 'principal'
+  createdAtMs: number
+}
+
+const PENDING_NOTIF_HREF_KEY = 'ics_pending_notif_href_v1'
+const PENDING_NOTIF_TS_KEY = 'ics_pending_notif_ts_v1'
+const PENDING_NOTIF_ROOM_KEY = 'ics_pending_notif_room_v1'
+const PENDING_CLASS_ATTENDANCE_KEY = 'ics_pending_class_attendance_v1'
+
+export function setPendingClassAttendanceTarget(
+  target: Omit<PendingClassAttendanceTarget, 'createdAtMs'>,
+): void {
+  if (typeof window === 'undefined' || !target.className || !target.periodIndex) return
+  try {
+    const payload: PendingClassAttendanceTarget = {
+      ...target,
+      createdAtMs: Date.now(),
+    }
+    window.sessionStorage.setItem(PENDING_CLASS_ATTENDANCE_KEY, JSON.stringify(payload))
+  } catch {
+    // Ignore storage issues
+  }
+}
+
+export function peekPendingClassAttendanceTarget(): PendingClassAttendanceTarget | null {
+  if (typeof window === 'undefined') return null
+  try {
+    const raw = window.sessionStorage.getItem(PENDING_CLASS_ATTENDANCE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as PendingClassAttendanceTarget
+    if (
+      parsed &&
+      typeof parsed.className === 'string' &&
+      parsed.className.trim() &&
+      typeof parsed.periodIndex === 'number' &&
+      parsed.periodIndex >= 1 &&
+      Date.now() - (parsed.createdAtMs || 0) < 15 * 60 * 1000
+    ) {
+      return parsed
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+export function consumePendingClassAttendanceTarget(): PendingClassAttendanceTarget | null {
+  const target = peekPendingClassAttendanceTarget()
+  if (typeof window !== 'undefined') {
+    try {
+      window.sessionStorage.removeItem(PENDING_CLASS_ATTENDANCE_KEY)
+    } catch {
+      // Ignore
+    }
+  }
+  return target
+}
+
+export function clearPendingClassAttendanceTarget(): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.sessionStorage.removeItem(PENDING_CLASS_ATTENDANCE_KEY)
+  } catch {
+    // Ignore
+  }
+}
 
 const VALID_NOTIFICATION_HASHES = new Set([
   'campus-chat',
@@ -124,54 +195,69 @@ const VALID_NOTIFICATION_HASHES = new Set([
   'university-portal',
   'gemini-chatbot',
   'class-roster',
-]);
+])
 
 export function parseNotificationHref(rawHref?: string | null): ParsedNotificationTarget | null {
-  if (!rawHref || typeof rawHref !== 'string') return null;
-  let cleaned = rawHref.trim();
-  if (!cleaned) return null;
-  if (cleaned.startsWith('/#')) cleaned = cleaned.slice(1);
+  if (!rawHref || typeof rawHref !== 'string') return null
+  let cleaned = rawHref.trim()
+  if (!cleaned) return null
+  if (cleaned.startsWith('/#')) cleaned = cleaned.slice(1)
   if (!cleaned.startsWith('#')) {
-    const hashIdx = cleaned.indexOf('#');
+    const hashIdx = cleaned.indexOf('#')
     if (hashIdx >= 0) {
-      cleaned = cleaned.slice(hashIdx);
+      cleaned = cleaned.slice(hashIdx)
     } else {
-      cleaned = `#${cleaned}`;
+      cleaned = `#${cleaned}`
     }
   }
-  const withoutHash = cleaned.slice(1);
-  const qIdx = withoutHash.indexOf('?');
-  const baseHash = (qIdx >= 0 ? withoutHash.slice(0, qIdx) : withoutHash).trim();
-  if (!baseHash || !VALID_NOTIFICATION_HASHES.has(baseHash)) return null;
+  const withoutHash = cleaned.slice(1)
+  const qIdx = withoutHash.indexOf('?')
+  const baseHash = (qIdx >= 0 ? withoutHash.slice(0, qIdx) : withoutHash).trim()
+  if (!baseHash || !VALID_NOTIFICATION_HASHES.has(baseHash)) return null
 
-  let roomId: string | undefined;
-  let callId: string | undefined;
-  let callAction: 'accept' | 'decline' | undefined;
+  let roomId: string | undefined
+  let callId: string | undefined
+  let callAction: 'accept' | 'decline' | undefined
+  let targetClass: string | undefined
+  let periodIndex: number | undefined
   if (qIdx >= 0) {
     try {
-      const params = new URLSearchParams(withoutHash.slice(qIdx + 1));
-      const rawRoom = params.get('room');
+      const params = new URLSearchParams(withoutHash.slice(qIdx + 1))
+      const rawRoom = params.get('room')
       if (rawRoom && /^[a-zA-Z0-9_-]{3,160}$/.test(rawRoom.trim())) {
-        roomId = rawRoom.trim();
+        roomId = rawRoom.trim()
       }
-      const rawCallId = params.get('callId');
+      const rawCallId = params.get('callId')
       if (rawCallId && /^[a-zA-Z0-9_-]{4,96}$/.test(rawCallId.trim())) {
-        callId = rawCallId.trim();
+        callId = rawCallId.trim()
       }
-      const rawCallAction = params.get('callAction');
+      const rawCallAction = params.get('callAction')
       if (rawCallAction === 'accept' || rawCallAction === 'decline') {
-        callAction = rawCallAction;
+        callAction = rawCallAction
+      }
+      const rawClass = params.get('class')
+      if (rawClass && /^[a-zA-Z0-9 _-]{1,32}$/.test(rawClass.trim())) {
+        targetClass = rawClass.trim()
+      }
+      const rawPeriod = params.get('period')
+      if (rawPeriod) {
+        const parsedPeriod = Number.parseInt(rawPeriod, 10)
+        if (Number.isFinite(parsedPeriod) && parsedPeriod >= 1 && parsedPeriod <= 16) {
+          periodIndex = parsedPeriod
+        }
       }
     } catch {
       // Ignore malformed query string
     }
   }
 
-  const queryParts: string[] = [];
-  if (roomId) queryParts.push(`room=${encodeURIComponent(roomId)}`);
-  if (callId) queryParts.push(`callId=${encodeURIComponent(callId)}`);
-  if (callAction) queryParts.push(`callAction=${encodeURIComponent(callAction)}`);
-  const normalizedHref = queryParts.length > 0 ? `#${baseHash}?${queryParts.join('&')}` : `#${baseHash}`;
+  const queryParts: string[] = []
+  if (roomId) queryParts.push(`room=${encodeURIComponent(roomId)}`)
+  if (callId) queryParts.push(`callId=${encodeURIComponent(callId)}`)
+  if (callAction) queryParts.push(`callAction=${encodeURIComponent(callAction)}`)
+  if (targetClass) queryParts.push(`class=${encodeURIComponent(targetClass)}`)
+  if (periodIndex) queryParts.push(`period=${encodeURIComponent(String(periodIndex))}`)
+  const normalizedHref = queryParts.length > 0 ? `#${baseHash}?${queryParts.join('&')}` : `#${baseHash}`
 
   return {
     href: normalizedHref,
@@ -179,103 +265,123 @@ export function parseNotificationHref(rawHref?: string | null): ParsedNotificati
     roomId,
     callId,
     callAction,
-  };
+    targetClass,
+    periodIndex,
+  }
 }
 
 export function peekPendingNotificationHref(): string | null {
-  if (typeof window === 'undefined') return null;
+  if (typeof window === 'undefined') return null
   try {
-    const nativeHref = window.ICSNativeBridge?.peekPendingNotificationHref?.();
-    const parsedNative = parseNotificationHref(nativeHref);
-    if (parsedNative) return parsedNative.href;
+    const nativeHref = window.ICSNativeBridge?.peekPendingNotificationHref?.()
+    const parsedNative = parseNotificationHref(nativeHref)
+    if (parsedNative) return parsedNative.href
   } catch {
     // Ignore on older APKs
   }
   try {
-    const saved = window.sessionStorage.getItem(PENDING_NOTIF_HREF_KEY);
-    const savedTs = Number(window.sessionStorage.getItem(PENDING_NOTIF_TS_KEY) || '0');
+    const saved = window.sessionStorage.getItem(PENDING_NOTIF_HREF_KEY)
+    const savedTs = Number(window.sessionStorage.getItem(PENDING_NOTIF_TS_KEY) || '0')
     if (saved && Date.now() - savedTs < 60_000) {
-      const parsedSaved = parseNotificationHref(saved);
-      if (parsedSaved) return parsedSaved.href;
+      const parsedSaved = parseNotificationHref(saved)
+      if (parsedSaved) return parsedSaved.href
     }
   } catch {
     // Ignore
   }
-  const parsedHash = parseNotificationHref(window.location.hash);
-  if (parsedHash) return parsedHash.href;
-  return null;
+  const parsedHash = parseNotificationHref(window.location.hash)
+  if (parsedHash) return parsedHash.href
+  return null
 }
 
 export function consumePendingNotificationHref(): string | null {
-  if (typeof window === 'undefined') return null;
+  if (typeof window === 'undefined') return null
   try {
-    const nativeHref = window.ICSNativeBridge?.consumePendingNotificationHref?.();
-    const parsedNative = parseNotificationHref(nativeHref);
-    if (parsedNative) return parsedNative.href;
+    const nativeHref = window.ICSNativeBridge?.consumePendingNotificationHref?.()
+    const parsedNative = parseNotificationHref(nativeHref)
+    if (parsedNative) return parsedNative.href
   } catch {
     // Ignore on older APKs
   }
   try {
-    const saved = window.sessionStorage.getItem(PENDING_NOTIF_HREF_KEY);
-    const savedTs = Number(window.sessionStorage.getItem(PENDING_NOTIF_TS_KEY) || '0');
-    window.sessionStorage.removeItem(PENDING_NOTIF_HREF_KEY);
-    window.sessionStorage.removeItem(PENDING_NOTIF_TS_KEY);
+    const saved = window.sessionStorage.getItem(PENDING_NOTIF_HREF_KEY)
+    const savedTs = Number(window.sessionStorage.getItem(PENDING_NOTIF_TS_KEY) || '0')
+    window.sessionStorage.removeItem(PENDING_NOTIF_HREF_KEY)
+    window.sessionStorage.removeItem(PENDING_NOTIF_TS_KEY)
     if (saved && Date.now() - savedTs < 60_000) {
-      const parsedSaved = parseNotificationHref(saved);
-      if (parsedSaved) return parsedSaved.href;
+      const parsedSaved = parseNotificationHref(saved)
+      if (parsedSaved) return parsedSaved.href
     }
   } catch {
     // Ignore
   }
-  return null;
+  return null
 }
 
 export function peekPendingNotificationChatRoomId(): string | null {
-  if (typeof window === 'undefined') return null;
-  const fromHash = parseNotificationHref(window.location.hash);
+  if (typeof window === 'undefined') return null
+  const fromHash = parseNotificationHref(window.location.hash)
   if (fromHash?.baseHash === 'campus-chat' && fromHash.roomId) {
-    return fromHash.roomId;
+    return fromHash.roomId
   }
   try {
-    const raw = window.sessionStorage.getItem(PENDING_NOTIF_ROOM_KEY);
+    const raw = window.sessionStorage.getItem(PENDING_NOTIF_ROOM_KEY)
     if (raw) {
-      const parsed = JSON.parse(raw) as { roomId?: string; ts?: number };
+      const parsed = JSON.parse(raw) as { roomId?: string; ts?: number }
       if (parsed?.roomId && Date.now() - (parsed.ts || 0) < 30_000) {
-        return parsed.roomId;
+        return parsed.roomId
       }
     }
   } catch {
     // Ignore
   }
-  return null;
+  return null
 }
 
 export function clearPendingNotificationChatRoomId(): void {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined') return
   try {
-    window.sessionStorage.removeItem(PENDING_NOTIF_ROOM_KEY);
+    window.sessionStorage.removeItem(PENDING_NOTIF_ROOM_KEY)
   } catch {
     // Ignore
   }
 }
 
 export function dispatchNotificationNavigation(rawHref?: string | null): boolean {
-  if (typeof window === 'undefined') return false;
-  // Only deep-link directly into dashboard sections/chats when user is already logged in
-  if (window.localStorage.getItem('isAuthenticated') !== 'true') {
-    return false;
+  if (typeof window === 'undefined') return false
+  const parsed = parseNotificationHref(rawHref)
+  if (!parsed) return false
+
+  if (parsed.baseHash === 'usthad-attendance' && parsed.targetClass && parsed.periodIndex) {
+    setPendingClassAttendanceTarget({
+      className: parsed.targetClass,
+      periodIndex: parsed.periodIndex,
+    })
   }
-  const parsed = parseNotificationHref(rawHref);
-  if (!parsed) return false;
+
+  // If user is logged out and tapped a Class Attendance alarm link, prompt Usthad login pre-filled
+  if (window.localStorage.getItem('isAuthenticated') !== 'true') {
+    if (parsed.baseHash === 'usthad-attendance' && parsed.targetClass && parsed.periodIndex) {
+      window.dispatchEvent(
+        new CustomEvent('ics-open-usthad-login-for-attendance', {
+          detail: {
+            className: parsed.targetClass,
+            periodIndex: parsed.periodIndex,
+          },
+        }),
+      )
+    }
+    return false
+  }
 
   try {
-    window.sessionStorage.setItem(PENDING_NOTIF_HREF_KEY, parsed.href);
-    window.sessionStorage.setItem(PENDING_NOTIF_TS_KEY, String(Date.now()));
+    window.sessionStorage.setItem(PENDING_NOTIF_HREF_KEY, parsed.href)
+    window.sessionStorage.setItem(PENDING_NOTIF_TS_KEY, String(Date.now()))
     if (parsed.baseHash === 'campus-chat' && parsed.roomId) {
       window.sessionStorage.setItem(
         PENDING_NOTIF_ROOM_KEY,
         JSON.stringify({ roomId: parsed.roomId, ts: Date.now() }),
-      );
+      )
     }
   } catch {
     // Ignore storage issues
@@ -283,15 +389,15 @@ export function dispatchNotificationNavigation(rawHref?: string | null): boolean
 
   try {
     if (window.location.hash !== parsed.href) {
-      window.location.hash = parsed.href;
+      window.location.hash = parsed.href
     }
   } catch {
     // Ignore hash error
   }
 
-  window.dispatchEvent(new CustomEvent('ics-notification-navigate', { detail: parsed }));
-  clearGroupedPhoneNotifications();
-  return true;
+  window.dispatchEvent(new CustomEvent('ics-notification-navigate', { detail: parsed }))
+  clearGroupedPhoneNotifications()
+  return true
 }
 
 export function isMobileDevice(): boolean {

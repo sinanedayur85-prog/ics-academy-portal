@@ -3068,13 +3068,14 @@ export type CampusNotification = {
 export const DEVICE_BOUND_IDENTITY_STORAGE_KEY = 'ics_device_bound_identity_v1'
 
 export type DeviceBoundIdentity = {
-  role: 'student' | 'class-leader' | 'usthad' | 'principal'
+  role: 'student' | 'class-leader' | 'usthad' | 'principal' | 'institution'
   actorId: string
   actorName: string
   className: string
   assignedClasses: string[]
   isStaff: boolean
   isPrincipal: boolean
+  identifierHint?: string
   boundAtMs: number
 }
 
@@ -3104,9 +3105,34 @@ export function bindDeviceNotificationIdentity(
     }
     const payload: DeviceBoundIdentity = {
       ...normalizedIdentity,
+      identifierHint:
+        normalizedIdentity.identifierHint ||
+        (existing && getCanonicalUsthadId(existing.actorId) === canonicalActorId
+          ? existing.identifierHint
+          : undefined),
       boundAtMs: Date.now(),
     }
     window.localStorage.setItem(DEVICE_BOUND_IDENTITY_STORAGE_KEY, JSON.stringify(payload))
+    if (
+      options?.forceOverwritePrimaryOwner ||
+      !existing ||
+      getCanonicalUsthadId(existing.actorId) !== canonicalActorId ||
+      existing.role !== payload.role
+    ) {
+      window.dispatchEvent(new CustomEvent('ics-device-owner-changed', { detail: payload }))
+      window.dispatchEvent(new CustomEvent('ics-auth-updated'))
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function clearDeviceNotificationIdentity(): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.removeItem(DEVICE_BOUND_IDENTITY_STORAGE_KEY)
+    window.dispatchEvent(new CustomEvent('ics-device-owner-changed', { detail: null }))
+    window.dispatchEvent(new CustomEvent('ics-auth-updated'))
   } catch {
     // Ignore storage errors
   }
@@ -3134,13 +3160,14 @@ function loadDeviceBoundIdentity(): DeviceBoundIdentity | null {
 export function getCurrentSessionIdentity(): {
   isAuthenticated: boolean
   hasDeviceIdentity: boolean
-  role: 'student' | 'class-leader' | 'usthad' | 'principal'
+  role: 'student' | 'class-leader' | 'usthad' | 'principal' | 'institution'
   actorId: string
   actorName: string
   className: string
   assignedClasses: string[]
   isStaff: boolean
   isPrincipal: boolean
+  identifierHint?: string
 } {
   if (typeof window === 'undefined') {
     return {
@@ -3174,6 +3201,7 @@ export function getCurrentSessionIdentity(): {
           assignedClasses: Array.isArray(bound.assignedClasses) ? bound.assignedClasses : [],
           isStaff: Boolean(bound.isStaff),
           isPrincipal: Boolean(bound.isPrincipal),
+          identifierHint: bound.identifierHint,
         }
       }
       return {
@@ -3191,16 +3219,21 @@ export function getCurrentSessionIdentity(): {
 
     const rawRole = window.localStorage.getItem('authRole') || 'student'
     if (rawRole === 'institution') {
-      return {
-        isAuthenticated: true,
-        hasDeviceIdentity: true,
-        role: 'principal' as const,
+      const identity = {
+        role: 'institution' as const,
         actorId: ACADEMY_MANAGER.id,
         actorName: ACADEMY_MANAGER.name,
         className: 'Institution',
         assignedClasses: [...ALL_ACADEMY_CLASS_NAMES],
         isStaff: true,
         isPrincipal: true,
+        identifierHint: ACADEMY_MANAGER.staffId,
+      }
+      bindDeviceNotificationIdentity(identity)
+      return {
+        isAuthenticated: true,
+        hasDeviceIdentity: true,
+        ...identity,
       }
     }
     if (rawRole === 'principal') {
@@ -3212,6 +3245,7 @@ export function getCurrentSessionIdentity(): {
         assignedClasses: ACADEMY_PRINCIPAL.assignedClasses || ['BS 3', 'BS 1'],
         isStaff: true,
         isPrincipal: true,
+        identifierHint: ACADEMY_PRINCIPAL.staffId,
       }
       bindDeviceNotificationIdentity(identity)
       return {
@@ -3245,6 +3279,7 @@ export function getCurrentSessionIdentity(): {
               : [],
         isStaff: true,
         isPrincipal: isPrin,
+        identifierHint: usthad?.staffId || staffId || undefined,
       }
       if (identity.actorId) bindDeviceNotificationIdentity(identity)
       return {
@@ -3275,6 +3310,7 @@ export function getCurrentSessionIdentity(): {
         assignedClasses: leaderMatch?.student.className ? [leaderMatch.student.className] : [],
         isStaff: false,
         isPrincipal: false,
+        identifierHint: leaderId || leaderMatch?.student.admissionNo || undefined,
       }
       if (identity.actorId) bindDeviceNotificationIdentity(identity)
       return {
@@ -3293,6 +3329,7 @@ export function getCurrentSessionIdentity(): {
       assignedClasses: st?.className ? [st.className] : [],
       isStaff: false,
       isPrincipal: false,
+      identifierHint: st?.admissionNo || undefined,
     }
     if (identity.actorId) bindDeviceNotificationIdentity(identity)
     return {

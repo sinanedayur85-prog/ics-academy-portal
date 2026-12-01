@@ -2546,6 +2546,227 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
     }
   })
 
+  // Server-side Usthad Class-Time Alarm Push Scheduler (IST exact period start time, skips Fridays & Official Holidays)
+  interface ServerSyncedAlarmSlot {
+    startMinutes: number
+    timeRange: string
+    classes: {
+      className: string
+      periodIndex: number
+      periodLabel: string
+      subject: string
+    }[]
+  }
+  interface ServerSyncedHolidayWindow {
+    departureMs: number
+    returnMs: number
+    targetClasses: string[]
+  }
+  interface ServerSyncedUsthadSchedule {
+    actorId: string
+    actorName: string
+    slots: ServerSyncedAlarmSlot[]
+    holidays: ServerSyncedHolidayWindow[]
+    updatedAtMs: number
+  }
+
+  const usthadAlarmSchedulesByActorId = new Map<string, ServerSyncedUsthadSchedule>()
+  const firedServerAlarmKeys = new Set<string>()
+  let lastServerAlarmDateKey = ''
+
+  app.post('/api/push/sync-usthad-alarm-schedule', (req, res) => {
+    res.setHeader('Content-Type', 'application/json')
+    try {
+      const { actorId, actorName, slots, holidays } = req.body ?? {}
+      if (!isValidPushActorId(actorId)) {
+        res.status(400).json({ error: 'Valid Usthad actorId is required.' })
+        return
+      }
+      const cleanSlots: ServerSyncedAlarmSlot[] = Array.isArray(slots)
+        ? slots
+            .filter(
+              (s): s is ServerSyncedAlarmSlot =>
+                Boolean(s) &&
+                typeof s.startMinutes === 'number' &&
+                Number.isFinite(s.startMinutes) &&
+                s.startMinutes >= 0 &&
+                s.startMinutes < 1440 &&
+                Array.isArray(s.classes) &&
+                s.classes.length > 0,
+            )
+            .slice(0, 24)
+            .map((s) => ({
+              startMinutes: Math.floor(s.startMinutes),
+              timeRange: typeof s.timeRange === 'string' ? s.timeRange.slice(0, 60) : '',
+              classes: s.classes.slice(0, 6).map((c) => ({
+                className: typeof c.className === 'string' ? c.className.trim().slice(0, 32) : '',
+                periodIndex:
+                  typeof c.periodIndex === 'number' && Number.isFinite(c.periodIndex)
+                    ? Math.max(1, Math.min(16, Math.floor(c.periodIndex)))
+                    : 1,
+                periodLabel:
+                  typeof c.periodLabel === 'string' ? c.periodLabel.trim().slice(0, 40) : 'Period',
+                subject: typeof c.subject === 'string' ? c.subject.trim().slice(0, 120) : 'Class',
+              })),
+            }))
+        : []
+
+      const cleanHolidays: ServerSyncedHolidayWindow[] = Array.isArray(holidays)
+        ? holidays
+            .filter(
+              (h): h is ServerSyncedHolidayWindow =>
+                Boolean(h) &&
+                typeof h.departureMs === 'number' &&
+                typeof h.returnMs === 'number' &&
+                h.returnMs >= h.departureMs,
+            )
+            .slice(0, 40)
+            .map((h) => ({
+              departureMs: h.departureMs,
+              returnMs: h.returnMs,
+              targetClasses: Array.isArray(h.targetClasses)
+                ? h.targetClasses
+                    .filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+                    .map((c) => c.trim().toUpperCase())
+                    .slice(0, 20)
+                : [],
+            }))
+        : []
+
+      usthadAlarmSchedulesByActorId.set(actorId, {
+        actorId,
+        actorName:
+          typeof actorName === 'string' && actorName.trim()
+            ? actorName.trim().slice(0, 120)
+            : 'Usthad',
+        slots: cleanSlots,
+        holidays: cleanHolidays,
+        updatedAtMs: Date.now(),
+      })
+
+      res.json({ ok: true, actorId, slotCount: cleanSlots.length })
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to sync Usthad alarm schedule.',
+      })
+    }
+  })
+
+  function getCurrentIstClockParts(): {
+    dateKey: string
+    weekday: string
+    minuteOfDay: number
+    nowMs: number
+  } {
+    const now = new Date()
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      weekday: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(now)
+    const map: Record<string, string> = {}
+    for (const p of parts) {
+      map[p.type] = p.value
+    }
+    const hour = Number.parseInt(map.hour || '0', 10) % 24
+    const minute = Number.parseInt(map.minute || '0', 10)
+    return {
+      dateKey: `${map.year}-${map.month}-${map.day}`,
+      weekday: map.weekday || '',
+      minuteOfDay: hour * 60 + minute,
+      nowMs: now.getTime(),
+    }
+  }
+
+  setInterval(() => {
+    if (usthadAlarmSchedulesByActorId.size === 0) return
+    const ist = getCurrentIstClockParts()
+    if (ist.dateKey !== lastServerAlarmDateKey) {
+      firedServerAlarmKeys.clear()
+      lastServerAlarmDateKey = ist.dateKey
+    }
+    // Auto-skip Fridays
+    if (ist.weekday === 'Fri') return
+
+    for (const schedule of usthadAlarmSchedulesByActorId.values()) {
+      for (const slot of schedule.slots) {
+        if (slot.startMinutes !== ist.minuteOfDay) continue
+        const dedupKey = `${ist.dateKey}__${schedule.actorId}__${slot.startMinutes}`
+        if (firedServerAlarmKeys.has(dedupKey)) continue
+
+        // Auto-skip classes currently inside an Official Academy Holiday window
+        const activeClasses = slot.classes.filter((cls) => {
+          const normCls = cls.className.trim().toUpperCase()
+          return !schedule.holidays.some(
+            (h) =>
+              ist.nowMs >= h.departureMs &&
+              ist.nowMs <= h.returnMs &&
+              (h.targetClasses.length === 0 ||
+                h.targetClasses.includes('ALL') ||
+                h.targetClasses.includes(normCls)),
+          )
+        })
+        if (activeClasses.length === 0) {
+          firedServerAlarmKeys.add(dedupKey)
+          continue
+        }
+
+        firedServerAlarmKeys.add(dedupKey)
+        const primary = activeClasses[0]
+        const classLabel =
+          activeClasses.length > 1
+            ? activeClasses.map((c) => c.className).join(' & ')
+            : primary.className
+        const notifId = `class_alarm_${schedule.actorId}_${ist.dateKey}_${slot.startMinutes}`
+        const href = `#usthad-attendance?class=${encodeURIComponent(primary.className)}&period=${primary.periodIndex}`
+        const title = `Class Time • ${classLabel} (${primary.periodLabel})`
+        const body = `${primary.subject} • ${slot.timeRange}`
+
+        const matchingWebSubs = Array.from(pushSubscriptionsByEndpoint.values()).filter(
+          (sub) => sub.actorId === schedule.actorId,
+        )
+        for (const sub of matchingWebSubs) {
+          void sendWebPushToSubscription(
+            sub,
+            {
+              title,
+              body,
+              href,
+              tag: notifId,
+              notificationId: notifId,
+              type: 'class-alarm',
+              requireInteraction: true,
+            },
+            'high',
+          )
+        }
+
+        const matchingFcmTokens = Array.from(fcmDevicesByToken.values())
+          .filter((dev) => dev.actorId === schedule.actorId)
+          .map((dev) => dev.token)
+        if (matchingFcmTokens.length > 0) {
+          void sendFcmMulticast(
+            matchingFcmTokens,
+            {
+              title,
+              body,
+              href,
+              tag: notifId,
+              notificationId: notifId,
+              type: 'class-alarm',
+            },
+            'high',
+          )
+        }
+      }
+    }
+  }, 15_000)
+
   // Real-Time WhatsApp-Style Campus Messenger State (Rooms, Messages, Presence, Typing, Moderation)
   interface ServerChatReplyRef {
     messageId: string

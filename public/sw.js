@@ -1,5 +1,5 @@
 // ICS Academy Service Worker for Instant Black Launch, Offline Support & Real-Time Web Push (Android + iOS Home Screen PWA)
-const CACHE_NAME = 'ics-academy-pwa-v34';
+const CACHE_NAME = 'ics-academy-pwa-v35';
 const RTDB_BASE_URL = 'https://ics-academy-push-default-rtdb.asia-southeast1.firebasedatabase.app';
 const PRECACHE_URLS = [
   '/',
@@ -287,6 +287,15 @@ self.addEventListener('push', (event) => {
               href: payload.href,
             });
           }
+          if (payload.type === 'class-alarm') {
+            client.postMessage({
+              type: 'ICS_CLASS_ALARM_PUSH',
+              title: payload.title,
+              body: payload.body,
+              href: payload.href,
+              notificationId: payload.notificationId,
+            });
+          }
         } catch {
           // Ignore postMessage failure
         }
@@ -305,11 +314,12 @@ self.addEventListener('push', (event) => {
         isApplePushEndpoint = false;
       }
 
-      // Skip system banner only on non-Apple browsers when actively focused inside the app AND not a call/test alert
+      // Skip system banner only on non-Apple browsers when actively focused inside the app AND not a call/alarm/test alert
       if (
         !isApplePushEndpoint &&
         hasFocusedClient &&
         payload.type !== 'call' &&
+        payload.type !== 'class-alarm' &&
         payload.type !== 'test'
       ) {
         await ackPromise;
@@ -324,6 +334,7 @@ self.addEventListener('push', (event) => {
         // Ignore badge unsupported
       }
 
+      const isClassAlarm = payload.type === 'class-alarm';
       const notifOptions = {
         body: payload.body || 'Open ICS Academy to view details.',
         icon: payload.icon || '/icons/icon-192.png',
@@ -331,8 +342,11 @@ self.addEventListener('push', (event) => {
         tag: payload.tag || `ics-push-${payload.notificationId || Date.now()}`,
         renotify: true,
         silent: false,
-        requireInteraction: payload.requireInteraction || payload.type === 'call',
-        vibrate: payload.type === 'call' ? [550, 250, 550, 250, 550, 250, 550] : [180, 90, 180],
+        requireInteraction: payload.requireInteraction || payload.type === 'call' || isClassAlarm,
+        vibrate:
+          payload.type === 'call' || isClassAlarm
+            ? [550, 250, 550, 250, 550, 250, 550]
+            : [180, 90, 180],
         data: {
           href: payload.href,
           notificationId: payload.notificationId,
@@ -346,6 +360,11 @@ self.addEventListener('push', (event) => {
         notifOptions.actions = [
           { action: 'accept', title: 'Accept Call' },
           { action: 'decline', title: 'Decline' },
+        ];
+      } else if (isClassAlarm && !isApplePushEndpoint) {
+        notifOptions.actions = [
+          { action: 'open-attendance', title: 'Open Class Attendance' },
+          { action: 'dismiss', title: 'Stop Alarm' },
         ];
       }
 
@@ -373,6 +392,9 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  if (event.action === 'dismiss') {
+    return;
+  }
   let targetHref = (event.notification.data && event.notification.data.href) || '#notices';
   if (
     (event.action === 'accept' || event.action === 'decline') &&

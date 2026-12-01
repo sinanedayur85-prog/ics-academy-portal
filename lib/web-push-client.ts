@@ -453,3 +453,59 @@ export async function sendTestWebPushNotification(): Promise<{ ok: boolean; erro
     return { ok: false, error: err instanceof Error ? err.message : 'Test failed.' }
   }
 }
+
+export interface ServerUsthadAlarmSlotPayload {
+  startMinutes: number
+  timeRange: string
+  classes: {
+    className: string
+    periodIndex: number
+    periodLabel: string
+    subject: string
+  }[]
+}
+
+export interface ServerHolidayWindowPayload {
+  departureMs: number
+  returnMs: number
+  targetClasses: string[]
+}
+
+/**
+ * Syncs an Usthad's live period schedule + active official holiday windows to the push server
+ * so high-priority Web Push / FCM class-time alerts also arrive when the phone is locked or closed.
+ */
+export async function syncUsthadAlarmScheduleToServer(input: {
+  actorId: string
+  actorName: string
+  slots: ServerUsthadAlarmSlotPayload[]
+  holidays: ServerHolidayWindowPayload[]
+}): Promise<void> {
+  if (typeof window === 'undefined' || !input.actorId) return
+  const bases = cachedVapidInfo
+    ? [cachedVapidInfo.base, ...getPushApiBases()]
+    : getPushApiBases()
+  const payload = JSON.stringify({
+    actorId: input.actorId,
+    actorName: input.actorName,
+    slots: input.slots,
+    holidays: input.holidays,
+  })
+  for (const base of Array.from(new Set(bases))) {
+    try {
+      const controller = new AbortController()
+      const timer = window.setTimeout(() => controller.abort(), 5000)
+      const res = await fetch(`${base}/api/push/sync-usthad-alarm-schedule`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: payload,
+        signal: controller.signal,
+      })
+      window.clearTimeout(timer)
+      if (res.ok) return
+    } catch {
+      // Try next base
+    }
+  }
+}
+

@@ -119,7 +119,11 @@ import {
   type DigitalKitabItem,
   type KitabCategory,
 } from '@/components/dashboard/digital-library'
-import { parseNotificationHref, type ParsedNotificationTarget } from '@/lib/mobile-pdf'
+import {
+  consumePendingClassAttendanceTarget,
+  parseNotificationHref,
+  type ParsedNotificationTarget,
+} from '@/lib/mobile-pdf'
 import { ExamResultCard } from '@/components/dashboard/exam-result-card'
 import { LibraryBooks } from '@/components/dashboard/library-books'
 import {
@@ -337,8 +341,42 @@ export function UsthadDashboard() {
   }, [])
 
   useEffect(() => {
+    const openSpecificPeriodAttendance = (targetClass?: string, periodIndex?: number) => {
+      setMobileTab('attendance')
+      setAttendanceSubTab('periods')
+      const now = new Date()
+      const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+      setPeriodAttendanceDate(todayIso)
+      if (targetClass && periodIndex && periodIndex >= 1) {
+        const slotKey = `${targetClass}_p${periodIndex}`
+        setActiveClassName(targetClass)
+        setSelectedAttendancePeriodIndex(periodIndex)
+        setExpandedPeriodKey(slotKey)
+        const slotClassLeader = students.find((s) => s.className === targetClass)
+        if (slotClassLeader) {
+          setSelectedStudentId(slotClassLeader.id)
+          setLeaveStudentId(slotClassLeader.id)
+        }
+        window.setTimeout(() => {
+          const cardEl =
+            document.getElementById(`usthad-period-card-${slotKey}`) ||
+            document.getElementById('usthad-attendance-top')
+          if (cardEl) {
+            cardEl.scrollIntoView({ behavior: 'smooth', block: 'start' })
+          }
+        }, 160)
+        return true
+      }
+      return false
+    }
+
     const applyTargetHash = (rawHref?: string | null) => {
       if (typeof window === 'undefined') return
+      const pendingAttendance = consumePendingClassAttendanceTarget()
+      if (pendingAttendance) {
+        openSpecificPeriodAttendance(pendingAttendance.className, pendingAttendance.periodIndex)
+        return
+      }
       const parsed = parseNotificationHref(rawHref || window.location.hash)
       const hash = parsed?.baseHash || window.location.hash.replace('#', '').split('?')[0]
       if (!hash) return
@@ -354,6 +392,10 @@ export function UsthadDashboard() {
         setMobileTab('roster')
         setMobileRosterSubTab('academic-hub')
       } else if (hash === 'usthad-attendance' || hash === 'class-attendance' || hash === 'attendance') {
+        if (parsed?.targetClass && parsed?.periodIndex) {
+          openSpecificPeriodAttendance(parsed.targetClass, parsed.periodIndex)
+          return
+        }
         setMobileTab('attendance')
         if (hash === 'class-attendance') {
           setAttendanceSubTab('periods')
@@ -1722,7 +1764,11 @@ export function UsthadDashboard() {
                   const isArabicSubject = /[\u0600-\u06FF]/.test(slot.subject)
 
                   return (
-                    <div key={slotKey} className="flex flex-col">
+                    <div
+                      key={slotKey}
+                      id={`usthad-period-card-${slotKey}`}
+                      className="flex flex-col scroll-mt-20"
+                    >
                       <button
                         type="button"
                         aria-expanded={isExpanded}

@@ -17,6 +17,7 @@ import { LoginPortal, dawaCollegeRoles, englishSchoolRoles } from '@/components/
 import { SiteFooter } from '@/components/site-footer'
 import { SiteHeader } from '@/components/site-header'
 import { SplashIntro } from '@/components/splash-intro'
+import { UsthadClassAlarmManager } from '@/components/usthad-class-alarm'
 import { cn } from '@/lib/utils'
 
 const AUTH_STORAGE_KEY = 'isAuthenticated'
@@ -57,9 +58,10 @@ export default function Page() {
       window.localStorage.removeItem('loggedInUsthadId')
       window.localStorage.removeItem('loggedInManagerId')
       // Note: 'ics_device_bound_identity_v1' is intentionally preserved on the phone
-      // so the device continues receiving notifications meant for this user's ID even while logged out!
+      // so the device continues receiving notifications meant for the Primary Phone Owner even while logged out!
       setIsLoggedIn(false)
       setAuthRole('student')
+      window.dispatchEvent(new CustomEvent('ics-auth-updated'))
       window.scrollTo({ top: 0 })
     }
 
@@ -96,6 +98,7 @@ export default function Page() {
     window.localStorage.setItem(AUTH_ROLE_STORAGE_KEY, 'student')
     setAuthRole('student')
     setIsLoggedIn(true)
+    window.dispatchEvent(new CustomEvent('ics-auth-updated'))
     window.scrollTo({ top: 0 })
   }
 
@@ -104,6 +107,7 @@ export default function Page() {
     window.localStorage.setItem(AUTH_ROLE_STORAGE_KEY, 'class-leader')
     setAuthRole('class-leader')
     setIsLoggedIn(true)
+    window.dispatchEvent(new CustomEvent('ics-auth-updated'))
     window.scrollTo({ top: 0 })
   }
 
@@ -112,6 +116,7 @@ export default function Page() {
     window.localStorage.setItem(AUTH_ROLE_STORAGE_KEY, 'usthad')
     setAuthRole('usthad')
     setIsLoggedIn(true)
+    window.dispatchEvent(new CustomEvent('ics-auth-updated'))
     window.scrollTo({ top: 0 })
   }
 
@@ -121,6 +126,7 @@ export default function Page() {
     window.localStorage.setItem('loggedInUsthadId', ACADEMY_PRINCIPAL.usthadId || 'usthad-07')
     setAuthRole('principal')
     setIsLoggedIn(true)
+    window.dispatchEvent(new CustomEvent('ics-auth-updated'))
     window.scrollTo({ top: 0 })
   }
 
@@ -129,6 +135,7 @@ export default function Page() {
     window.localStorage.setItem(AUTH_ROLE_STORAGE_KEY, 'institution')
     setAuthRole('institution')
     setIsLoggedIn(true)
+    window.dispatchEvent(new CustomEvent('ics-auth-updated'))
     window.scrollTo({ top: 0 })
   }
 
@@ -142,6 +149,7 @@ export default function Page() {
       <CampusCallProvider authRole={authRole}>
         <SplashIntro />
         <AppUpdateBanner />
+        <UsthadClassAlarmManager />
         {authRole === 'institution' ? (
           <InstitutionManagerDashboard />
         ) : authRole === 'principal' ? (
@@ -160,6 +168,7 @@ export default function Page() {
       <SplashIntro />
       <AppUpdateBanner />
       <CampusNotificationBar />
+      <UsthadClassAlarmManager />
       <SiteHeader />
       <main>
         <Hero />
