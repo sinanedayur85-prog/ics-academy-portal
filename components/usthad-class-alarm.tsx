@@ -13,12 +13,12 @@ import {
   getCanonicalUsthadId,
   getCurrentSessionIdentity,
   getNoticeTargetClasses,
-  getUsthadScheduledPeriodsAcrossClasses,
+  getUsthadEffectivePeriodsForDate,
   loadCustomNotices,
   parseOfficialHolidayWindow,
   parseTimetableStartMinutes,
   type ClassUsthad,
-  type UsthadScheduledPeriodSlot,
+  type UsthadEffectivePeriodSlot,
 } from '@/components/dashboard/data'
 import {
   dispatchNotificationNavigation,
@@ -44,7 +44,7 @@ interface ActiveClassAlarm {
   roleHint: 'usthad' | 'principal'
   startMinutes: number
   timeRange: string
-  classes: UsthadScheduledPeriodSlot[]
+  classes: UsthadEffectivePeriodSlot[]
   startedAtMs: number
 }
 
@@ -109,11 +109,11 @@ function resolveEligibleUsthadForCurrentDevice(): {
 }
 
 function groupPeriodsByStartMinute(
-  slots: UsthadScheduledPeriodSlot[],
-): { startMinutes: number; timeRange: string; classes: UsthadScheduledPeriodSlot[] }[] {
+  slots: UsthadEffectivePeriodSlot[],
+): { startMinutes: number; timeRange: string; classes: UsthadEffectivePeriodSlot[] }[] {
   const byMinute = new Map<
     number,
-    { startMinutes: number; timeRange: string; classes: UsthadScheduledPeriodSlot[] }
+    { startMinutes: number; timeRange: string; classes: UsthadEffectivePeriodSlot[] }
   >()
   for (const slot of slots) {
     const startMinutes = parseExactPeriodStartMinutes(slot.time)
@@ -346,28 +346,33 @@ export function UsthadClassAlarmManager() {
     }
   }, [])
 
-  // React immediately when timetable, notices/holidays, login, or Phone Owner changes
+  // React immediately when timetable, notices/holidays, substitutes, login, or Phone Owner changes
   useEffect(() => {
     const bump = () => setScheduleVersion((v) => v + 1)
     window.addEventListener('ics-academy-config-updated', bump)
+    window.addEventListener('ics-period-attendance-updated', bump)
     window.addEventListener('ics-campus-sync', bump)
     window.addEventListener('ics-auth-updated', bump)
     window.addEventListener('ics-device-owner-changed', bump)
     return () => {
       window.removeEventListener('ics-academy-config-updated', bump)
+      window.removeEventListener('ics-period-attendance-updated', bump)
       window.removeEventListener('ics-campus-sync', bump)
       window.removeEventListener('ics-auth-updated', bump)
       window.removeEventListener('ics-device-owner-changed', bump)
     }
   }, [])
 
-  // Sync live Usthad schedule + official holiday windows to push server for closed-app notifications
+  // Sync live Usthad schedule (including today's Substitute periods, excluding handed-over periods) + holiday windows to push server
   useEffect(() => {
     const eligible = resolveEligibleUsthadForCurrentDevice()
     if (!eligible) return
     const { usthad } = eligible
     const canonicalId = getCanonicalUsthadId(usthad.id)
-    const rawSlots = getUsthadScheduledPeriodsAcrossClasses(usthad, CURRENT_SEMESTER)
+    const todayKey = getLocalDateKey(new Date())
+    const rawSlots = getUsthadEffectivePeriodsForDate(usthad, todayKey, CURRENT_SEMESTER).filter(
+      (s) => !s.substitutedToUsthad,
+    )
     const grouped: ServerUsthadAlarmSlotPayload[] = groupPeriodsByStartMinute(rawSlots).map(
       (g) => ({
         startMinutes: g.startMinutes,
@@ -375,7 +380,7 @@ export function UsthadClassAlarmManager() {
         classes: g.classes.map((c) => ({
           className: c.className,
           periodIndex: c.periodIndex,
-          periodLabel: c.periodLabel,
+          periodLabel: c.isSubstituteSlot ? `${c.periodLabel} · Substitute` : c.periodLabel,
           subject: c.subject,
         })),
       }),
@@ -420,7 +425,9 @@ export function UsthadClassAlarmManager() {
       const { usthad, roleHint } = eligible
       const canonicalId = getCanonicalUsthadId(usthad.id)
 
-      const scheduled = getUsthadScheduledPeriodsAcrossClasses(usthad, CURRENT_SEMESTER)
+      const scheduled = getUsthadEffectivePeriodsForDate(usthad, dateKey, CURRENT_SEMESTER).filter(
+        (s) => !s.substitutedToUsthad,
+      )
       if (scheduled.length === 0) return
 
       const grouped = groupPeriodsByStartMinute(scheduled)
@@ -572,9 +579,14 @@ export function UsthadClassAlarmManager() {
             </span>
             <div>
               <p className="text-[11px] font-bold tracking-[0.18em] text-[#38B6FF] uppercase">
-                Class Time Alarm
+                {focusedSlot?.isSubstituteSlot ? 'Substitute Class Alarm' : 'Class Time Alarm'}
               </p>
-              <p className="text-xs text-slate-300">{activeAlarm.usthadName}</p>
+              <p className="text-xs text-slate-300">
+                {activeAlarm.usthadName}
+                {focusedSlot?.isSubstituteSlot && focusedSlot.assignedBy
+                  ? ` · Assigned by ${focusedSlot.assignedBy}`
+                  : ''}
+              </p>
             </div>
           </div>
 

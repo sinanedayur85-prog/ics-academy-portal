@@ -70,14 +70,17 @@ import {
   CLASS_USTHADS,
   HIGH_SCHOOL_CLASS_NAMES,
   OFFICIAL_CLASS_USTHADS,
+  deletePeriodAttendanceSubmission,
   doesUsthadMatchTeacherName,
   ensureCleanLaunchStorage,
   formatTargetClassesBadge,
   getActiveAcademyClosure,
   getActiveSemester,
+  getCanonicalUsthadId,
   getClassSemesterTimetableByClassName,
   getEffectiveStudentAttendance,
   getNoticeTargetClasses,
+  getUsthadEffectivePeriodsForDate,
   getUsthadScheduledPeriodsAcrossClasses,
   getUsthadTeachingClasses,
   isHsMergedSchoolClass,
@@ -95,6 +98,7 @@ import {
   sanitizeTimetableTeacher,
   saveAttendanceOverrides,
   saveCustomNotices,
+  savePeriodAttendanceSubmissions,
   students,
   syncExistingLocalCampusDataToFirestore,
   toMonthId,
@@ -104,6 +108,7 @@ import {
   type OfficialHolidayMeta,
   type PeriodAttendanceSubmission,
   type Student,
+  type UsthadEffectivePeriodSlot,
 } from '@/components/dashboard/data'
 import { LeavePermissionControls } from '@/components/dashboard/leave-permission-controls'
 import { ClassLeaderAttendanceCard } from '@/components/dashboard/class-leader-attendance-card'
@@ -330,6 +335,94 @@ export function UsthadDashboard() {
   const [periodSubmissionsMap, setPeriodSubmissionsMap] = useState<
     Record<string, PeriodAttendanceSubmission>
   >(() => loadPeriodAttendanceSubmissions())
+  const [substituteDraftBySlotKey, setSubstituteDraftBySlotKey] = useState<Record<string, string>>({})
+  const [substituteToast, setSubstituteToast] = useState<string | null>(null)
+
+  const effectivePeriodsForDate = useMemo<UsthadEffectivePeriodSlot[]>(
+    () =>
+      getUsthadEffectivePeriodsForDate(
+        liveBaseUsthad,
+        periodAttendanceDate,
+        activeSemester,
+        periodSubmissionsMap,
+      ),
+    [liveBaseUsthad, periodAttendanceDate, activeSemester, periodSubmissionsMap, configVersion],
+  )
+
+  const availableSubstituteUsthads = useMemo(() => {
+    const selfCanonical = getCanonicalUsthadId(liveBaseUsthad.id)
+    return OFFICIAL_CLASS_USTHADS.filter(
+      (u) => getCanonicalUsthadId(u.id) !== selfCanonical,
+    )
+  }, [liveBaseUsthad.id, configVersion])
+
+  function handleAssignSubstituteForMyPeriod(
+    slot: UsthadEffectivePeriodSlot,
+    substituteUsthadId: string,
+  ) {
+    if (!substituteUsthadId) return
+    const subUsthad = OFFICIAL_CLASS_USTHADS.find((u) => u.id === substituteUsthadId)
+    if (!subUsthad) return
+
+    const subKey = `${periodAttendanceDate}__${slot.className}__${slot.periodIndex}`
+    const existing = periodSubmissionsMap[subKey]
+    const nowIso = new Date().toISOString()
+    const updatedSub: PeriodAttendanceSubmission = {
+      key: subKey,
+      date: periodAttendanceDate,
+      className: slot.className,
+      periodIndex: slot.periodIndex,
+      periodLabel: slot.periodLabel,
+      periodTime: slot.time,
+      subject: slot.subject,
+      teacher: `${subUsthad.shortName} (Substitute for ${liveBaseUsthad.shortName})`,
+      submittedByLeaderId: existing?.submittedByLeaderId ?? liveBaseUsthad.staffId,
+      submittedByName: existing?.submittedByName ?? liveBaseUsthad.name,
+      submittedByRole: existing?.submittedByRole ?? 'Usthad',
+      submittedAt: existing?.submittedAt ?? nowIso,
+      ...(existing
+        ? {
+            lastEditedByName: liveBaseUsthad.name,
+            lastEditedByRole: 'Usthad',
+            lastEditedById: liveBaseUsthad.staffId,
+            lastEditedAt: nowIso,
+            editCount: (existing.editCount ?? 0) + 1,
+          }
+        : { editCount: 0 }),
+      records: existing?.records ?? {},
+      reasons: existing?.reasons ?? {},
+      sessionStatus: 'substituted',
+      notHeldReason: existing?.notHeldReason ?? 'Substitute Arranged',
+      markedNotHeldBy: liveBaseUsthad.name,
+      substituteUsthad: {
+        usthadId: getCanonicalUsthadId(subUsthad.id),
+        usthadName: subUsthad.name,
+        assignedBy: liveBaseUsthad.name,
+        assignedAt: nowIso,
+      },
+    }
+
+    const nextMap = { ...periodSubmissionsMap, [subKey]: updatedSub }
+    setPeriodSubmissionsMap(nextMap)
+    savePeriodAttendanceSubmissions(nextMap)
+    setSubstituteToast(
+      `${subUsthad.name} assigned as Substitute for Class ${slot.className} · ${slot.periodLabel} (${periodAttendanceDate}). Notification & alarm synced.`,
+    )
+    window.setTimeout(() => setSubstituteToast(null), 5000)
+  }
+
+  function handleCancelSubstituteForMyPeriod(slot: UsthadEffectivePeriodSlot) {
+    const subKey = `${periodAttendanceDate}__${slot.className}__${slot.periodIndex}`
+    const nextMap = deletePeriodAttendanceSubmission(subKey, {
+      name: liveBaseUsthad.name,
+      role: 'Usthad',
+    })
+    setPeriodSubmissionsMap(nextMap)
+    setSubstituteToast(
+      `Substitute cancelled for Class ${slot.className} · ${slot.periodLabel}. Returned to your periods.`,
+    )
+    window.setTimeout(() => setSubstituteToast(null), 4000)
+  }
   const [librarySubTab, setLibrarySubTab] = useState<
     'library' | 'digital-library' | 'timetable' | 'exam-results'
   >('library')
@@ -1701,7 +1794,7 @@ export function UsthadDashboard() {
             )}
           >
             <UserCheck className="size-4 shrink-0" aria-hidden="true" />
-            <span>My Periods ({allScheduledPeriods.length})</span>
+            <span>My Periods ({effectivePeriodsForDate.length})</span>
           </button>
           <button
             type="button"
@@ -1720,9 +1813,9 @@ export function UsthadDashboard() {
           </button>
         </div>
 
-        {/* 2A. MY SCHEDULED TEACHING PERIODS — TAP ANY SUBJECT TO OPEN CLASS ATTENDANCE DIRECTLY BELOW */}
+        {/* 2A. MY SCHEDULED & SUBSTITUTE TEACHING PERIODS — TAP ANY SUBJECT TO OPEN ATTENDANCE & ASSIGN SUBSTITUTE */}
         {attendanceSubTab === 'periods' && (
-          allScheduledPeriods.length > 0 ? (
+          effectivePeriodsForDate.length > 0 ? (
             <div className="rounded-2xl bg-[#0095F6]/10 p-3.5 sm:p-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
@@ -1730,7 +1823,7 @@ export function UsthadDashboard() {
                     My Periods
                   </p>
                   <h3 className="mt-0.5 font-display text-base font-bold text-foreground sm:text-lg">
-                    Teaching Periods ({allScheduledPeriods.length})
+                    Teaching Periods ({effectivePeriodsForDate.length})
                   </h3>
                 </div>
                 <div className="flex items-center gap-2">
@@ -1749,8 +1842,17 @@ export function UsthadDashboard() {
                 </div>
               </div>
 
+              {substituteToast && (
+                <div
+                  role="status"
+                  className="mt-3 rounded-xl bg-emerald-500/15 px-3.5 py-2.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300"
+                >
+                  {substituteToast}
+                </div>
+              )}
+
               <div className="mt-3.5 flex flex-col gap-2.5">
-                {allScheduledPeriods.map((slot) => {
+                {effectivePeriodsForDate.map((slot) => {
                   const slotKey = `${slot.className}_p${slot.periodIndex}`
                   const isExpanded = expandedPeriodKey === slotKey
                   const submissionKey = `${periodAttendanceDate}__${slot.className}__${slot.periodIndex}`
@@ -1758,10 +1860,17 @@ export function UsthadDashboard() {
                   const slotStatus = slotSub
                     ? slotSub.sessionStatus === 'not-held'
                       ? 'not-held'
-                      : 'submitted'
+                      : slotSub.sessionStatus === 'substituted'
+                        ? 'substituted'
+                        : 'submitted'
                     : 'pending'
                   const slotClassLeader = students.find((s) => s.className === slot.className)
                   const isArabicSubject = /[\u0600-\u06FF]/.test(slot.subject)
+                  const draftSubId =
+                    substituteDraftBySlotKey[slotKey] ??
+                    slot.substitutedToUsthad?.usthadId ??
+                    availableSubstituteUsthads[0]?.id ??
+                    ''
 
                   return (
                     <div
@@ -1799,6 +1908,18 @@ export function UsthadDashboard() {
                             >
                               Class {slot.className} · {slot.periodLabel}
                             </span>
+                            {slot.isSubstituteSlot && (
+                              <span
+                                className={cn(
+                                  'rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase',
+                                  isExpanded
+                                    ? 'bg-white/20 text-white'
+                                    : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+                                )}
+                              >
+                                Substitute
+                              </span>
+                            )}
                             <span aria-hidden="true" className={isExpanded ? 'text-white/60' : 'text-muted-foreground/60'}>
                               ·
                             </span>
@@ -1822,6 +1943,18 @@ export function UsthadDashboard() {
                               >
                                 <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
                                 Marked
+                              </span>
+                            ) : slotStatus === 'substituted' ? (
+                              <span
+                                className={cn(
+                                  'inline-flex items-center gap-1 text-[11px] font-semibold',
+                                  isExpanded ? 'text-white' : 'text-sky-600 dark:text-sky-400',
+                                )}
+                              >
+                                <UserCheck className="size-3.5 shrink-0" aria-hidden="true" />
+                                {slot.isSubstituteSlot
+                                  ? 'Assigned to You'
+                                  : `Sub: ${slot.substitutedToUsthad?.usthadName || 'Assigned'}`}
                               </span>
                             ) : slotStatus === 'not-held' ? (
                               <span
@@ -1854,6 +1987,16 @@ export function UsthadDashboard() {
                           >
                             {normalizeArabicTimetableText(slot.subject) || slot.subject}
                           </p>
+                          {slot.isSubstituteSlot && slot.assignedBy && (
+                            <p
+                              className={cn(
+                                'mt-0.5 text-[11px]',
+                                isExpanded ? 'text-white/85' : 'text-muted-foreground',
+                              )}
+                            >
+                              Substitute duty · Assigned by {slot.assignedBy}
+                            </p>
+                          )}
                         </div>
                         <ChevronDown
                           className={cn(
@@ -1864,15 +2007,74 @@ export function UsthadDashboard() {
                         />
                       </button>
 
+                      {isExpanded && !slot.isSubstituteSlot && availableSubstituteUsthads.length > 0 && (
+                        <div className="mt-2 rounded-2xl bg-card p-3.5 sm:p-4">
+                          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                            <div className="min-w-0">
+                              <p className="text-[11px] font-bold tracking-wider text-[#0077CC] uppercase dark:text-[#0095F6]">
+                                Substitute Usthad ({periodAttendanceDate})
+                              </p>
+                              <p className="mt-0.5 text-xs text-muted-foreground">
+                                {slot.substitutedToUsthad
+                                  ? `Assigned to ${slot.substitutedToUsthad.usthadName} — appears in their My Periods & 30s alarm.`
+                                  : 'Assign another Usthad for this period. They will get a notification, 30s alarm & attendance access.'}
+                              </p>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <select
+                                aria-label="Select Substitute Usthad"
+                                value={draftSubId}
+                                onChange={(e) =>
+                                  setSubstituteDraftBySlotKey((prev) => ({
+                                    ...prev,
+                                    [slotKey]: e.target.value,
+                                  }))
+                                }
+                                className="h-10 min-w-[180px] rounded-xl bg-background px-3 text-xs font-medium text-foreground outline-none ring-1 ring-border focus:ring-2 focus:ring-[#0095F6]"
+                              >
+                                {availableSubstituteUsthads.map((u) => (
+                                  <option key={u.id} value={u.id}>
+                                    {u.name}
+                                  </option>
+                                ))}
+                              </select>
+                              <Button
+                                type="button"
+                                size="sm"
+                                onClick={() => handleAssignSubstituteForMyPeriod(slot, draftSubId)}
+                                className="h-10 rounded-xl px-4 text-xs font-semibold"
+                              >
+                                {slot.substitutedToUsthad ? 'Update Substitute' : 'Assign Substitute'}
+                              </Button>
+                              {slot.substitutedToUsthad && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => handleCancelSubstituteForMyPeriod(slot)}
+                                  className="h-10 rounded-xl px-3.5 text-xs font-semibold"
+                                >
+                                  Cancel
+                                </Button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
                       {isExpanded && slotClassLeader ? (
                         <ClassLeaderAttendanceCard
                           key={`${slot.className}_p${slot.periodIndex}`}
                           leader={slotClassLeader}
                           leaderId={liveBaseUsthad.staffId}
-                          eyebrowLabel={`Class ${slot.className} · ${slot.periodLabel}`}
+                          eyebrowLabel={
+                            slot.isSubstituteSlot
+                              ? `Class ${slot.className} · ${slot.periodLabel} · Substitute`
+                              : `Class ${slot.className} · ${slot.periodLabel}`
+                          }
                           submittedByNameOverride={liveBaseUsthad.shortName}
                           highlightLeaderBadge={false}
-                          actorRoleLabel="Usthad"
+                          actorRoleLabel={slot.isSubstituteSlot ? 'Substitute Usthad' : 'Usthad'}
                           restrictedUsthad={liveBaseUsthad}
                           controlledDate={periodAttendanceDate}
                           onControlledDateChange={setPeriodAttendanceDate}

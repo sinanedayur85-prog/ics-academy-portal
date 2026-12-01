@@ -1646,6 +1646,92 @@ export function getUsthadScheduledPeriodsAcrossClasses(
   })
 }
 
+export interface UsthadEffectivePeriodSlot extends UsthadScheduledPeriodSlot {
+  isSubstituteSlot?: boolean
+  assignedBy?: string
+  substitutedToUsthad?: {
+    usthadId: string
+    usthadName: string
+    assignedBy: string
+  }
+}
+
+/**
+ * Returns an Usthad's effective teaching periods for a specific YYYY-MM-DD date:
+ * 1. All regular timetable periods (annotated with `substitutedToUsthad` if handed over to a substitute on `dateIso`).
+ * 2. Any temporary Substitute periods assigned to this Usthad on `dateIso` (marked `isSubstituteSlot: true`).
+ */
+export function getUsthadEffectivePeriodsForDate(
+  usthad: Pick<ClassUsthad, 'id' | 'staffId' | 'name' | 'shortName'>,
+  dateIso: string,
+  semester: 1 | 2 = CURRENT_SEMESTER,
+  periodSubmissionsMap?: Record<string, PeriodAttendanceSubmission>,
+): UsthadEffectivePeriodSlot[] {
+  const canonicalSelfId = getCanonicalUsthadId(usthad.id)
+  const submissions = periodSubmissionsMap ?? loadPeriodAttendanceSubmissions()
+  const baseSlots = getUsthadScheduledPeriodsAcrossClasses(usthad, semester)
+  const result: UsthadEffectivePeriodSlot[] = []
+  const seenKeys = new Set<string>()
+
+  for (const slot of baseSlots) {
+    const subKey = `${dateIso}__${slot.className}__${slot.periodIndex}`
+    const existingSub = submissions[subKey]
+    const subUsthad = existingSub?.sessionStatus === 'substituted' ? existingSub.substituteUsthad : undefined
+    const subCanonicalId = subUsthad?.usthadId ? getCanonicalUsthadId(subUsthad.usthadId) : ''
+    const handedOver = Boolean(subUsthad && subCanonicalId && subCanonicalId !== canonicalSelfId)
+
+    seenKeys.add(`${slot.className}__${slot.periodIndex}`)
+    result.push({
+      ...slot,
+      isSubstituteSlot: false,
+      ...(handedOver && subUsthad
+        ? {
+            substitutedToUsthad: {
+              usthadId: subCanonicalId,
+              usthadName: subUsthad.usthadName,
+              assignedBy: subUsthad.assignedBy,
+            },
+          }
+        : {}),
+    })
+  }
+
+  for (const sub of Object.values(submissions)) {
+    if (!sub || sub.date !== dateIso) continue
+    if (sub.sessionStatus !== 'substituted' || !sub.substituteUsthad?.usthadId) continue
+    const assignedCanonicalId = getCanonicalUsthadId(sub.substituteUsthad.usthadId)
+    if (!assignedCanonicalId || assignedCanonicalId !== canonicalSelfId) continue
+
+    const normClass = normalizeClassName(sub.className)
+    const dedupKey = `${normClass}__${sub.periodIndex}`
+    if (seenKeys.has(dedupKey)) continue
+    seenKeys.add(dedupKey)
+
+    const schedule = CLASS_SEMESTER_SCHEDULES[normClass]
+    const periodDef = schedule?.periods[sub.periodIndex - 1]
+    const slotDef = schedule
+      ? (semester === 1 ? schedule.semester1 : schedule.semester2)[sub.periodIndex - 1]
+      : undefined
+
+    result.push({
+      className: normClass,
+      periodIndex: sub.periodIndex,
+      periodLabel: sub.periodLabel || periodDef?.label || `Period ${sub.periodIndex}`,
+      time: sub.periodTime || periodDef?.time || '',
+      subject: sub.subject || slotDef?.subject || 'Scheduled Class',
+      teacher: sub.teacher || slotDef?.teacher || '',
+      isSubstituteSlot: true,
+      assignedBy: sub.substituteUsthad.assignedBy || 'Academy Staff',
+    })
+  }
+
+  return result.sort((a, b) => {
+    const diff = parseTimetableStartMinutes(a.time) - parseTimetableStartMinutes(b.time)
+    if (diff !== 0) return diff
+    return compareAcademyClassOrder(a.className, b.className)
+  })
+}
+
 export function getUsthadTeachingClasses(
   usthad: ClassUsthad,
   semester: 1 | 2 = CURRENT_SEMESTER,
@@ -2767,10 +2853,10 @@ export type PeriodAttendanceSubmission = {
   teacher: string
   submittedByLeaderId: string
   submittedByName: string
-  submittedByRole?: 'Class Leader' | 'Class Usthad' | 'Principal'
+  submittedByRole?: 'Class Leader' | 'Usthad' | 'Substitute Usthad' | 'Class Usthad' | 'Principal'
   submittedAt: string // ISO string
   lastEditedByName?: string
-  lastEditedByRole?: 'Class Leader' | 'Class Usthad' | 'Principal'
+  lastEditedByRole?: 'Class Leader' | 'Usthad' | 'Substitute Usthad' | 'Class Usthad' | 'Principal'
   lastEditedById?: string
   lastEditedAt?: string // ISO string
   editCount?: number
@@ -2966,6 +3052,31 @@ export function savePeriodAttendanceSubmissions(
       periodSubmissions: map,
       ...(notif ? { notification: notif } : {}),
     })
+
+    // Directly notify any newly assigned Substitute Usthad (works logged in & logged out via Phone Owner push)
+    for (const subItem of changedSubs) {
+      if (subItem.sessionStatus !== 'substituted' || !subItem.substituteUsthad?.usthadId) {
+        continue
+      }
+      const prevSub = prev[subItem.key]
+      const prevSubId = prevSub?.sessionStatus === 'substituted'
+        ? getCanonicalUsthadId(prevSub.substituteUsthad?.usthadId)
+        : ''
+      const nextSubId = getCanonicalUsthadId(subItem.substituteUsthad.usthadId)
+      if (!nextSubId || nextSubId === prevSubId) continue
+
+      const subHref = `#usthad-attendance?class=${encodeURIComponent(subItem.className)}&period=${subItem.periodIndex}`
+      const directSubNotif = createAndStoreCampusNotification({
+        type: 'period-attendance',
+        title: `Substitute Class · Class ${subItem.className} (${subItem.periodLabel})`,
+        message: `${subItem.subject} (${subItem.periodTime || 'Scheduled Period'}) on ${subItem.date} • Assigned by ${subItem.substituteUsthad.assignedBy || 'Usthad'}`,
+        targetRecipientId: nextSubId,
+        targetClass: subItem.className,
+        actorName: subItem.substituteUsthad.assignedBy || subItem.lastEditedByName || subItem.submittedByName,
+        href: subHref,
+      })
+      void pushCampusSyncToServer({ notification: directSubNotif })
+    }
   } catch {
     // Ignore storage errors
   }

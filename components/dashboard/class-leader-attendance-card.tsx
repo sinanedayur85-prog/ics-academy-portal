@@ -32,6 +32,7 @@ import {
   deletePeriodAttendanceSubmission,
   doesUsthadMatchTeacherName,
   getActiveSemester,
+  getCanonicalUsthadId,
   getClassLeadersForClass,
   getClassSemesterTimetable,
   isNonTeachingTimetableSlot,
@@ -105,7 +106,7 @@ type ClassLeaderAttendanceCardProps = {
   eyebrowLabel?: string
   submittedByNameOverride?: string
   highlightLeaderBadge?: boolean
-  actorRoleLabel?: 'Class Leader' | 'Usthad' | 'Class Usthad' | 'Principal'
+  actorRoleLabel?: 'Class Leader' | 'Usthad' | 'Substitute Usthad' | 'Class Usthad' | 'Principal'
   restrictedUsthad?: ClassUsthad
   controlledDate?: string
   onControlledDateChange?: (date: string) => void
@@ -206,10 +207,19 @@ export function ClassLeaderAttendanceCard({
   useEffect(() => {
     if (!restrictedUsthad) return
     const currentSlot = periods.find((p) => p.index === selectedPeriodIndex)
+    const currentSubKey = `${selectedDate}__${leader.className}__${selectedPeriodIndex}`
+    const currentSub = submissions[currentSubKey]
+    const isAssignedSubstituteForCurrent = Boolean(
+      currentSub?.sessionStatus === 'substituted' &&
+        currentSub.substituteUsthad?.usthadId &&
+        getCanonicalUsthadId(currentSub.substituteUsthad.usthadId) ===
+          getCanonicalUsthadId(restrictedUsthad.id),
+    )
     if (
       currentSlot &&
       !currentSlot.isNonTeaching &&
-      doesUsthadMatchTeacherName(restrictedUsthad, currentSlot.teacher)
+      (doesUsthadMatchTeacherName(restrictedUsthad, currentSlot.teacher) ||
+        isAssignedSubstituteForCurrent)
     ) {
       return
     }
@@ -220,7 +230,7 @@ export function ClassLeaderAttendanceCard({
       setInternalPeriodIndex(firstOwned.index)
       onControlledPeriodIndexChange?.(firstOwned.index)
     }
-  }, [leader.className, restrictedUsthad, periods])
+  }, [leader.className, restrictedUsthad, periods, selectedDate, selectedPeriodIndex, submissions, onControlledPeriodIndexChange])
 
   const activePeriod =
     periods.find((p) => p.index === selectedPeriodIndex) ?? periods[0]
@@ -231,14 +241,30 @@ export function ClassLeaderAttendanceCard({
     [periods],
   )
 
+  const currentSubmissionKey = `${selectedDate}__${leader.className}__${activePeriod.index}`
+  const existingSubmission = submissions[currentSubmissionKey]
+
+  const isAssignedSubstituteForActivePeriod = useMemo(() => {
+    if (!restrictedUsthad || !existingSubmission) return false
+    if (existingSubmission.sessionStatus !== 'substituted') return false
+    if (!existingSubmission.substituteUsthad?.usthadId) return false
+    return (
+      getCanonicalUsthadId(existingSubmission.substituteUsthad.usthadId) ===
+      getCanonicalUsthadId(restrictedUsthad.id)
+    )
+  }, [restrictedUsthad, existingSubmission])
+
   const isPeriodLockedForUsthad = useMemo(() => {
     if (isActivePeriodNonTeaching) return true
     if (!restrictedUsthad) return false
+    if (isAssignedSubstituteForActivePeriod) return false
     return !doesUsthadMatchTeacherName(restrictedUsthad, activePeriod.teacher)
-  }, [isActivePeriodNonTeaching, restrictedUsthad, activePeriod.teacher])
-
-  const currentSubmissionKey = `${selectedDate}__${leader.className}__${activePeriod.index}`
-  const existingSubmission = submissions[currentSubmissionKey]
+  }, [
+    isActivePeriodNonTeaching,
+    restrictedUsthad,
+    isAssignedSubstituteForActivePeriod,
+    activePeriod.teacher,
+  ])
 
   useEffect(() => {
     function syncAll() {
@@ -326,9 +352,11 @@ export function ClassLeaderAttendanceCard({
     if (draftSessionStatus === 'substituted') {
       const savedReason = existingSubmission.notHeldReason ?? NOT_HELD_REASONS[0]
       if (draftNotHeldReason !== savedReason) return true
-      const savedSubId = existingSubmission.substituteUsthad?.usthadId ?? ''
-      if ((selectedSubstituteUsthad?.id ?? '') !== savedSubId) return true
+      const savedSubId = getCanonicalUsthadId(existingSubmission.substituteUsthad?.usthadId ?? '')
+      if (getCanonicalUsthadId(selectedSubstituteUsthad?.id ?? '') !== savedSubId) return true
     }
+
+    if (Object.keys(existingSubmission.records ?? {}).length === 0) return true
 
     for (const student of classStudents) {
       const curStatus = draftRecords[student.id] ?? 'present'
@@ -503,7 +531,7 @@ export function ClassLeaderAttendanceCard({
     const actorDisplay = `${effectiveRoleLabel} • ${actorName} (${leaderId})`
     const isUpdatingExisting = Boolean(existingSubmission)
 
-    const persistedRole: 'Class Leader' | 'Class Usthad' | 'Principal' =
+    const persistedRole: 'Class Leader' | 'Substitute Usthad' | 'Class Usthad' | 'Principal' =
       effectiveRoleLabel === 'Usthad' ? 'Class Usthad' : effectiveRoleLabel
 
     const submission: PeriodAttendanceSubmission = {
@@ -559,7 +587,7 @@ export function ClassLeaderAttendanceCard({
     const nowIso = new Date().toISOString()
     const actorName = submittedByNameOverride ?? leader.name
     const isUpdatingExisting = Boolean(existingSubmission)
-    const persistedRole: 'Class Leader' | 'Class Usthad' | 'Principal' =
+    const persistedRole: 'Class Leader' | 'Substitute Usthad' | 'Class Usthad' | 'Principal' =
       effectiveRoleLabel === 'Usthad' ? 'Class Usthad' : effectiveRoleLabel
 
     const cleanReasons: Record<string, string> = {}
@@ -572,6 +600,10 @@ export function ClassLeaderAttendanceCard({
       }
     }
 
+    const keepSubstituteMeta =
+      existingSubmission?.sessionStatus === 'substituted' &&
+      Boolean(existingSubmission.substituteUsthad?.usthadId)
+
     const submission: PeriodAttendanceSubmission = {
       key: currentSubmissionKey,
       date: selectedDate,
@@ -580,7 +612,7 @@ export function ClassLeaderAttendanceCard({
       periodLabel: activePeriod.label,
       periodTime: activePeriod.time,
       subject: activePeriod.subject,
-      teacher: activePeriod.teacher,
+      teacher: keepSubstituteMeta ? existingSubmission!.teacher : activePeriod.teacher,
       submittedByLeaderId: existingSubmission?.submittedByLeaderId ?? leaderId,
       submittedByName: existingSubmission?.submittedByName ?? actorName,
       submittedByRole: existingSubmission?.submittedByRole ?? persistedRole,
@@ -596,7 +628,14 @@ export function ClassLeaderAttendanceCard({
         : { editCount: 0 }),
       records: { ...draftRecords },
       reasons: cleanReasons,
-      sessionStatus: 'conducted',
+      sessionStatus: keepSubstituteMeta ? 'substituted' : 'conducted',
+      ...(keepSubstituteMeta && existingSubmission?.substituteUsthad
+        ? {
+            substituteUsthad: existingSubmission.substituteUsthad,
+            notHeldReason: existingSubmission.notHeldReason,
+            markedNotHeldBy: existingSubmission.markedNotHeldBy,
+          }
+        : {}),
     }
 
     const updated = {
