@@ -186,7 +186,6 @@ export function LoginPortal({
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [invalidRoleId, setInvalidRoleId] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
-  const [setAsPrimaryOwner, setSetAsPrimaryOwner] = useState(false)
   const [primaryOwner, setPrimaryOwner] = useState<DeviceBoundIdentity | null>(() =>
     typeof window !== 'undefined' ? getPrimaryDeviceOwnerIdentity() : null,
   )
@@ -496,7 +495,8 @@ export function LoginPortal({
     const data = new FormData(event.currentTarget)
     const identifier = String(data.get('identifier') ?? '').trim()
     const password = String(data.get('password') ?? '').trim()
-    const forceOverwritePrimaryOwner = setAsPrimaryOwner
+    // Primary Phone Owner is only changed via the top Phone Owner card; normal logins never overwrite an existing owner
+    const forceOverwritePrimaryOwner = false
 
     // Strictly block Da'wa College IDs and logins inside the ICS English School portal
     if (portalScope === 'english-school') {
@@ -1074,26 +1074,6 @@ export function LoginPortal({
                               className="h-11 rounded-2xl bg-background dark:bg-black"
                             />
                           </div>
-
-                          {primaryOwner && (
-                            <div className="rounded-2xl bg-background/70 p-3.5 text-xs dark:bg-black/70">
-                              <p className="font-semibold text-foreground">
-                                Phone Notification Owner: {primaryOwner.actorName} ({primaryOwner.className})
-                              </p>
-                              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                                If a friend logs in temporarily on this phone, their notifications will NOT come after they log out.
-                              </p>
-                              <label className="mt-2.5 flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground">
-                                <input
-                                  type="checkbox"
-                                  checked={setAsPrimaryOwner}
-                                  onChange={(e) => setSetAsPrimaryOwner(e.target.checked)}
-                                  className="size-4 rounded accent-[#0095F6]"
-                                />
-                                <span>Set this new login ID as this phone&apos;s Primary Owner</span>
-                              </label>
-                            </div>
-                          )}
 
                           <Button
                             type="submit"
