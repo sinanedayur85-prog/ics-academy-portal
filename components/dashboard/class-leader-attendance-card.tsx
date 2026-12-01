@@ -111,6 +111,7 @@ type ClassLeaderAttendanceCardProps = {
   onControlledDateChange?: (date: string) => void
   controlledPeriodIndex?: number
   onControlledPeriodIndexChange?: (periodIndex: number) => void
+  inlineFocusedMode?: boolean
 }
 
 export function ClassLeaderAttendanceCard({
@@ -125,6 +126,7 @@ export function ClassLeaderAttendanceCard({
   onControlledDateChange,
   controlledPeriodIndex,
   onControlledPeriodIndexChange,
+  inlineFocusedMode = false,
 }: ClassLeaderAttendanceCardProps) {
   const [internalDate, setInternalDate] = useState<string>(getTodayDateString)
   const selectedDate = controlledDate ?? internalDate
@@ -637,28 +639,10 @@ export function ClassLeaderAttendanceCard({
     )
   }
 
-  return (
-    <Panel
-      id="class-attendance"
-      eyebrow={eyebrowLabel ?? (isStaffViewer ? leader.className : 'Daily Register')}
-      title="Period Attendance"
-      icon={UserCheck}
-      action={
-        <div className="flex flex-wrap items-center gap-2">
-          {periodStatusCountsForDate.notHeld > 0 && (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-red-500/15 px-3 py-1 text-xs font-semibold text-red-600 dark:text-red-400 tabular-nums">
-              <Ban className="size-3.5" aria-hidden="true" />
-              {periodStatusCountsForDate.notHeld} Not Held
-            </span>
-          )}
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#0095F6]/15 px-3 py-1 text-xs font-semibold text-[#0077CC] dark:text-[#0095F6] tabular-nums">
-            <UserCheck className="size-3.5" aria-hidden="true" />
-            {periodStatusCountsForDate.totalSubmitted}/{teachingPeriodsCount} Periods
-          </span>
-        </div>
-      }
-    >
-      <div className="flex flex-col gap-6">
+  const contentBody = (
+    <div className={cn('flex flex-col', inlineFocusedMode ? 'gap-3.5' : 'gap-6')}>
+      {!inlineFocusedMode && (
+        <>
         {/* Top Bar: Date Picker & Leader Info */}
         <div className="flex flex-col justify-between gap-4 rounded-2xl bg-muted/45 p-4 sm:flex-row sm:items-center">
           <div className="flex flex-col gap-1">
@@ -840,6 +824,8 @@ export function ClassLeaderAttendanceCard({
             })}
           </div>
         </div>
+        </>
+      )}
 
         {/* Non-Teaching Slot Informational View (No Attendance Required) */}
         {isActivePeriodNonTeaching ? (
@@ -932,26 +918,37 @@ export function ClassLeaderAttendanceCard({
         {/* Period Session Status Control Bar (Conducted vs Class Not Held) */}
         <div
           className={cn(
-            'flex flex-col gap-4 rounded-2xl p-4 transition-colors',
+            'flex flex-col rounded-2xl transition-colors',
+            inlineFocusedMode ? 'gap-3 p-3' : 'gap-4 p-4',
             isSessionNotHeld
               ? 'bg-red-500/10'
               : 'bg-muted/45',
             isPeriodLockedForUsthad && 'opacity-65',
           )}
         >
-          <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-center">
-            <div>
-              <p className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-                {activePeriod.label} Status
-              </p>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                Select{' '}
-                <strong className="text-red-600 dark:text-red-400">
-                  &ldquo;Class Not Held&rdquo;
-                </strong>{' '}
-                if this session did not take place.
-              </p>
-            </div>
+          <div className="flex flex-col justify-between gap-2.5 sm:flex-row sm:items-center">
+            {inlineFocusedMode ? (
+              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                <span className="font-semibold text-foreground">
+                  Class {leader.className} · {summaryCounts.total} Students
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="tabular-nums">{selectedDate}</span>
+              </div>
+            ) : (
+              <div>
+                <p className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+                  {activePeriod.label} Status
+                </p>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Select{' '}
+                  <strong className="text-red-600 dark:text-red-400">
+                    &ldquo;Class Not Held&rdquo;
+                  </strong>{' '}
+                  if this session did not take place.
+                </p>
+              </div>
+            )}
 
             <div
               role="radiogroup"
@@ -1074,6 +1071,53 @@ export function ClassLeaderAttendanceCard({
         </div>
 
         {/* Active Period Banner + Live Counters */}
+        {inlineFocusedMode ? (
+          <div className="flex flex-col gap-2.5">
+            <div className="grid grid-cols-4 gap-2 text-center">
+              <div className="rounded-xl bg-muted/50 px-2 py-2">
+                <p className="text-[11px] font-medium text-muted-foreground">Total</p>
+                <p className="mt-0.5 font-display text-base font-bold text-foreground tabular-nums">
+                  {summaryCounts.total}
+                </p>
+              </div>
+              <div className="rounded-xl bg-emerald-500/12 px-2 py-2">
+                <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">Present</p>
+                <p className="mt-0.5 font-display text-base font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                  {isSessionNotHeld ? '—' : summaryCounts.present}
+                </p>
+              </div>
+              <div className="rounded-xl bg-red-500/12 px-2 py-2">
+                <p className="text-[11px] font-medium text-red-600 dark:text-red-400">Absent</p>
+                <p className="mt-0.5 font-display text-base font-bold text-red-600 dark:text-red-400 tabular-nums">
+                  {isSessionNotHeld ? '—' : summaryCounts.absent}
+                </p>
+              </div>
+              <div className="rounded-xl bg-amber-500/12 px-2 py-2">
+                <p className="text-[11px] font-medium text-amber-600 dark:text-amber-400">Leave</p>
+                <p className="mt-0.5 font-display text-base font-bold text-amber-600 dark:text-amber-400 tabular-nums">
+                  {isSessionNotHeld ? '—' : summaryCounts.leave}
+                </p>
+              </div>
+            </div>
+            {existingSubmission ? (
+              <p
+                className={cn(
+                  'text-xs tabular-nums',
+                  existingSubmission.sessionStatus === 'not-held'
+                    ? 'font-medium text-red-600 dark:text-red-400'
+                    : 'text-emerald-600 dark:text-emerald-400',
+                )}
+              >
+                {existingSubmission.sessionStatus === 'not-held'
+                  ? `Marked Not Held by ${existingSubmission.markedNotHeldBy ?? existingSubmission.submittedByName} · ${existingSubmission.notHeldReason ?? NOT_HELD_REASONS[0]}`
+                  : `Saved by ${existingSubmission.submittedByName} · ${new Date(existingSubmission.submittedAt).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}`}
+              </p>
+            ) : null}
+          </div>
+        ) : (
         <div className="grid gap-4 rounded-2xl bg-muted/45 p-4 xl:grid-cols-[1.2fr_1fr] xl:items-center">
           <div className="flex flex-col gap-1">
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
@@ -1185,6 +1229,7 @@ export function ClassLeaderAttendanceCard({
             </div>
           </div>
         </div>
+        )}
 
         {/* Search & Bulk Actions */}
         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
@@ -1578,8 +1623,6 @@ export function ClassLeaderAttendanceCard({
         </div>
           </>
         )}
-      </div>
-
       <ParentReportModal
         student={reportStudent}
         onClose={() => setReportStudent(null)}
@@ -1597,6 +1640,39 @@ export function ClassLeaderAttendanceCard({
             : undefined
         }
       />
+    </div>
+  )
+
+  if (inlineFocusedMode) {
+    return (
+      <div className="mt-2 rounded-2xl border border-[#0095F6]/25 bg-card p-3.5 shadow-xs sm:p-4">
+        {contentBody}
+      </div>
+    )
+  }
+
+  return (
+    <Panel
+      id="class-attendance"
+      eyebrow={eyebrowLabel ?? (isStaffViewer ? leader.className : 'Daily Register')}
+      title="Period Attendance"
+      icon={UserCheck}
+      action={
+        <div className="flex flex-wrap items-center gap-2">
+          {periodStatusCountsForDate.notHeld > 0 && (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-red-500/15 px-3 py-1 text-xs font-semibold text-red-600 dark:text-red-400 tabular-nums">
+              <Ban className="size-3.5" aria-hidden="true" />
+              {periodStatusCountsForDate.notHeld} Not Held
+            </span>
+          )}
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#0095F6]/15 px-3 py-1 text-xs font-semibold text-[#0077CC] dark:text-[#0095F6] tabular-nums">
+            <UserCheck className="size-3.5" aria-hidden="true" />
+            {periodStatusCountsForDate.totalSubmitted}/{teachingPeriodsCount} Periods
+          </span>
+        </div>
+      }
+    >
+      {contentBody}
     </Panel>
   )
 }

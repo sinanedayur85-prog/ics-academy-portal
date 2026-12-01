@@ -17,6 +17,7 @@ import {
   uploadBytes,
 } from 'firebase/storage'
 import {
+  Ban,
   BookMarked,
   BookOpen,
   CalendarCheck,
@@ -25,6 +26,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ClipboardList,
+  Clock,
   CloudUpload,
   Coffee,
   Download,
@@ -85,6 +87,7 @@ import {
   leaveReasons,
   loadAttendanceOverrides,
   loadCustomNotices,
+  loadPeriodAttendanceSubmissions,
   normalizeArabicTimetableText,
   notices as defaultNotices,
   parseMonthId,
@@ -99,6 +102,7 @@ import {
   type ClassUsthad,
   type Notice,
   type OfficialHolidayMeta,
+  type PeriodAttendanceSubmission,
   type Student,
 } from '@/components/dashboard/data'
 import { LeavePermissionControls } from '@/components/dashboard/leave-permission-controls'
@@ -135,6 +139,7 @@ import {
 } from '@/components/dashboard/timetable-pdf'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
   auth,
@@ -312,6 +317,15 @@ export function UsthadDashboard() {
   const [mobileRosterSubTab, setMobileRosterSubTab] = useState<'students' | 'academic-hub'>(
     'students',
   )
+  const [attendanceSubTab, setAttendanceSubTab] = useState<'periods' | 'monthly'>('periods')
+  const [expandedPeriodKey, setExpandedPeriodKey] = useState<string | null>(null)
+  const [periodAttendanceDate, setPeriodAttendanceDate] = useState<string>(() => {
+    const now = new Date()
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+  })
+  const [periodSubmissionsMap, setPeriodSubmissionsMap] = useState<
+    Record<string, PeriodAttendanceSubmission>
+  >(() => loadPeriodAttendanceSubmissions())
   const [librarySubTab, setLibrarySubTab] = useState<
     'library' | 'digital-library' | 'timetable' | 'exam-results'
   >('library')
@@ -341,7 +355,10 @@ export function UsthadDashboard() {
         setMobileRosterSubTab('academic-hub')
       } else if (hash === 'usthad-attendance' || hash === 'class-attendance' || hash === 'attendance') {
         setMobileTab('attendance')
-        scrollTargetId = 'usthad-attendance'
+        if (hash === 'class-attendance') {
+          setAttendanceSubTab('periods')
+        }
+        scrollTargetId = 'usthad-attendance-top'
       } else if (hash === 'usthad-leave' || hash === 'leave') {
         setMobileTab('leave')
         scrollTargetId = 'usthad-leave'
@@ -504,10 +521,14 @@ export function UsthadDashboard() {
   const [noticeTitle, setNoticeTitle] = useState('')
 
   useEffect(() => {
-    const syncAttendance = () => setAttendanceOverrides(loadAttendanceOverrides())
+    const syncAttendance = () => {
+      setAttendanceOverrides(loadAttendanceOverrides())
+      setPeriodSubmissionsMap(loadPeriodAttendanceSubmissions())
+    }
     const syncNotices = () => setCustomNotices(loadCustomNotices())
     const syncAll = () => {
       setAttendanceOverrides(loadAttendanceOverrides())
+      setPeriodSubmissionsMap(loadPeriodAttendanceSubmissions())
       setCustomNotices(loadCustomNotices())
     }
     window.addEventListener('ics-attendance-updated', syncAttendance)
@@ -1571,9 +1592,10 @@ export function UsthadDashboard() {
                         <td className="py-3 pl-3 text-right whitespace-nowrap">
                           <div className="inline-flex items-center justify-end gap-1.5">
                             <a
-                              href="#usthad-attendance"
+                              href="#usthad-attendance-top"
                               onClick={() => {
                                 setSelectedStudentId(st.id)
+                                setAttendanceSubTab('monthly')
                                 setMobileTab('attendance')
                               }}
                               className="inline-flex h-8 items-center rounded-full bg-muted/70 px-3 text-xs font-medium text-foreground transition-all hover:bg-muted active:scale-[0.98] whitespace-nowrap shrink-0"
@@ -1611,13 +1633,232 @@ export function UsthadDashboard() {
         </Panel>
         </div>
 
-        {/* 2. ATTENDANCE STATUS & MONTHLY ATTENDANCE EDITOR */}
+        {/* 2. ATTENDANCE — TWO QUICK-SWITCH TOP ICONS (MY PERIODS vs MONTHLY ATTENDANCE) */}
         <div
+          id="usthad-attendance-top"
           className={cn(
-            'flex flex-col gap-5 sm:gap-6',
+            'flex flex-col gap-4 sm:gap-5',
             mobileTab === 'attendance' ? 'flex' : 'hidden lg:flex',
           )}
         >
+        <div
+          role="tablist"
+          aria-label="Attendance views"
+          className="grid grid-cols-2 gap-1.5 rounded-2xl bg-card p-1.5"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={attendanceSubTab === 'periods'}
+            onClick={() => setAttendanceSubTab('periods')}
+            className={cn(
+              'flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-xs font-semibold transition-all active:scale-[0.98] whitespace-nowrap',
+              attendanceSubTab === 'periods'
+                ? 'bg-[#0095F6] text-white shadow-xs'
+                : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
+            )}
+          >
+            <UserCheck className="size-4 shrink-0" aria-hidden="true" />
+            <span>My Periods ({allScheduledPeriods.length})</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={attendanceSubTab === 'monthly'}
+            onClick={() => setAttendanceSubTab('monthly')}
+            className={cn(
+              'flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-xs font-semibold transition-all active:scale-[0.98] whitespace-nowrap',
+              attendanceSubTab === 'monthly'
+                ? 'bg-[#0095F6] text-white shadow-xs'
+                : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
+            )}
+          >
+            <CalendarCheck className="size-4 shrink-0" aria-hidden="true" />
+            <span>Monthly Attendance</span>
+          </button>
+        </div>
+
+        {/* 2A. MY SCHEDULED TEACHING PERIODS — TAP ANY SUBJECT TO OPEN CLASS ATTENDANCE DIRECTLY BELOW */}
+        {attendanceSubTab === 'periods' && (
+          allScheduledPeriods.length > 0 ? (
+            <div className="rounded-2xl bg-[#0095F6]/10 p-3.5 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-[11px] font-bold tracking-wider text-[#0077CC] uppercase dark:text-[#0095F6]">
+                    My Periods
+                  </p>
+                  <h3 className="mt-0.5 font-display text-base font-bold text-foreground sm:text-lg">
+                    Teaching Periods ({allScheduledPeriods.length})
+                  </h3>
+                </div>
+                <div className="flex items-center gap-2">
+                  <label htmlFor="usthad-periods-date" className="sr-only">
+                    Attendance Date
+                  </label>
+                  <Input
+                    id="usthad-periods-date"
+                    type="date"
+                    value={periodAttendanceDate}
+                    onChange={(e) => {
+                      if (e.target.value) setPeriodAttendanceDate(e.target.value)
+                    }}
+                    className="h-10 w-40 rounded-full bg-card text-xs font-semibold tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div className="mt-3.5 flex flex-col gap-2.5">
+                {allScheduledPeriods.map((slot) => {
+                  const slotKey = `${slot.className}_p${slot.periodIndex}`
+                  const isExpanded = expandedPeriodKey === slotKey
+                  const submissionKey = `${periodAttendanceDate}__${slot.className}__${slot.periodIndex}`
+                  const slotSub = periodSubmissionsMap[submissionKey]
+                  const slotStatus = slotSub
+                    ? slotSub.sessionStatus === 'not-held'
+                      ? 'not-held'
+                      : 'submitted'
+                    : 'pending'
+                  const slotClassLeader = students.find((s) => s.className === slot.className)
+                  const isArabicSubject = /[\u0600-\u06FF]/.test(slot.subject)
+
+                  return (
+                    <div key={slotKey} className="flex flex-col">
+                      <button
+                        type="button"
+                        aria-expanded={isExpanded}
+                        onClick={() => {
+                          const willOpen = !isExpanded
+                          setExpandedPeriodKey(willOpen ? slotKey : null)
+                          setActiveClassName(slot.className)
+                          setSelectedAttendancePeriodIndex(slot.periodIndex)
+                          if (slotClassLeader) {
+                            setSelectedStudentId(slotClassLeader.id)
+                            setLeaveStudentId(slotClassLeader.id)
+                          }
+                        }}
+                        className={cn(
+                          'flex min-h-[64px] w-full items-center justify-between gap-3 rounded-2xl px-4 py-3.5 text-left transition-all active:scale-[0.99]',
+                          isExpanded
+                            ? 'bg-[#0095F6] text-white shadow-sm'
+                            : 'bg-card text-foreground hover:bg-muted/70',
+                        )}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                            <span
+                              className={cn(
+                                'font-mono font-bold tracking-tight uppercase',
+                                isExpanded ? 'text-white' : 'text-[#0077CC] dark:text-[#0095F6]',
+                              )}
+                            >
+                              Class {slot.className} · {slot.periodLabel}
+                            </span>
+                            <span aria-hidden="true" className={isExpanded ? 'text-white/60' : 'text-muted-foreground/60'}>
+                              ·
+                            </span>
+                            <span
+                              className={cn(
+                                'font-mono text-[11px] font-medium tabular-nums',
+                                isExpanded ? 'text-white/90' : 'text-muted-foreground',
+                              )}
+                            >
+                              {slot.time}
+                            </span>
+                            <span aria-hidden="true" className={isExpanded ? 'text-white/60' : 'text-muted-foreground/60'}>
+                              ·
+                            </span>
+                            {slotStatus === 'submitted' ? (
+                              <span
+                                className={cn(
+                                  'inline-flex items-center gap-1 text-[11px] font-semibold',
+                                  isExpanded ? 'text-white' : 'text-emerald-600 dark:text-emerald-400',
+                                )}
+                              >
+                                <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
+                                Marked
+                              </span>
+                            ) : slotStatus === 'not-held' ? (
+                              <span
+                                className={cn(
+                                  'inline-flex items-center gap-1 text-[11px] font-semibold',
+                                  isExpanded ? 'text-white' : 'text-red-600 dark:text-red-400',
+                                )}
+                              >
+                                <Ban className="size-3.5 shrink-0" aria-hidden="true" />
+                                Not Held
+                              </span>
+                            ) : (
+                              <span
+                                className={cn(
+                                  'inline-flex items-center gap-1 text-[11px] font-medium',
+                                  isExpanded ? 'text-white/85' : 'text-amber-600 dark:text-amber-400',
+                                )}
+                              >
+                                <Clock className="size-3 shrink-0" aria-hidden="true" />
+                                Pending
+                              </span>
+                            )}
+                          </div>
+                          <p
+                            dir={isArabicSubject ? 'rtl' : 'ltr'}
+                            className={cn(
+                              'mt-1 line-clamp-1 text-left font-bold',
+                              isArabicSubject ? 'font-arabic text-base' : 'text-sm',
+                            )}
+                          >
+                            {normalizeArabicTimetableText(slot.subject) || slot.subject}
+                          </p>
+                        </div>
+                        <ChevronDown
+                          className={cn(
+                            'size-5 shrink-0 transition-transform duration-150',
+                            isExpanded ? 'rotate-180 text-white' : 'text-muted-foreground',
+                          )}
+                          aria-hidden="true"
+                        />
+                      </button>
+
+                      {isExpanded && slotClassLeader ? (
+                        <ClassLeaderAttendanceCard
+                          key={`${slot.className}_p${slot.periodIndex}`}
+                          leader={slotClassLeader}
+                          leaderId={liveBaseUsthad.staffId}
+                          eyebrowLabel={`Class ${slot.className} · ${slot.periodLabel}`}
+                          submittedByNameOverride={liveBaseUsthad.shortName}
+                          highlightLeaderBadge={false}
+                          actorRoleLabel="Usthad"
+                          restrictedUsthad={liveBaseUsthad}
+                          controlledDate={periodAttendanceDate}
+                          onControlledDateChange={setPeriodAttendanceDate}
+                          controlledPeriodIndex={slot.periodIndex}
+                          onControlledPeriodIndexChange={setSelectedAttendancePeriodIndex}
+                          inlineFocusedMode
+                        />
+                      ) : null}
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          ) : classStudents[0] ? (
+            <ClassLeaderAttendanceCard
+              leader={classStudents[0]}
+              leaderId={liveBaseUsthad.staffId}
+              eyebrowLabel={`${usthad.fullClassLabel} · Period Attendance`}
+              submittedByNameOverride={liveBaseUsthad.shortName}
+              highlightLeaderBadge={false}
+              actorRoleLabel="Usthad"
+              restrictedUsthad={liveBaseUsthad}
+              controlledDate={periodAttendanceDate}
+              onControlledDateChange={setPeriodAttendanceDate}
+              controlledPeriodIndex={selectedAttendancePeriodIndex}
+              onControlledPeriodIndexChange={setSelectedAttendancePeriodIndex}
+            />
+          ) : null
+        )}
+
+        {/* 2B. MONTHLY ATTENDANCE EDITOR */}
+        {attendanceSubTab === 'monthly' && (
         <Panel
           id="usthad-attendance"
           eyebrow={usthad.fullClassLabel}
@@ -2037,87 +2278,7 @@ export function UsthadDashboard() {
             </div>
           ) : null}
         </Panel>
-
-        {/* 2B. MY SCHEDULED TEACHING PERIODS ACROSS ALL CLASSES + PERIOD-SPECIFIC ATTENDANCE CONTROL */}
-        {allScheduledPeriods.length > 0 && (
-          <div className="rounded-2xl bg-[#0095F6]/10 p-4 sm:p-5">
-            <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
-              <div>
-                <p className="text-[11px] font-bold tracking-wider text-[#0077CC] uppercase dark:text-[#0095F6]">
-                  My Periods
-                </p>
-                <h3 className="mt-0.5 font-display text-base font-bold text-foreground sm:text-lg">
-                  Teaching Periods ({allScheduledPeriods.length})
-                </h3>
-              </div>
-            </div>
-
-            <div className="mt-3.5 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-              {allScheduledPeriods.map((slot) => {
-                const isSelectedSlot =
-                  activeClassName === slot.className &&
-                  selectedAttendancePeriodIndex === slot.periodIndex
-                return (
-                  <button
-                    key={`${slot.className}_p${slot.periodIndex}`}
-                    type="button"
-                    onClick={() => {
-                      setActiveClassName(slot.className)
-                      setSelectedAttendancePeriodIndex(slot.periodIndex)
-                      const firstSt = students.find((s) => s.className === slot.className)
-                      if (firstSt) {
-                        setSelectedStudentId(firstSt.id)
-                        setLeaveStudentId(firstSt.id)
-                      }
-                    }}
-                    className={cn(
-                      'flex flex-col items-start justify-between gap-1.5 rounded-2xl p-3.5 text-left transition-all active:scale-[0.98]',
-                      isSelectedSlot
-                        ? 'bg-[#0095F6] text-white shadow-sm'
-                        : 'bg-card text-foreground hover:bg-muted/70',
-                    )}
-                  >
-                    <div className="flex w-full items-center justify-between gap-2">
-                      <span
-                        className={cn(
-                          'rounded-full px-2.5 py-0.5 font-mono text-[11px] font-bold uppercase',
-                          isSelectedSlot
-                            ? 'bg-white/20 text-white'
-                            : 'bg-[#0095F6]/15 text-[#0077CC] dark:text-[#0095F6]',
-                        )}
-                      >
-                        Class {slot.className} · {slot.periodLabel}
-                      </span>
-                      <span
-                        className={cn(
-                          'font-mono text-[10px] font-semibold tabular-nums',
-                          isSelectedSlot ? 'text-white/85' : 'text-muted-foreground',
-                        )}
-                      >
-                        {slot.time}
-                      </span>
-                    </div>
-                    <p className="line-clamp-1 text-xs font-bold">{slot.subject}</p>
-                  </button>
-                )
-              })}
-            </div>
-          </div>
         )}
-
-        {classStudents[0] ? (
-          <ClassLeaderAttendanceCard
-            leader={classStudents[0]}
-            leaderId={usthad.staffId}
-            eyebrowLabel={`${usthad.fullClassLabel} · Period Attendance`}
-            submittedByNameOverride={usthad.shortName}
-            highlightLeaderBadge={false}
-            actorRoleLabel="Usthad"
-            restrictedUsthad={baseUsthad}
-            controlledPeriodIndex={selectedAttendancePeriodIndex}
-            onControlledPeriodIndexChange={setSelectedAttendancePeriodIndex}
-          />
-        ) : null}
         </div>
 
         {/* 3. LEAVE REGISTER & LIVE ON-LEAVE MONITOR */}
@@ -3256,10 +3417,12 @@ export function UsthadDashboard() {
                               )}
                             </div>
                             <a
-                              href="#usthad-attendance"
+                              href="#usthad-attendance-top"
                               onClick={() => {
                                 setActiveClassName(slot.className)
                                 setSelectedAttendancePeriodIndex(slot.periodIndex)
+                                setAttendanceSubTab('periods')
+                                setExpandedPeriodKey(`${slot.className}_p${slot.periodIndex}`)
                                 const firstSt = students.find((s) => s.className === slot.className)
                                 if (firstSt) {
                                   setSelectedStudentId(firstSt.id)
