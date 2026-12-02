@@ -292,11 +292,10 @@ export function UsthadDashboard() {
     [liveBaseUsthad, configVersion],
   )
 
-  const isAnyClassUsthadOrPrincipal =
-    assignedClassUsthadBatches.length > 0 || Boolean(liveBaseUsthad.isPrincipalRole)
-
-  const canManageLeaveForActiveClass =
-    isAssignedClassUsthadForActiveClass || Boolean(liveBaseUsthad.isPrincipalRole)
+  // Inside Usthad Portal, Leave Register, Return Entry & Student Leave Permission are strictly
+  // available ONLY when viewing a starred (★) class where this Usthad is the assigned Class Usthad.
+  // Non-starred classes are Subject Usthad mode (Principal manages all 11 classes in Principal Command Center).
+  const canManageLeaveForActiveClass = isAssignedClassUsthadForActiveClass
 
   const isStaffSecretary = useMemo(() => {
     void configVersion
@@ -335,6 +334,13 @@ export function UsthadDashboard() {
   const [mobileTab, setMobileTab] = useState<
     'roster' | 'attendance' | 'leave' | 'chat' | 'notices' | 'library'
   >('roster')
+
+  useEffect(() => {
+    if (!canManageLeaveForActiveClass && mobileTab === 'leave') {
+      setMobileTab('roster')
+    }
+  }, [canManageLeaveForActiveClass, mobileTab])
+
   const [mobileRosterSubTab, setMobileRosterSubTab] = useState<'students' | 'academic-hub'>(
     'students',
   )
@@ -508,7 +514,13 @@ export function UsthadDashboard() {
         }
         scrollTargetId = 'usthad-attendance-top'
       } else if (hash === 'usthad-leave' || hash === 'leave') {
-        if (!isAnyClassUsthadOrPrincipal) return
+        const liveBatches = getAssignedClassesForUsthad(baseUsthad)
+        if (liveBatches.length === 0) return
+        setActiveClassName((currentCls) =>
+          isUsthadAssignedClassUsthadOfBatch(baseUsthad, currentCls)
+            ? currentCls
+            : liveBatches[0],
+        )
         setMobileTab('leave')
         scrollTargetId = 'usthad-leave'
       } else if (hash === 'campus-chat') {
@@ -955,9 +967,10 @@ export function UsthadDashboard() {
     detailsText: string,
     overrideDateTime?: { dateString: string; timeString: string },
   ) {
-    const canManageTargetStudent =
-      Boolean(liveBaseUsthad.isPrincipalRole) ||
-      isUsthadAssignedClassUsthadOfBatch(liveBaseUsthad, targetStudent.className)
+    const canManageTargetStudent = isUsthadAssignedClassUsthadOfBatch(
+      liveBaseUsthad,
+      targetStudent.className,
+    )
     if (!canManageTargetStudent) return
 
     const safeStudentId = sanitizeId(targetStudent.id)
@@ -1050,11 +1063,9 @@ export function UsthadDashboard() {
 
   async function handleDeleteLeaveLog(entry: SavedLeaveEntry) {
     const targetStudentClass = students.find((s) => s.id === entry.studentId)?.className
-    const canManageTarget =
-      Boolean(liveBaseUsthad.isPrincipalRole) ||
-      (targetStudentClass
-        ? isUsthadAssignedClassUsthadOfBatch(liveBaseUsthad, targetStudentClass)
-        : isAssignedClassUsthadForActiveClass)
+    const canManageTarget = targetStudentClass
+      ? isUsthadAssignedClassUsthadOfBatch(liveBaseUsthad, targetStudentClass)
+      : isAssignedClassUsthadForActiveClass
     if (!canManageTarget) return
 
     const existing = loadStudentLeaveEntriesFromStorage(entry.studentId)
@@ -1326,7 +1337,7 @@ export function UsthadDashboard() {
             Usthad Portal
           </p>
           {usthadNavItems
-            .filter((item) => isAnyClassUsthadOrPrincipal || item.href !== '#usthad-leave')
+            .filter((item) => canManageLeaveForActiveClass || item.href !== '#usthad-leave')
             .map((item) => (
               <a
                 key={item.href}
@@ -1485,7 +1496,7 @@ export function UsthadDashboard() {
                   My Classes ({allTeachingClasses.length}):
                 </span>
                 {allTeachingClasses.map((batch) => {
-                  const isOwnClass = isUsthadAssignedClassUsthadOfBatch(baseUsthad, batch)
+                  const isOwnClass = isUsthadAssignedClassUsthadOfBatch(liveBaseUsthad, batch)
                   return (
                     <button
                       key={batch}
@@ -2585,8 +2596,8 @@ export function UsthadDashboard() {
         )}
         </div>
 
-        {/* 3. LEAVE REGISTER & LIVE ON-LEAVE MONITOR (Strictly Class Usthads & Principal) */}
-        {isAnyClassUsthadOrPrincipal ? (
+        {/* 3. LEAVE REGISTER & LIVE ON-LEAVE MONITOR (Strictly Starred Class Usthad Classes Only) */}
+        {canManageLeaveForActiveClass ? (
         <div className={cn(mobileTab === 'leave' ? 'block' : 'hidden lg:block')}>
         <Panel
           id="usthad-leave"
@@ -3977,14 +3988,14 @@ export function UsthadDashboard() {
         <div
           className={cn(
             'mx-auto grid h-[60px] max-w-xl items-center px-1',
-            isAnyClassUsthadOrPrincipal ? 'grid-cols-6' : 'grid-cols-5',
+            canManageLeaveForActiveClass ? 'grid-cols-6' : 'grid-cols-5',
           )}
         >
           {(
             [
               { id: 'roster', label: 'Students', icon: Users, badge: 0 },
               { id: 'attendance', label: 'Attend', icon: CalendarCheck, badge: 0 },
-              ...(isAnyClassUsthadOrPrincipal
+              ...(canManageLeaveForActiveClass
                 ? [
                     {
                       id: 'leave' as const,
