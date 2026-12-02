@@ -15,6 +15,7 @@ import {
   CalendarDays,
   Check,
   CheckCircle2,
+  ChevronDown,
   ClipboardCheck,
   Clock,
   Crown,
@@ -29,6 +30,7 @@ import {
   LogOut,
   Megaphone,
   MessageCircle,
+  Pencil,
   Pin,
   Plus,
   Printer,
@@ -43,6 +45,7 @@ import {
   UserMinus,
   UserX,
   Users,
+  X,
 } from 'lucide-react'
 import {
   User,
@@ -636,6 +639,12 @@ export function PrincipalDashboard() {
   }, [ttEditClass, configVersion])
 
   const [dailyPdfBusy, setDailyPdfBusy] = useState(false)
+  const [monitorView, setMonitorView] = useState<'classes' | 'attendance' | 'unheld'>('classes')
+  const [showPeriodOverrideForm, setShowPeriodOverrideForm] = useState(false)
+  const [expandedUsthadId, setExpandedUsthadId] = useState<string | null>(null)
+  const [usthadToolPanel, setUsthadToolPanel] = useState<null | 'assign' | 'edit'>(null)
+  const [showLeaderEditor, setShowLeaderEditor] = useState(false)
+  const [studentToolPanel, setStudentToolPanel] = useState<null | 'add' | 'monthly' | 'leave'>(null)
   const [confirmRestoreDialog, setConfirmRestoreDialog] = useState<{
     title: string
     description: string
@@ -1089,6 +1098,7 @@ export function PrincipalDashboard() {
       setSessionActionToast(
         `${targetRow.className} • ${targetCell.label} (${targetCell.subject}) marked as "Class Not Held". Student attendance is locked.`,
       )
+      setShowPeriodOverrideForm(false)
       window.setTimeout(() => setSessionActionToast(null), 5000)
       return
     }
@@ -1150,6 +1160,7 @@ export function PrincipalDashboard() {
       setSessionActionToast(
         `Assigned ${subUsthad.name} as Substitute Usthad for ${targetRow.className} • ${targetCell.label}. Attendance unlocked.`,
       )
+      setShowPeriodOverrideForm(false)
       window.setTimeout(() => setSessionActionToast(null), 5000)
       return
     }
@@ -1301,6 +1312,7 @@ export function PrincipalDashboard() {
     setAttendanceSavedToast(
       `Updated ${selectedMonthRecord.month} ${selectedMonthRecord.year} attendance for ${selectedStudent.name} (${selectedStudent.className}).`,
     )
+    setStudentToolPanel(null)
     window.setTimeout(() => setAttendanceSavedToast(null), 4000)
   }
 
@@ -1400,6 +1412,7 @@ export function PrincipalDashboard() {
     })
     setLeaveDetails('')
     resetPrincipalLeaveDateTimeToLive()
+    setStudentToolPanel(null)
   }
 
   function getResolvedTargetClasses(): string[] | undefined {
@@ -1831,58 +1844,50 @@ export function PrincipalDashboard() {
 
         <main
           className={cn(
-            'mx-auto flex max-w-7xl flex-col lg:gap-6 lg:px-8 lg:py-10',
+            'mx-auto flex w-full min-w-0 max-w-7xl flex-col lg:gap-6 lg:px-8 lg:py-8',
             activeTab === 'chat'
               ? 'max-lg:flex-1 max-lg:min-h-0 max-lg:w-full max-lg:max-w-none max-lg:gap-0 max-lg:p-0 max-lg:overflow-hidden'
-              : 'gap-5 px-3.5 py-5 sm:gap-6 sm:px-5 sm:py-7 md:px-8 md:py-10',
+              : 'gap-4 px-3.5 py-4 sm:gap-5 sm:px-5 sm:py-6 md:px-8 md:py-8',
           )}
         >
-        {/* Executive Banner & 6 Live Campus Telemetry KPIs — Shown on Monitor Tab on Phone/Tablet, Always Shown on Desktop */}
+        {/* Compact Executive Header & Tap-to-Jump KPIs */}
         <section
           className={cn(
-            'relative overflow-hidden rounded-2xl bg-card p-5 sm:p-6',
+            'relative w-full min-w-0 overflow-hidden rounded-2xl bg-card p-4 sm:p-5',
             activeTab === 'chat'
               ? 'hidden'
               : activeTab !== 'monitor' && 'hidden lg:block',
           )}
         >
-          <div className="flex flex-col justify-between gap-4 border-b border-border/40 pb-5 lg:flex-row lg:items-center">
-            <div className="flex flex-col gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#0095F6]/15 px-3 py-0.5 text-[11px] font-bold tracking-wider text-[#0077CC] uppercase dark:text-[#0095F6]">
-                  <Award className="size-3.5" aria-hidden="true" />
-                  Principal
-                </span>
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-500/15 px-3 py-0.5 text-[11px] font-bold tracking-wider text-indigo-600 uppercase dark:text-indigo-400">
-                  <GraduationCap className="size-3.5" aria-hidden="true" />
-                  {principal.assignedClassesLabel} ({principal.usthadStaffId})
-                </span>
-                <span className="text-xs font-medium text-muted-foreground tabular-nums">
-                  {selectedDate}
-                </span>
-              </div>
-              <div className="flex items-center gap-3.5">
-                {principal.avatarUrl && (
-                  <ProfileInitialsAvatar
-                    name={principal.name}
-                    avatarUrl={principal.avatarUrl}
-                    className="size-14 sm:size-16 shadow-md"
-                  />
-                )}
-                <div>
-                  <h1 className="font-display text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
-                    {principal.name}
-                  </h1>
-                  <p className="text-xs text-muted-foreground sm:text-sm">
-                    ICS Academy Manhappatta
-                  </p>
+          <div className="flex flex-col justify-between gap-3 border-b border-border/40 pb-4 lg:flex-row lg:items-center">
+            <div className="flex min-w-0 items-center gap-3">
+              {principal.avatarUrl && (
+                <ProfileInitialsAvatar
+                  name={principal.name}
+                  avatarUrl={principal.avatarUrl}
+                  className="size-12 shrink-0 sm:size-14 shadow-sm"
+                />
+              )}
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#0095F6]/15 px-2.5 py-0.5 text-[10px] font-bold tracking-wider text-[#0077CC] uppercase dark:text-[#0095F6]">
+                    <Award className="size-3" aria-hidden="true" />
+                    Principal
+                  </span>
+                  <span className="text-[11px] font-medium text-muted-foreground tabular-nums">
+                    {principal.assignedClassesLabel}
+                  </span>
                 </div>
+                <h1 className="mt-0.5 truncate font-display text-lg font-bold tracking-tight text-foreground sm:text-2xl">
+                  {principal.name}
+                </h1>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="flex h-9 items-center gap-2 rounded-full bg-muted/70 px-3.5">
-                <CalendarClock className="size-3.5 text-[#0095F6]" aria-hidden="true" />
+            {/* Compact Icon Quick Actions */}
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+              <div className="flex h-9 items-center gap-1.5 rounded-full bg-muted/70 px-3">
+                <CalendarClock className="size-3.5 shrink-0 text-[#0095F6]" aria-hidden="true" />
                 <label htmlFor="principal-global-date" className="sr-only">
                   Monitor Date
                 </label>
@@ -1891,7 +1896,7 @@ export function PrincipalDashboard() {
                   type="date"
                   value={selectedDate}
                   onChange={(e) => setSelectedDate(e.target.value || getTodayDateString())}
-                  className="bg-transparent text-xs font-semibold text-foreground tabular-nums outline-none"
+                  className="w-[110px] bg-transparent text-xs font-semibold text-foreground tabular-nums outline-none"
                 />
               </div>
               <Button
@@ -1899,15 +1904,15 @@ export function PrincipalDashboard() {
                 size="sm"
                 disabled={dailyPdfBusy}
                 onClick={() => void handleExportCampusDailyAttendancePdf()}
-                className="rounded-full bg-foreground px-3.5 text-xs font-semibold text-background hover:bg-foreground/90"
+                className="h-9 rounded-full bg-foreground px-3 text-xs font-semibold text-background hover:bg-foreground/90"
                 title="Download daily campus-wide attendance Vector PDF for all 11 classes"
               >
                 {dailyPdfBusy ? (
-                  <Loader2 className="mr-1.5 size-3.5 animate-spin" aria-hidden="true" />
+                  <Loader2 className="mr-1 size-3.5 animate-spin" aria-hidden="true" />
                 ) : (
-                  <Download className="mr-1.5 size-3.5" aria-hidden="true" />
+                  <Download className="mr-1 size-3.5" aria-hidden="true" />
                 )}
-                Daily PDF
+                PDF
               </Button>
               <Button
                 type="button"
@@ -1919,10 +1924,10 @@ export function PrincipalDashboard() {
                     }),
                   )
                 }}
-                className="rounded-full bg-[#0095F6] px-3.5 text-xs font-semibold text-white hover:bg-[#0077CC]"
+                className="h-9 rounded-full bg-[#0095F6] px-3 text-xs font-semibold text-white hover:bg-[#0077CC]"
               >
-                <BookOpen className="mr-1.5 size-3.5" aria-hidden="true" />
-                My Classes ({principal.assignedClassesLabel})
+                <BookOpen className="mr-1 size-3.5" aria-hidden="true" />
+                My Classes
               </Button>
               <Button
                 type="button"
@@ -1932,75 +1937,109 @@ export function PrincipalDashboard() {
                   setActiveTab('notices')
                   setIsHolidayNotice(true)
                 }}
-                className="rounded-full text-xs font-semibold"
+                className="h-9 rounded-full px-3 text-xs font-semibold"
               >
-                <CalendarClock className="mr-1.5 size-3.5" aria-hidden="true" />
+                <CalendarClock className="mr-1 size-3.5" aria-hidden="true" />
                 Holiday
               </Button>
             </div>
           </div>
 
-          {/* 6 High-Density Tabular KPI Strip */}
-          <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-            <div className="rounded-2xl bg-muted/45 p-3.5">
-              <p className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+          {/* Compact 6-KPI Grid (3x2 on phone, 6x1 on desktop) — Tap any KPI to jump */}
+          <div className="mt-3.5 grid grid-cols-3 gap-2 sm:gap-2.5 lg:grid-cols-6">
+            <button
+              type="button"
+              onClick={() => {
+                setPeopleSubTab('students')
+                setActiveTab('people')
+              }}
+              className="min-w-0 rounded-2xl bg-muted/45 p-2.5 text-left transition-colors hover:bg-muted/70 active:scale-[0.98] sm:p-3"
+            >
+              <p className="truncate text-[10px] font-bold tracking-wider text-muted-foreground uppercase">
                 Students
               </p>
-              <p className="mt-1 font-display text-2xl font-bold text-foreground tabular-nums">
+              <p className="mt-0.5 font-display text-xl font-bold text-foreground tabular-nums sm:text-2xl">
                 {campusMetrics.totalStudents}
               </p>
-              <p className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
+              <p className="truncate text-[10px] text-muted-foreground tabular-nums">
                 {campusMetrics.totalBatches} Classes
               </p>
-            </div>
+            </button>
 
-            <div className="rounded-2xl bg-emerald-500/12 p-3.5">
-              <p className="text-[11px] font-semibold tracking-wider text-emerald-700 uppercase dark:text-emerald-400">
-                Attendance
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('monitor')
+                setMonitorView('classes')
+              }}
+              className="min-w-0 rounded-2xl bg-emerald-500/12 p-2.5 text-left transition-colors hover:bg-emerald-500/18 active:scale-[0.98] sm:p-3"
+            >
+              <p className="truncate text-[10px] font-bold tracking-wider text-emerald-700 uppercase dark:text-emerald-400">
+                Present
               </p>
-              <p className="mt-1 font-display text-2xl font-bold text-emerald-700 tabular-nums dark:text-emerald-400">
+              <p className="mt-0.5 font-display text-xl font-bold text-emerald-700 tabular-nums dark:text-emerald-400 sm:text-2xl">
                 {campusMetrics.avgRate}%
               </p>
-              <p className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
-                {campusMetrics.inCampusNow} Present
+              <p className="truncate text-[10px] text-muted-foreground tabular-nums">
+                {campusMetrics.inCampusNow} In
               </p>
-            </div>
+            </button>
 
-            <div className="rounded-2xl bg-amber-500/12 p-3.5">
-              <p className="text-[11px] font-semibold tracking-wider text-amber-700 uppercase dark:text-amber-300">
+            <button
+              type="button"
+              onClick={() => {
+                setPeopleSubTab('students')
+                setStudentToolPanel('leave')
+                setActiveTab('people')
+              }}
+              className="min-w-0 rounded-2xl bg-amber-500/12 p-2.5 text-left transition-colors hover:bg-amber-500/18 active:scale-[0.98] sm:p-3"
+            >
+              <p className="truncate text-[10px] font-bold tracking-wider text-amber-700 uppercase dark:text-amber-300">
                 On Leave
               </p>
-              <p className="mt-1 font-display text-2xl font-bold text-amber-700 tabular-nums dark:text-amber-300">
+              <p className="mt-0.5 font-display text-xl font-bold text-amber-700 tabular-nums dark:text-amber-300 sm:text-2xl">
                 {campusMetrics.onLeaveNow}
               </p>
-              <p className="mt-0.5 text-[11px] text-muted-foreground">
-                Leave List
+              <p className="truncate text-[10px] text-muted-foreground">
+                Leave Log
               </p>
-            </div>
+            </button>
 
-            <div className="rounded-2xl bg-muted/45 p-3.5">
-              <p className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('monitor')
+                setMonitorView('attendance')
+              }}
+              className="min-w-0 rounded-2xl bg-muted/45 p-2.5 text-left transition-colors hover:bg-muted/70 active:scale-[0.98] sm:p-3"
+            >
+              <p className="truncate text-[10px] font-bold tracking-wider text-muted-foreground uppercase">
                 Periods
               </p>
-              <p className="mt-1 font-display text-2xl font-bold text-foreground tabular-nums">
+              <p className="mt-0.5 font-display text-xl font-bold text-foreground tabular-nums sm:text-2xl">
                 {campusMetrics.periodsConducted}/{campusMetrics.totalDailyPeriods}
               </p>
-              <p className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
-                {selectedDate}
+              <p className="truncate text-[10px] text-muted-foreground">
+                Done
               </p>
-            </div>
+            </button>
 
-            <div
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('monitor')
+                setMonitorView('unheld')
+              }}
               className={cn(
-                'rounded-2xl p-3.5',
+                'min-w-0 rounded-2xl p-2.5 text-left transition-colors active:scale-[0.98] sm:p-3',
                 campusMetrics.periodsNotHeld > 0
-                  ? 'bg-red-500/15'
-                  : 'bg-muted/45',
+                  ? 'bg-red-500/15 hover:bg-red-500/22'
+                  : 'bg-muted/45 hover:bg-muted/70',
               )}
             >
               <p
                 className={cn(
-                  'text-[11px] font-semibold tracking-wider uppercase',
+                  'truncate text-[10px] font-bold tracking-wider uppercase',
                   campusMetrics.periodsNotHeld > 0
                     ? 'text-red-600 dark:text-red-400'
                     : 'text-muted-foreground',
@@ -2010,7 +2049,7 @@ export function PrincipalDashboard() {
               </p>
               <p
                 className={cn(
-                  'mt-1 font-display text-2xl font-bold tabular-nums',
+                  'mt-0.5 font-display text-xl font-bold tabular-nums sm:text-2xl',
                   campusMetrics.periodsNotHeld > 0
                     ? 'text-red-600 dark:text-red-400'
                     : 'text-foreground',
@@ -2018,883 +2057,825 @@ export function PrincipalDashboard() {
               >
                 {campusMetrics.periodsNotHeld}
               </p>
-              <p className="mt-0.5 text-[11px] text-muted-foreground">
+              <p className="truncate text-[10px] text-muted-foreground">
                 Missed
               </p>
-            </div>
+            </button>
 
-            <div className="rounded-2xl bg-[#0095F6]/12 p-3.5">
-              <p className="text-[11px] font-semibold tracking-wider text-[#0077CC] uppercase dark:text-[#0095F6]">
-                Substituted
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('monitor')
+                setMonitorView('unheld')
+              }}
+              className="min-w-0 rounded-2xl bg-[#0095F6]/12 p-2.5 text-left transition-colors hover:bg-[#0095F6]/18 active:scale-[0.98] sm:p-3"
+            >
+              <p className="truncate text-[10px] font-bold tracking-wider text-[#0077CC] uppercase dark:text-[#0095F6]">
+                Subbed
               </p>
-              <p className="mt-1 font-display text-2xl font-bold text-[#0077CC] tabular-nums dark:text-[#0095F6]">
+              <p className="mt-0.5 font-display text-xl font-bold text-[#0077CC] tabular-nums dark:text-[#0095F6] sm:text-2xl">
                 {campusMetrics.periodsSubstituted}
               </p>
-              <p className="mt-0.5 text-[11px] text-muted-foreground">
+              <p className="truncate text-[10px] text-muted-foreground">
                 Covered
               </p>
-            </div>
+            </button>
           </div>
         </section>
 
-        {/* ==================== TAB 1: CAMPUS LIVE MONITOR ==================== */}
+        {/* ==================== TAB 1: ICON-DRIVEN CAMPUS LIVE MONITOR ==================== */}
         {activeTab === 'monitor' && (
-          <div className="flex flex-col gap-6">
-            {/* A. Unheld Periods & Substitute Usthad Control Center */}
-            <Panel
-              id="unheld-periods-monitor"
-              eyebrow="Periods"
-              title="Unheld Periods"
-              icon={ShieldAlert}
-              action={
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-red-500/15 px-3 py-1 text-xs font-semibold text-red-600 dark:text-red-400 tabular-nums">
-                  <Ban className="size-3.5" aria-hidden="true" />
-                  {campusMetrics.periodsNotHeld} Unheld · {campusMetrics.periodsSubstituted} Sub
-                </span>
-              }
-            >
-              <div className="flex flex-col gap-5">
-                {/* Principal Quick Action Bar to Record Class Not Held or Assign Substitute */}
-                <div className="rounded-2xl bg-muted/45 p-4">
-                  <div className="mb-3 flex flex-col gap-1">
-                    <h3 className="text-xs font-bold tracking-wider text-foreground uppercase">
-                      Period Override
-                    </h3>
-                  </div>
-
-                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                    <div className="flex flex-col gap-1.5">
-                      <Label htmlFor="quick-class-select" className="text-xs">
-                        Select Class
-                      </Label>
-                      <ThemeSelect
-                        id="quick-class-select"
-                        value={quickClassName}
-                        onChange={(e) => setQuickClassName(e.target.value)}
-                        className="h-10 rounded-xl bg-popover px-3 text-xs font-semibold text-foreground outline-none"
-                      >
-                        {CLASS_USTHADS.map((u) => (
-                          <option key={u.className} value={u.className}>
-                            {u.className} ({u.shortName})
-                          </option>
-                        ))}
-                      </ThemeSelect>
-                    </div>
-
-                    <div className="flex flex-col gap-1.5">
-                      <Label htmlFor="quick-period-select" className="text-xs">
-                        Select Period (1–{getClassSemesterTimetableByClassName(quickClassName).periods.length})
-                      </Label>
-                      <ThemeSelect
-                        id="quick-period-select"
-                        value={quickPeriodIndex}
-                        onChange={(e) => setQuickPeriodIndex(Number(e.target.value))}
-                        className="h-10 rounded-xl bg-popover px-3 text-xs font-semibold text-foreground outline-none"
-                      >
-                        {getClassSemesterTimetableByClassName(quickClassName).periods.map(
-                          (pObj, idx) => {
-                            const pIdx = idx + 1
-                            return (
-                              <option key={pIdx} value={pIdx}>
-                                {pObj.label} ({pObj.time})
-                              </option>
-                            )
-                          },
-                        )}
-                      </ThemeSelect>
-                    </div>
-
-                    <div className="flex flex-col gap-1.5">
-                      <Label htmlFor="quick-reason-select" className="text-xs">
-                        Reason
-                      </Label>
-                      <ThemeSelect
-                        id="quick-reason-select"
-                        value={quickNotHeldReason}
-                        onChange={(e) => setQuickNotHeldReason(e.target.value)}
-                        className="h-10 rounded-xl bg-popover px-3 text-xs font-semibold text-foreground outline-none"
-                      >
-                        {NOT_HELD_REASONS.map((r) => (
-                          <option key={r} value={r}>
-                            {r}
-                          </option>
-                        ))}
-                      </ThemeSelect>
-                    </div>
-
-                    <div className="flex flex-col gap-1.5">
-                      <Label htmlFor="quick-sub-select" className="text-xs">
-                        Substitute Usthad (Optional)
-                      </Label>
-                      <ThemeSelect
-                        id="quick-sub-select"
-                        value={quickSubstituteUsthadId}
-                        onChange={(e) => setQuickSubstituteUsthadId(e.target.value)}
-                        className="h-10 rounded-xl bg-popover px-3 text-xs font-semibold text-foreground outline-none"
-                      >
-                        <option value="">-- Select Substitute Usthad --</option>
-                        {OFFICIAL_CLASS_USTHADS.map((u) => (
-                          <option key={u.id} value={u.id}>
-                            {u.name} ({u.staffId})
-                          </option>
-                        ))}
-                      </ThemeSelect>
-                    </div>
-                  </div>
-
-                  <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3">
-                    {sessionActionToast ? (
-                      <p className="flex items-center gap-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                        <Check className="size-4 shrink-0" aria-hidden="true" />
-                        {sessionActionToast}
-                      </p>
-                    ) : (
-                      <span className="text-xs text-muted-foreground">
-                        Selected Date: <strong className="text-foreground tabular-nums">{selectedDate}</strong>
-                      </span>
-                    )}
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={quickOverrideStatus.isNotHeldUnchanged}
-                        onClick={() => handlePrincipalQuickPeriodAction('not-held')}
-                        className="rounded-full bg-red-600 px-3.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
-                      >
-                        <Ban className="mr-1.5 size-3.5" aria-hidden="true" />
-                        {quickOverrideStatus.isNotHeldUnchanged
-                          ? 'Already Marked Not Held ✓'
-                          : 'Mark Period as Class Not Held (Lock Attendance)'}
-                      </Button>
-
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={quickOverrideStatus.isSubstitutedUnchanged}
-                        onClick={() => handlePrincipalQuickPeriodAction('substituted')}
-                        className="rounded-full bg-[#0095F6]/15 px-3.5 text-xs font-semibold text-[#0077CC] hover:bg-[#0095F6] hover:text-white dark:text-[#0095F6] dark:hover:text-white disabled:opacity-50"
-                      >
-                        <UserCog className="mr-1.5 size-3.5" aria-hidden="true" />
-                        {quickOverrideStatus.isSubstitutedUnchanged
-                          ? 'Substitute Already Assigned ✓'
-                          : 'Assign Substitute Usthad & Unlock'}
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Live Feed of Unheld & Substituted Periods */}
-                {unheldAndSubstitutedPeriods.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center gap-2 rounded-2xl bg-muted/40 px-6 py-8 text-center">
-                    <CheckCircle2 className="size-8 text-emerald-500 dark:text-emerald-400" aria-hidden="true" />
-                    <p className="text-sm font-semibold text-foreground">
-                      No unheld periods (Class Not Held) reported for {selectedDate}.
-                    </p>
-                    <p className="max-w-xl text-xs text-muted-foreground">
-                      If a regular Usthad does not take a class, the Class Leader, Usthad, or Principal can record it; the period will appear here in real time so a Substitute Usthad can be assigned.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="grid gap-3 md:grid-cols-2">
-                    {unheldAndSubstitutedPeriods.map(({ row, cell }) => {
-                      const subKey = `${selectedDate}__${row.className}__${cell.periodIndex}`
-                      const isNotHeld = cell.state === 'not-held'
-                      const defaultSubUsthadId =
-                        substituteSelectionMap[subKey] ||
-                        cell.submission?.substituteUsthad?.usthadId ||
-                        (CLASS_USTHADS.find((u) => u.className !== row.className)?.id ??
-                          CLASS_USTHADS[0].id)
-
-                      return (
-                        <div
-                          key={subKey}
-                          className={cn(
-                            'flex flex-col justify-between gap-3 rounded-2xl p-4',
-                            isNotHeld ? 'bg-red-500/10' : 'bg-[#0095F6]/10',
-                          )}
-                        >
-                          <div className="flex flex-col gap-1.5">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div className="flex items-center gap-2">
-                                <span className="rounded-full bg-foreground/10 px-2.5 py-0.5 text-xs font-bold text-foreground">
-                                  {row.className}
-                                </span>
-                                <span className="text-xs font-bold text-[#0077CC] uppercase dark:text-[#0095F6]">
-                                  {cell.label} ({cell.time})
-                                </span>
-                              </div>
-
-                              {isNotHeld ? (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-red-500/20 px-2.5 py-0.5 text-[11px] font-bold text-red-600 dark:text-red-300">
-                                  <Lock className="size-3" aria-hidden="true" />
-                                  Class Not Held • Attendance Locked
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-[#0095F6]/20 px-2.5 py-0.5 text-[11px] font-bold text-[#0077CC] dark:text-[#0095F6]">
-                                  <UserCog className="size-3" aria-hidden="true" />
-                                  Substitute Usthad Assigned
-                                </span>
-                              )}
-                            </div>
-
-                            <h4 className="font-display text-base font-bold text-foreground">
-                              {cell.subject}
-                            </h4>
-
-                            <p className="text-xs text-muted-foreground">
-                              Regular Usthad: <strong className="text-foreground">{cell.regularTeacher}</strong> (
-                              {row.usthad.name})
-                            </p>
-
-                            <div className="mt-1 rounded-xl bg-popover/90 p-2.5 text-xs">
-                              <p className="font-semibold text-red-600 dark:text-red-400">
-                                Reason: {cell.submission?.notHeldReason ?? NOT_HELD_REASONS[0]}
-                              </p>
-                              <p className="mt-0.5 text-[11px] text-muted-foreground">
-                                Reported by:{' '}
-                                {cell.submission?.markedNotHeldBy ??
-                                  cell.submission?.submittedByName ??
-                                  'Class Leader / Usthad'}
-                              </p>
-                              {cell.submission?.substituteUsthad && (
-                                <p className="mt-1 font-semibold text-[#0077CC] dark:text-[#0095F6]">
-                                  Substitute Usthad: {cell.submission.substituteUsthad.usthadName} (Assigned by{' '}
-                                  {cell.submission.substituteUsthad.assignedBy})
-                                </p>
-                              )}
-                            </div>
-                          </div>
-
-                          <div className="flex flex-col gap-2 border-t border-border/35 pt-3 sm:flex-row sm:items-center sm:justify-between">
-                            <ThemeSelect
-                              aria-label={`Assign substitute Usthad for ${row.className} ${cell.label}`}
-                              value={defaultSubUsthadId}
-                              onChange={(e) =>
-                                setSubstituteSelectionMap((prev) => ({
-                                  ...prev,
-                                  [subKey]: e.target.value,
-                                }))
-                              }
-                              className="h-9 flex-1 rounded-xl bg-popover px-2.5 text-xs font-semibold text-foreground outline-none"
-                            >
-                              {OFFICIAL_CLASS_USTHADS.map((u) => (
-                                <option key={u.id} value={u.id}>
-                                  Sub: {u.name} ({u.staffId})
-                                </option>
-                              ))}
-                            </ThemeSelect>
-
-                            <div className="flex items-center gap-1.5">
-                              <Button
-                                type="button"
-                                size="sm"
-                                disabled={
-                                  cell.state === 'substituted' &&
-                                  cell.submission?.substituteUsthad?.usthadId === defaultSubUsthadId
-                                }
-                                onClick={() =>
-                                  handleAssignSubstituteToUnheldPeriod(
-                                    row.className,
-                                    cell.periodIndex,
-                                    defaultSubUsthadId,
-                                  )
-                                }
-                                className="h-9 rounded-full bg-[#0095F6] px-3.5 text-xs font-semibold text-white hover:bg-[#0077CC] disabled:opacity-50 whitespace-nowrap"
-                              >
-                                <UserCog className="mr-1 size-3.5" aria-hidden="true" />
-                                {cell.state === 'substituted' &&
-                                cell.submission?.substituteUsthad?.usthadId === defaultSubUsthadId
-                                  ? 'Assigned ✓'
-                                  : 'Assign Substitute'}
-                              </Button>
-
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                onClick={() =>
-                                  setConfirmRestoreDialog({
-                                    title: `Restore ${row.className} · Period ${cell.periodIndex}?`,
-                                    description: `This will clear the Not Held / Substitute override for ${row.className} Period ${cell.periodIndex} on ${selectedDate} and restore it to normal status.`,
-                                    confirmLabel: 'Restore',
-                                    onConfirm: () =>
-                                      handleRestoreNormalPeriod(row.className, cell.periodIndex),
-                                  })
-                                }
-                                className="h-9 rounded-full px-3 text-xs font-medium whitespace-nowrap"
-                              >
-                                Restore
-                              </Button>
-                            </div>
-                          </div>
-                        </div>
-                      )
-                    })}
-                  </div>
+          <div className="flex w-full min-w-0 flex-col gap-4">
+            {/* 3-Icon Quick View Switcher (Eliminates Endless Vertical Scrolling!) */}
+            <div className="grid w-full min-w-0 grid-cols-3 gap-2 rounded-2xl bg-card p-2">
+              <button
+                type="button"
+                onClick={() => setMonitorView('classes')}
+                className={cn(
+                  'flex min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-2 py-2.5 text-center transition-all active:scale-[0.97]',
+                  monitorView === 'classes'
+                    ? 'bg-[#0095F6] text-white shadow-xs'
+                    : 'bg-muted/45 text-muted-foreground hover:bg-muted hover:text-foreground',
                 )}
-              </div>
-            </Panel>
+              >
+                <Building2 className="size-4.5 shrink-0" aria-hidden="true" />
+                <span className="truncate text-[11px] font-bold">Classes (11)</span>
+              </button>
 
-            {/* B. 11-Class Live Period & Attendance Matrix */}
-            <Panel
-              id="campus-class-matrix"
-              eyebrow="Classes"
-              title="All Classes"
-              icon={Building2}
-              action={
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={dailyPdfBusy}
-                  onClick={() => void handleExportCampusDailyAttendancePdf()}
-                  className="h-8 rounded-full bg-foreground px-3.5 text-xs font-semibold text-background hover:bg-foreground/90"
-                >
-                  {dailyPdfBusy ? (
-                    <Loader2 className="mr-1.5 size-3.5 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <Download className="mr-1.5 size-3.5" aria-hidden="true" />
-                  )}
-                  All Classes Daily PDF
-                </Button>
-              }
-            >
-              <div className="overflow-x-auto rounded-2xl bg-muted/40">
-                <table className="w-full min-w-[920px] border-collapse text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-border/40 bg-muted/50 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase whitespace-nowrap">
-                      <th className="px-3.5 py-3 whitespace-nowrap">Class</th>
-                      <th className="px-3.5 py-3 whitespace-nowrap">Class Usthad</th>
-                      <th className="px-3.5 py-3 whitespace-nowrap">Class Leaders (CL & ACL)</th>
-                      <th className="px-3 py-3 text-right whitespace-nowrap">Students</th>
-                      <th className="px-3 py-3 text-right whitespace-nowrap">Avg Rate</th>
-                      <th className="px-3.5 py-3 text-center whitespace-nowrap">
-                        Periods Status ({selectedDate})
-                      </th>
-                      <th className="px-3.5 py-3 text-right whitespace-nowrap">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border/35">
-                    {classMatrixRows.map((row) => {
-                      const isSelected = row.className === selectedClassName
-                      return (
-                        <tr
-                          key={row.className}
-                          onClick={() => {
-                            setSelectedClassName(row.className)
-                            const firstSt = students.find((s) => s.className === row.className)
-                            if (firstSt) setSelectedStudentId(firstSt.id)
-                          }}
-                          className={cn(
-                            'cursor-pointer transition-colors hover:bg-muted/40',
-                            isSelected && 'bg-[#0095F6]/[0.09]',
-                          )}
-                        >
-                          <td className="px-3.5 py-3 whitespace-nowrap">
-                            <div className="flex items-center gap-2">
-                              <span
-                                className={cn(
-                                  'size-2 shrink-0 rounded-full',
-                                  row.notHeldCount > 0
-                                    ? 'bg-red-500'
-                                    : isSelected
-                                      ? 'bg-[#0095F6]'
-                                      : 'bg-emerald-500',
-                                )}
-                              />
-                              <div>
-                                <p className="font-display text-sm font-bold text-foreground whitespace-nowrap">
-                                  {row.className}
-                                </p>
-                                <p className="text-[11px] text-muted-foreground tabular-nums whitespace-nowrap">
-                                  {row.inCampusCount} In Campus • {row.onLeaveCount} Leave
-                                </p>
-                              </div>
-                            </div>
-                          </td>
+              <button
+                type="button"
+                onClick={() => setMonitorView('attendance')}
+                className={cn(
+                  'flex min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-2 py-2.5 text-center transition-all active:scale-[0.97]',
+                  monitorView === 'attendance'
+                    ? 'bg-[#0095F6] text-white shadow-xs'
+                    : 'bg-muted/45 text-muted-foreground hover:bg-muted hover:text-foreground',
+                )}
+              >
+                <ClipboardCheck className="size-4.5 shrink-0" aria-hidden="true" />
+                <span className="truncate text-[11px] font-bold">
+                  Attend · {selectedClassName}
+                </span>
+              </button>
 
-                          <td className="px-3.5 py-3 whitespace-nowrap">
-                            <p className="font-semibold text-foreground whitespace-nowrap">{row.usthad.name}</p>
-                            <p className="text-[11px] text-[#0077CC] dark:text-[#0095F6] tabular-nums whitespace-nowrap">
-                              {row.usthad.staffId} • {row.usthad.specialization.split('&')[0]}
-                            </p>
-                          </td>
+              <button
+                type="button"
+                onClick={() => setMonitorView('unheld')}
+                className={cn(
+                  'relative flex min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-2 py-2.5 text-center transition-all active:scale-[0.97]',
+                  monitorView === 'unheld'
+                    ? 'bg-[#0095F6] text-white shadow-xs'
+                    : campusMetrics.periodsNotHeld > 0
+                      ? 'bg-red-500/12 text-red-600 hover:bg-red-500/18 dark:text-red-400'
+                      : 'bg-muted/45 text-muted-foreground hover:bg-muted hover:text-foreground',
+                )}
+              >
+                <ShieldAlert className="size-4.5 shrink-0" aria-hidden="true" />
+                <span className="truncate text-[11px] font-bold">
+                  Unheld {campusMetrics.periodsNotHeld > 0 ? `(${campusMetrics.periodsNotHeld})` : ''}
+                </span>
+              </button>
+            </div>
 
-                          <td className="px-3.5 py-3 whitespace-nowrap">
-                            <div className="flex flex-col gap-0.5">
-                              {row.leaders.map((cl) => (
-                                <span
-                                  key={cl.leaderId}
-                                  className="text-[11px] text-muted-foreground whitespace-nowrap"
-                                >
-                                  <strong className="text-[#0077CC] dark:text-[#0095F6]">{cl.leaderId}:</strong>{' '}
-                                  {cl.studentName}
-                                </span>
-                              ))}
-                            </div>
-                          </td>
-
-                          <td className="px-3 py-3 text-right font-mono font-semibold text-foreground tabular-nums">
-                            {row.totalStudents}
-                          </td>
-
-                          <td className="px-3 py-3 text-right font-mono font-bold text-emerald-600 tabular-nums dark:text-emerald-400">
-                            {row.avgAttendance}%
-                          </td>
-
-                          <td className="px-3.5 py-3">
-                            <div className="flex flex-wrap items-center justify-center gap-1.5">
-                              {row.periodCells.map((cell) => (
-                                <span
-                                  key={cell.periodIndex}
-                                  title={`${cell.label}: ${cell.subject} (${cell.regularTeacher}) — ${cell.state.toUpperCase()}`}
-                                  className={cn(
-                                    'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-bold tabular-nums',
-                                    cell.state === 'break'
-                                      ? 'bg-muted/60 text-muted-foreground/80'
-                                      : cell.state === 'conducted'
-                                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
-                                        : cell.state === 'not-held'
-                                          ? 'bg-red-500/20 text-red-600 dark:text-red-400'
-                                          : cell.state === 'substituted'
-                                            ? 'bg-[#0095F6]/20 text-[#0077CC] dark:text-[#0095F6]'
-                                            : 'bg-popover text-muted-foreground',
-                                  )}
-                                >
-                                  P{cell.periodIndex}
-                                  {cell.state === 'break' &&
-                                    (cell.subject.toLowerCase().includes('refreshment')
-                                      ? ' Break'
-                                      : ' Free')}
-                                  {cell.state === 'conducted' && ' ✓'}
-                                  {cell.state === 'not-held' && ' ✕'}
-                                  {cell.state === 'substituted' && ' ⇄'}
-                                </span>
-                              ))}
-                            </div>
-                          </td>
-
-                          <td className="px-3.5 py-3 text-right">
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant={isSelected ? 'default' : 'outline'}
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                setSelectedClassName(row.className)
-                                const firstSt = students.find((s) => s.className === row.className)
-                                if (firstSt) setSelectedStudentId(firstSt.id)
-                              }}
-                              className="h-8 rounded-full px-3 text-xs font-semibold whitespace-nowrap"
-                            >
-                              {isSelected ? 'Inspecting Class' : 'Inspect & Control'}
-                            </Button>
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </Panel>
-
-            {/* C. Deep Class Period Session & Student Attendance Control for Selected Class */}
-            <div className="flex flex-col gap-3">
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#0095F6]/12 px-4 py-3.5">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <span className="rounded-full bg-[#0095F6] px-3 py-1 text-xs font-bold text-white uppercase">
-                    Selected Class Control
-                  </span>
-                  <h2 className="font-display text-lg font-bold text-foreground">
-                    {selectedClassName} — Usthad: {selectedClassUsthad.name} ({selectedClassUsthad.staffId})
-                  </h2>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <Label htmlFor="switch-inspect-class" className="text-xs font-semibold">
-                    Switch Class:
-                  </Label>
-                  <ThemeSelect
-                    id="switch-inspect-class"
-                    value={selectedClassName}
-                    onChange={(e) => {
-                      setSelectedClassName(e.target.value)
-                      const firstSt = students.find((s) => s.className === e.target.value)
-                      if (firstSt) setSelectedStudentId(firstSt.id)
-                    }}
-                    className="h-9 rounded-full bg-popover px-3.5 text-xs font-semibold text-foreground outline-none"
-                  >
-                    {CLASS_USTHADS.map((u) => (
-                      <option key={u.className} value={u.className}>
-                        {u.className} ({u.shortName})
-                      </option>
-                    ))}
-                  </ThemeSelect>
+            {/* VIEW A: 11-CLASS COMPACT TAP GRID (Mobile) + MATRIX TABLE (Desktop) */}
+            {monitorView === 'classes' && (
+              <Panel
+                id="campus-class-matrix"
+                eyebrow="Classes"
+                title="All 11 Classes"
+                icon={Building2}
+                action={
                   <Button
                     type="button"
                     size="sm"
-                    onClick={() => {
-                      setTtEditClass(selectedClassName)
-                      setPeopleSubTab('timetable')
-                      setActiveTab('people')
-                    }}
-                    className="h-9 rounded-full bg-[#0095F6]/15 px-3.5 text-xs font-semibold text-[#0077CC] hover:bg-[#0095F6] hover:text-white dark:text-[#0095F6] dark:hover:text-white"
+                    disabled={dailyPdfBusy}
+                    onClick={() => void handleExportCampusDailyAttendancePdf()}
+                    className="h-8 rounded-full bg-foreground px-3 text-xs font-semibold text-background hover:bg-foreground/90"
                   >
-                    <CalendarClock className="mr-1.5 size-3.5" aria-hidden="true" />
-                    Edit Timetable
+                    {dailyPdfBusy ? (
+                      <Loader2 className="mr-1.5 size-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Download className="mr-1.5 size-3.5" aria-hidden="true" />
+                    )}
+                    Daily PDF
                   </Button>
+                }
+              >
+                {/* Mobile-First Zero-Overflow Compact Tap Cards */}
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:hidden">
+                  {classMatrixRows.map((row) => {
+                    const isSelected = row.className === selectedClassName
+                    return (
+                      <button
+                        key={row.className}
+                        type="button"
+                        onClick={() => {
+                          setSelectedClassName(row.className)
+                          const firstSt = students.find((s) => s.className === row.className)
+                          if (firstSt) setSelectedStudentId(firstSt.id)
+                          setMonitorView('attendance')
+                        }}
+                        className={cn(
+                          'flex w-full min-w-0 items-center justify-between gap-3 rounded-2xl px-3.5 py-3 text-left transition-all active:scale-[0.99]',
+                          isSelected
+                            ? 'bg-[#0095F6]/14 ring-1 ring-[#0095F6]/40'
+                            : 'bg-muted/45 hover:bg-muted/70',
+                        )}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={cn(
+                                'size-2 shrink-0 rounded-full',
+                                row.notHeldCount > 0
+                                  ? 'bg-red-500'
+                                  : isSelected
+                                    ? 'bg-[#0095F6]'
+                                    : 'bg-emerald-500',
+                              )}
+                            />
+                            <span className="font-display text-sm font-bold text-foreground">
+                              {row.className}
+                            </span>
+                            <span className="text-[11px] font-medium text-muted-foreground tabular-nums">
+                              · {row.totalStudents} std
+                            </span>
+                            {row.onLeaveCount > 0 && (
+                              <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300 tabular-nums">
+                                {row.onLeaveCount} L
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                            {row.usthad.name}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 flex-col items-end gap-0.5">
+                          <span className="font-mono text-xs font-bold text-emerald-600 tabular-nums dark:text-emerald-400">
+                            {row.avgAttendance}%
+                          </span>
+                          <span className="rounded-full bg-card px-2 py-0.5 text-[10px] font-bold text-foreground tabular-nums">
+                            {row.conductedCount}/{row.teachingPeriodsCount} P
+                          </span>
+                        </div>
+                      </button>
+                    )
+                  })}
                 </div>
-              </div>
 
-              <ClassLeaderAttendanceCard
-                leader={selectedClassRepresentativeStudent}
-                leaderId={principal.staffId}
-                eyebrowLabel={selectedClassName}
-                submittedByNameOverride={`${principal.name} (Principal)`}
-                highlightLeaderBadge={false}
-                actorRoleLabel="Principal"
-                controlledDate={selectedDate}
-                onControlledDateChange={setSelectedDate}
-              />
-            </div>
+                {/* Desktop Full Matrix Table */}
+                <div className="hidden w-full min-w-0 overflow-x-auto rounded-2xl bg-muted/40 lg:block">
+                  <table className="w-full min-w-[920px] border-collapse text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-border/40 bg-muted/50 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase whitespace-nowrap">
+                        <th className="px-3.5 py-3 whitespace-nowrap">Class</th>
+                        <th className="px-3.5 py-3 whitespace-nowrap">Class Usthad</th>
+                        <th className="px-3.5 py-3 whitespace-nowrap">Class Leaders (CL &amp; ACL)</th>
+                        <th className="px-3 py-3 text-right whitespace-nowrap">Students</th>
+                        <th className="px-3 py-3 text-right whitespace-nowrap">Avg Rate</th>
+                        <th className="px-3.5 py-3 text-center whitespace-nowrap">
+                          Periods Status ({selectedDate})
+                        </th>
+                        <th className="px-3.5 py-3 text-right whitespace-nowrap">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border/35">
+                      {classMatrixRows.map((row) => {
+                        const isSelected = row.className === selectedClassName
+                        return (
+                          <tr
+                            key={row.className}
+                            onClick={() => {
+                              setSelectedClassName(row.className)
+                              const firstSt = students.find((s) => s.className === row.className)
+                              if (firstSt) setSelectedStudentId(firstSt.id)
+                              setMonitorView('attendance')
+                            }}
+                            className={cn(
+                              'cursor-pointer transition-colors hover:bg-muted/40',
+                              isSelected && 'bg-[#0095F6]/[0.09]',
+                            )}
+                          >
+                            <td className="px-3.5 py-3 whitespace-nowrap">
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className={cn(
+                                    'size-2 shrink-0 rounded-full',
+                                    row.notHeldCount > 0
+                                      ? 'bg-red-500'
+                                      : isSelected
+                                        ? 'bg-[#0095F6]'
+                                        : 'bg-emerald-500',
+                                  )}
+                                />
+                                <div>
+                                  <p className="font-display text-sm font-bold text-foreground whitespace-nowrap">
+                                    {row.className}
+                                  </p>
+                                  <p className="text-[11px] text-muted-foreground tabular-nums whitespace-nowrap">
+                                    {row.inCampusCount} In Campus • {row.onLeaveCount} Leave
+                                  </p>
+                                </div>
+                              </div>
+                            </td>
+
+                            <td className="px-3.5 py-3 whitespace-nowrap">
+                              <p className="font-semibold text-foreground whitespace-nowrap">{row.usthad.name}</p>
+                              <p className="text-[11px] text-[#0077CC] dark:text-[#0095F6] tabular-nums whitespace-nowrap">
+                                {row.usthad.staffId} • {row.usthad.specialization.split('&')[0]}
+                              </p>
+                            </td>
+
+                            <td className="px-3.5 py-3 whitespace-nowrap">
+                              <div className="flex flex-col gap-0.5">
+                                {row.leaders.map((cl) => (
+                                  <span
+                                    key={cl.leaderId}
+                                    className="text-[11px] text-muted-foreground whitespace-nowrap"
+                                  >
+                                    <strong className="text-[#0077CC] dark:text-[#0095F6]">{cl.leaderId}:</strong>{' '}
+                                    {cl.studentName}
+                                  </span>
+                                ))}
+                              </div>
+                            </td>
+
+                            <td className="px-3 py-3 text-right font-mono font-semibold text-foreground tabular-nums">
+                              {row.totalStudents}
+                            </td>
+
+                            <td className="px-3 py-3 text-right font-mono font-bold text-emerald-600 tabular-nums dark:text-emerald-400">
+                              {row.avgAttendance}%
+                            </td>
+
+                            <td className="px-3.5 py-3">
+                              <div className="flex flex-wrap items-center justify-center gap-1.5">
+                                {row.periodCells.map((cell) => (
+                                  <span
+                                    key={cell.periodIndex}
+                                    title={`${cell.label}: ${cell.subject} (${cell.regularTeacher}) — ${cell.state.toUpperCase()}`}
+                                    className={cn(
+                                      'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-bold tabular-nums',
+                                      cell.state === 'break'
+                                        ? 'bg-muted/60 text-muted-foreground/80'
+                                        : cell.state === 'conducted'
+                                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                                          : cell.state === 'not-held'
+                                            ? 'bg-red-500/20 text-red-600 dark:text-red-400'
+                                            : cell.state === 'substituted'
+                                              ? 'bg-[#0095F6]/20 text-[#0077CC] dark:text-[#0095F6]'
+                                              : 'bg-popover text-muted-foreground',
+                                    )}
+                                  >
+                                    P{cell.periodIndex}
+                                    {cell.state === 'break' &&
+                                      (cell.subject.toLowerCase().includes('refreshment')
+                                        ? ' Break'
+                                        : ' Free')}
+                                    {cell.state === 'conducted' && ' ✓'}
+                                    {cell.state === 'not-held' && ' ✕'}
+                                    {cell.state === 'substituted' && ' ⇄'}
+                                  </span>
+                                ))}
+                              </div>
+                            </td>
+
+                            <td className="px-3.5 py-3 text-right">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant={isSelected ? 'default' : 'outline'}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  setSelectedClassName(row.className)
+                                  const firstSt = students.find((s) => s.className === row.className)
+                                  if (firstSt) setSelectedStudentId(firstSt.id)
+                                  setMonitorView('attendance')
+                                }}
+                                className="h-8 rounded-full px-3 text-xs font-semibold whitespace-nowrap"
+                              >
+                                Attendance
+                              </Button>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </Panel>
+            )}
+
+            {/* VIEW B: CLASS PERIOD ATTENDANCE (Tap-to-Expand & Auto-Close) */}
+            {monitorView === 'attendance' && (
+              <div className="flex w-full min-w-0 flex-col gap-3">
+                <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-2.5 rounded-2xl bg-card p-3.5">
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-bold tracking-wider text-[#0077CC] uppercase dark:text-[#0095F6]">
+                      Class Attendance
+                    </p>
+                    <h2 className="truncate font-display text-base font-bold text-foreground">
+                      {selectedClassName} · {selectedClassUsthad.shortName}
+                    </h2>
+                  </div>
+
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <ThemeSelect
+                      id="switch-inspect-class"
+                      aria-label="Switch Class"
+                      value={selectedClassName}
+                      onChange={(e) => {
+                        setSelectedClassName(e.target.value)
+                        const firstSt = students.find((s) => s.className === e.target.value)
+                        if (firstSt) setSelectedStudentId(firstSt.id)
+                      }}
+                      className="h-9 rounded-full bg-muted px-3 text-xs font-semibold text-foreground outline-none"
+                    >
+                      {CLASS_USTHADS.map((u) => (
+                        <option key={u.className} value={u.className}>
+                          {u.className} ({u.shortName})
+                        </option>
+                      ))}
+                    </ThemeSelect>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setTtEditClass(selectedClassName)
+                        setPeopleSubTab('timetable')
+                        setActiveTab('people')
+                      }}
+                      className="h-9 rounded-full px-3 text-xs font-semibold"
+                    >
+                      <CalendarClock className="mr-1.5 size-3.5" aria-hidden="true" />
+                      Timetable
+                    </Button>
+                  </div>
+                </div>
+
+                <ClassLeaderAttendanceCard
+                  leader={selectedClassRepresentativeStudent}
+                  leaderId={principal.staffId}
+                  eyebrowLabel={selectedClassName}
+                  submittedByNameOverride={`${principal.name} (Principal)`}
+                  highlightLeaderBadge={false}
+                  actorRoleLabel="Principal"
+                  controlledDate={selectedDate}
+                  onControlledDateChange={setSelectedDate}
+                />
+              </div>
+            )}
+
+            {/* VIEW C: UNHELD PERIODS & SUBSTITUTE CONTROL */}
+            {monitorView === 'unheld' && (
+              <Panel
+                id="unheld-periods-monitor"
+                eyebrow="Periods"
+                title="Unheld & Substitute"
+                icon={ShieldAlert}
+                action={
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => setShowPeriodOverrideForm((prev) => !prev)}
+                    className={cn(
+                      'h-8 rounded-full px-3 text-xs font-semibold',
+                      showPeriodOverrideForm
+                        ? 'bg-muted text-foreground hover:bg-muted/80'
+                        : 'bg-[#0095F6] text-white hover:bg-[#0077CC]',
+                    )}
+                  >
+                    {showPeriodOverrideForm ? (
+                      <>
+                        <X className="mr-1 size-3.5" aria-hidden="true" />
+                        Close
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="mr-1 size-3.5" aria-hidden="true" />
+                        Override
+                      </>
+                    )}
+                  </Button>
+                }
+              >
+                <div className="flex min-w-0 flex-col gap-4">
+                  {sessionActionToast && (
+                    <p className="flex items-center gap-1.5 rounded-xl bg-emerald-500/12 px-3 py-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                      <Check className="size-4 shrink-0" aria-hidden="true" />
+                      {sessionActionToast}
+                    </p>
+                  )}
+
+                  {/* Collapsible Period Override Form (auto-closes on submit!) */}
+                  {showPeriodOverrideForm && (
+                    <div className="rounded-2xl bg-muted/45 p-3.5 sm:p-4">
+                      <div className="mb-3 flex items-center justify-between gap-2">
+                        <h3 className="text-xs font-bold tracking-wider text-foreground uppercase">
+                          Period Override ({selectedDate})
+                        </h3>
+                        <button
+                          type="button"
+                          onClick={() => setShowPeriodOverrideForm(false)}
+                          aria-label="Close Override Form"
+                          className="flex size-7 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
+                        >
+                          <X className="size-4" aria-hidden="true" />
+                        </button>
+                      </div>
+
+                      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                        <div className="flex min-w-0 flex-col gap-1.5">
+                          <Label htmlFor="quick-class-select" className="text-xs">
+                            Select Class
+                          </Label>
+                          <ThemeSelect
+                            id="quick-class-select"
+                            value={quickClassName}
+                            onChange={(e) => setQuickClassName(e.target.value)}
+                            className="h-10 rounded-xl bg-popover px-3 text-xs font-semibold text-foreground outline-none"
+                          >
+                            {CLASS_USTHADS.map((u) => (
+                              <option key={u.className} value={u.className}>
+                                {u.className} ({u.shortName})
+                              </option>
+                            ))}
+                          </ThemeSelect>
+                        </div>
+
+                        <div className="flex min-w-0 flex-col gap-1.5">
+                          <Label htmlFor="quick-period-select" className="text-xs">
+                            Select Period
+                          </Label>
+                          <ThemeSelect
+                            id="quick-period-select"
+                            value={quickPeriodIndex}
+                            onChange={(e) => setQuickPeriodIndex(Number(e.target.value))}
+                            className="h-10 rounded-xl bg-popover px-3 text-xs font-semibold text-foreground outline-none"
+                          >
+                            {getClassSemesterTimetableByClassName(quickClassName).periods.map(
+                              (pObj, idx) => {
+                                const pIdx = idx + 1
+                                return (
+                                  <option key={pIdx} value={pIdx}>
+                                    {pObj.label} ({pObj.time})
+                                  </option>
+                                )
+                              },
+                            )}
+                          </ThemeSelect>
+                        </div>
+
+                        <div className="flex min-w-0 flex-col gap-1.5">
+                          <Label htmlFor="quick-reason-select" className="text-xs">
+                            Reason
+                          </Label>
+                          <ThemeSelect
+                            id="quick-reason-select"
+                            value={quickNotHeldReason}
+                            onChange={(e) => setQuickNotHeldReason(e.target.value)}
+                            className="h-10 rounded-xl bg-popover px-3 text-xs font-semibold text-foreground outline-none"
+                          >
+                            {NOT_HELD_REASONS.map((r) => (
+                              <option key={r} value={r}>
+                                {r}
+                              </option>
+                            ))}
+                          </ThemeSelect>
+                        </div>
+
+                        <div className="flex min-w-0 flex-col gap-1.5">
+                          <Label htmlFor="quick-sub-select" className="text-xs">
+                            Substitute Usthad
+                          </Label>
+                          <ThemeSelect
+                            id="quick-sub-select"
+                            value={quickSubstituteUsthadId}
+                            onChange={(e) => setQuickSubstituteUsthadId(e.target.value)}
+                            className="h-10 rounded-xl bg-popover px-3 text-xs font-semibold text-foreground outline-none"
+                          >
+                            <option value="">-- Select Substitute --</option>
+                            {OFFICIAL_CLASS_USTHADS.map((u) => (
+                              <option key={u.id} value={u.id}>
+                                {u.name} ({u.staffId})
+                              </option>
+                            ))}
+                          </ThemeSelect>
+                        </div>
+                      </div>
+
+                      <div className="mt-3.5 flex flex-wrap items-center justify-end gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={quickOverrideStatus.isNotHeldUnchanged}
+                          onClick={() => handlePrincipalQuickPeriodAction('not-held')}
+                          className="rounded-full bg-red-600 px-3.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                        >
+                          <Ban className="mr-1.5 size-3.5" aria-hidden="true" />
+                          {quickOverrideStatus.isNotHeldUnchanged ? 'Marked Not Held ✓' : 'Mark Not Held'}
+                        </Button>
+
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={quickOverrideStatus.isSubstitutedUnchanged}
+                          onClick={() => handlePrincipalQuickPeriodAction('substituted')}
+                          className="rounded-full bg-[#0095F6] px-3.5 text-xs font-semibold text-white hover:bg-[#0077CC] disabled:opacity-50"
+                        >
+                          <UserCog className="mr-1.5 size-3.5" aria-hidden="true" />
+                          {quickOverrideStatus.isSubstitutedUnchanged
+                            ? 'Sub Assigned ✓'
+                            : 'Assign Substitute'}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Live Feed of Unheld & Substituted Periods */}
+                  {unheldAndSubstitutedPeriods.length === 0 ? (
+                    <div className="flex flex-col items-center justify-center gap-2 rounded-2xl bg-muted/40 px-4 py-7 text-center">
+                      <CheckCircle2 className="size-7 text-emerald-500 dark:text-emerald-400" aria-hidden="true" />
+                      <p className="text-sm font-semibold text-foreground">
+                        No unheld periods for {selectedDate}.
+                      </p>
+                      <p className="max-w-md text-xs text-muted-foreground">
+                        Tap Override above to mark a period not held or assign a Substitute Usthad.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="grid gap-3 md:grid-cols-2">
+                      {unheldAndSubstitutedPeriods.map(({ row, cell }) => {
+                        const subKey = `${selectedDate}__${row.className}__${cell.periodIndex}`
+                        const isNotHeld = cell.state === 'not-held'
+                        const defaultSubUsthadId =
+                          substituteSelectionMap[subKey] ||
+                          cell.submission?.substituteUsthad?.usthadId ||
+                          (CLASS_USTHADS.find((u) => u.className !== row.className)?.id ??
+                            CLASS_USTHADS[0].id)
+
+                        return (
+                          <div
+                            key={subKey}
+                            className={cn(
+                              'flex min-w-0 flex-col justify-between gap-3 overflow-hidden rounded-2xl p-3.5',
+                              isNotHeld ? 'bg-red-500/10' : 'bg-[#0095F6]/10',
+                            )}
+                          >
+                            <div className="flex min-w-0 flex-col gap-1">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="rounded-full bg-foreground/10 px-2.5 py-0.5 text-xs font-bold text-foreground">
+                                    {row.className}
+                                  </span>
+                                  <span className="text-xs font-bold text-[#0077CC] uppercase dark:text-[#0095F6]">
+                                    {cell.label}
+                                  </span>
+                                </div>
+                                {isNotHeld ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-red-500/20 px-2 py-0.5 text-[10px] font-bold text-red-600 dark:text-red-300">
+                                    <Lock className="size-3" aria-hidden="true" />
+                                    Not Held
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-[#0095F6]/20 px-2 py-0.5 text-[10px] font-bold text-[#0077CC] dark:text-[#0095F6]">
+                                    <UserCog className="size-3" aria-hidden="true" />
+                                    Substituted
+                                  </span>
+                                )}
+                              </div>
+
+                              <h4 className="truncate font-display text-sm font-bold text-foreground">
+                                {cell.subject}
+                              </h4>
+                              <p className="truncate text-xs text-muted-foreground">
+                                {cell.regularTeacher} · {cell.submission?.notHeldReason ?? NOT_HELD_REASONS[0]}
+                              </p>
+                              {cell.submission?.substituteUsthad && (
+                                <p className="truncate text-xs font-semibold text-[#0077CC] dark:text-[#0095F6]">
+                                  Sub: {cell.submission.substituteUsthad.usthadName}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="flex min-w-0 flex-col gap-2 border-t border-border/35 pt-2.5 sm:flex-row sm:items-center">
+                              <ThemeSelect
+                                aria-label={`Assign substitute Usthad for ${row.className} ${cell.label}`}
+                                value={defaultSubUsthadId}
+                                onChange={(e) =>
+                                  setSubstituteSelectionMap((prev) => ({
+                                    ...prev,
+                                    [subKey]: e.target.value,
+                                  }))
+                                }
+                                className="h-9 flex-1 rounded-xl bg-popover px-2.5 text-xs font-semibold text-foreground outline-none"
+                              >
+                                {OFFICIAL_CLASS_USTHADS.map((u) => (
+                                  <option key={u.id} value={u.id}>
+                                    Sub: {u.name}
+                                  </option>
+                                ))}
+                              </ThemeSelect>
+
+                              <div className="flex items-center gap-1.5">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  disabled={
+                                    cell.state === 'substituted' &&
+                                    cell.submission?.substituteUsthad?.usthadId === defaultSubUsthadId
+                                  }
+                                  onClick={() =>
+                                    handleAssignSubstituteToUnheldPeriod(
+                                      row.className,
+                                      cell.periodIndex,
+                                      defaultSubUsthadId,
+                                    )
+                                  }
+                                  className="h-9 flex-1 rounded-full bg-[#0095F6] px-3 text-xs font-semibold text-white hover:bg-[#0077CC] disabled:opacity-50 whitespace-nowrap sm:flex-none"
+                                >
+                                  {cell.state === 'substituted' &&
+                                  cell.submission?.substituteUsthad?.usthadId === defaultSubUsthadId
+                                    ? 'Assigned ✓'
+                                    : 'Assign'}
+                                </Button>
+
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() =>
+                                    setConfirmRestoreDialog({
+                                      title: `Restore ${row.className} · Period ${cell.periodIndex}?`,
+                                      description: `This will clear the Not Held / Substitute override for ${row.className} Period ${cell.periodIndex} on ${selectedDate} and restore it to normal status.`,
+                                      confirmLabel: 'Restore',
+                                      onConfirm: () =>
+                                        handleRestoreNormalPeriod(row.className, cell.periodIndex),
+                                    })
+                                  }
+                                  className="h-9 rounded-full px-3 text-xs font-medium whitespace-nowrap"
+                                >
+                                  Restore
+                                </Button>
+                              </div>
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+              </Panel>
+            )}
           </div>
         )}
 
         {/* ==================== TAB 2: USTHADS, LEADERS, STUDENTS & TIMETABLES ==================== */}
         {activeTab === 'people' && (
-          <div className="flex flex-col gap-6">
-            {/* Sub-navigation between Teachers, Class Leaders, Students, and Timetable */}
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-card p-3.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPeopleSubTab('usthads')}
-                  className={cn(
-                    'inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold transition-all active:scale-[0.98]',
-                    peopleSubTab === 'usthads'
-                      ? 'bg-[#0095F6] text-white'
-                      : 'bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground',
-                  )}
-                >
-                  <GraduationCap className="size-4" aria-hidden="true" />
-                  Teachers ({OFFICIAL_CLASS_USTHADS.length})
-                </button>
+          <div className="flex w-full min-w-0 flex-col gap-4">
+            {/* Compact 4-Icon Directory Switcher (Zero Overflow / Zero Wrap) */}
+            <div className="grid w-full min-w-0 grid-cols-4 gap-1.5 rounded-2xl bg-card p-1.5 sm:gap-2 sm:p-2">
+              <button
+                type="button"
+                onClick={() => setPeopleSubTab('usthads')}
+                className={cn(
+                  'flex min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1.5 py-2.5 text-center transition-all active:scale-[0.97]',
+                  peopleSubTab === 'usthads'
+                    ? 'bg-[#0095F6] text-white shadow-xs'
+                    : 'bg-muted/45 text-muted-foreground hover:bg-muted hover:text-foreground',
+                )}
+              >
+                <GraduationCap className="size-4.5 shrink-0" aria-hidden="true" />
+                <span className="truncate text-[10px] font-bold sm:text-xs">Teachers</span>
+              </button>
 
-                <button
-                  type="button"
-                  onClick={() => setPeopleSubTab('leaders')}
-                  className={cn(
-                    'inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold transition-all active:scale-[0.98]',
-                    peopleSubTab === 'leaders'
-                      ? 'bg-[#0095F6] text-white'
-                      : 'bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground',
-                  )}
-                >
-                  <UserCheck className="size-4" aria-hidden="true" />
-                  Class Leaders ({CLASS_LEADERS.length})
-                </button>
+              <button
+                type="button"
+                onClick={() => setPeopleSubTab('leaders')}
+                className={cn(
+                  'flex min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1.5 py-2.5 text-center transition-all active:scale-[0.97]',
+                  peopleSubTab === 'leaders'
+                    ? 'bg-[#0095F6] text-white shadow-xs'
+                    : 'bg-muted/45 text-muted-foreground hover:bg-muted hover:text-foreground',
+                )}
+              >
+                <UserCheck className="size-4.5 shrink-0" aria-hidden="true" />
+                <span className="truncate text-[10px] font-bold sm:text-xs">Leaders</span>
+              </button>
 
-                <button
-                  type="button"
-                  onClick={() => setPeopleSubTab('students')}
-                  className={cn(
-                    'inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold transition-all active:scale-[0.98]',
-                    peopleSubTab === 'students'
-                      ? 'bg-[#0095F6] text-white'
-                      : 'bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground',
-                  )}
-                >
-                  <Users className="size-4" aria-hidden="true" />
-                  Students ({students.length})
-                </button>
+              <button
+                type="button"
+                onClick={() => setPeopleSubTab('students')}
+                className={cn(
+                  'flex min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1.5 py-2.5 text-center transition-all active:scale-[0.97]',
+                  peopleSubTab === 'students'
+                    ? 'bg-[#0095F6] text-white shadow-xs'
+                    : 'bg-muted/45 text-muted-foreground hover:bg-muted hover:text-foreground',
+                )}
+              >
+                <Users className="size-4.5 shrink-0" aria-hidden="true" />
+                <span className="truncate text-[10px] font-bold sm:text-xs">Students</span>
+              </button>
 
-                <button
-                  type="button"
-                  onClick={() => setPeopleSubTab('timetable')}
-                  className={cn(
-                    'inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold transition-all active:scale-[0.98]',
-                    peopleSubTab === 'timetable'
-                      ? 'bg-[#0095F6] text-white'
-                      : 'bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground',
-                  )}
-                >
-                  <CalendarClock className="size-4" aria-hidden="true" />
-                  Timetable &amp; Subjects
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => setPeopleSubTab('timetable')}
+                className={cn(
+                  'flex min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1.5 py-2.5 text-center transition-all active:scale-[0.97]',
+                  peopleSubTab === 'timetable'
+                    ? 'bg-[#0095F6] text-white shadow-xs'
+                    : 'bg-muted/45 text-muted-foreground hover:bg-muted hover:text-foreground',
+                )}
+              >
+                <CalendarClock className="size-4.5 shrink-0" aria-hidden="true" />
+                <span className="truncate text-[10px] font-bold sm:text-xs">Timetable</span>
+              </button>
             </div>
 
-            {/* SUB-TAB 1: SUPREME SCHOLAR, MANAGER & 9 OFFICIAL CLASS USTHADS */}
+            {/* SUB-TAB 1: SUPREME SCHOLAR, MANAGER & COMPACT TAP-TO-EXPAND CLASS USTHADS */}
             {peopleSubTab === 'usthads' && (
-              <div className="flex flex-col gap-6">
-                {/* Top Row: Supreme Scholar (SHAIKHUNA HAMZA USTHAD) & Institution Manager (Usthad Muhammed Naeem Saqafi) */}
-                <div className="grid gap-4 lg:grid-cols-2">
-                  {/* 1. Supreme Scholar Card: SHAIKHUNA HAMZA USTHAD */}
-                  <div className="relative flex flex-col justify-between gap-4 overflow-hidden rounded-3xl bg-gradient-to-br from-[#0095F6]/15 via-card to-[#4F46E5]/10 p-5">
-                    <div className="flex flex-col gap-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#0095F6] px-3 py-0.5 text-[11px] font-extrabold tracking-wider text-white uppercase">
-                          <Crown className="size-3.5" aria-hidden="true" />
-                          {SHAIKHUNA_HAMZA_USTHAD.honorificTitle}
-                        </span>
-                        <span className="inline-flex items-center gap-1 rounded-full bg-popover px-2.5 py-0.5 text-[11px] font-semibold text-muted-foreground">
-                          Chief Mudarris
-                        </span>
-                      </div>
-
-                      <div className="mt-1">
-                        <h2 className="font-display text-xl font-bold text-foreground sm:text-2xl">
-                          {SHAIKHUNA_HAMZA_USTHAD.name}
-                        </h2>
-                        <p className="mt-0.5 text-xs font-semibold text-[#0077CC] dark:text-[#0095F6] sm:text-sm">
-                          {SHAIKHUNA_HAMZA_USTHAD.designation}
-                        </p>
-                      </div>
+              <div className="flex w-full min-w-0 flex-col gap-4">
+                {/* Compact Top Leadership Row */}
+                <div className="grid w-full min-w-0 gap-3 lg:grid-cols-2">
+                  <div className="flex min-w-0 flex-col gap-2 overflow-hidden rounded-2xl bg-gradient-to-br from-[#0095F6]/14 via-card to-[#4F46E5]/8 p-3.5 sm:p-4">
+                    <div className="flex min-w-0 items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#0095F6] px-2.5 py-0.5 text-[10px] font-bold tracking-wider text-white uppercase">
+                        <Crown className="size-3" aria-hidden="true" />
+                        {SHAIKHUNA_HAMZA_USTHAD.honorificTitle}
+                      </span>
+                      <span className="truncate text-[11px] font-medium text-muted-foreground">
+                        Chief Mudarris
+                      </span>
                     </div>
-
-                    <div className="flex flex-col gap-2.5 border-t border-border/35 pt-3">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs font-bold text-foreground">
-                          Classes:
-                        </span>
-                        {SHAIKHUNA_HAMZA_USTHAD.valiyaBatches.map((batchName) => (
-                          <button
-                            key={batchName}
-                            type="button"
-                            onClick={() => {
-                              setSelectedClassName(batchName)
-                              setActiveTab('monitor')
-                            }}
-                            className="inline-flex items-center gap-1.5 rounded-full bg-[#0095F6]/15 px-3 py-1 text-xs font-bold text-[#0077CC] transition-all hover:bg-[#0095F6] hover:text-white active:scale-[0.98] dark:text-[#0095F6] dark:hover:text-white"
-                          >
-                            <BookOpen className="size-3.5" aria-hidden="true" />
-                            {batchName}
-                          </button>
-                        ))}
-                      </div>
-                      <p className="text-[11px] text-muted-foreground">
-                        Subjects: <strong className="text-foreground">{SHAIKHUNA_HAMZA_USTHAD.specialization}</strong>
-                      </p>
+                    <h2 className="truncate font-display text-base font-bold text-foreground sm:text-lg">
+                      {SHAIKHUNA_HAMZA_USTHAD.name}
+                    </h2>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {SHAIKHUNA_HAMZA_USTHAD.valiyaBatches.map((batchName) => (
+                        <button
+                          key={batchName}
+                          type="button"
+                          onClick={() => {
+                            setSelectedClassName(batchName)
+                            setMonitorView('attendance')
+                            setActiveTab('monitor')
+                          }}
+                          className="inline-flex items-center gap-1 rounded-full bg-[#0095F6]/15 px-2.5 py-1 text-[11px] font-bold text-[#0077CC] transition-all hover:bg-[#0095F6] hover:text-white active:scale-[0.97] dark:text-[#0095F6] dark:hover:text-white"
+                        >
+                          <BookOpen className="size-3" aria-hidden="true" />
+                          {batchName}
+                        </button>
+                      ))}
                     </div>
                   </div>
 
-                  {/* 2. Institution Manager Card: Usthad Muhammed Naeem Saqafi (Manager) */}
-                  <div className="relative flex flex-col justify-between gap-4 overflow-hidden rounded-3xl bg-gradient-to-br from-amber-500/14 via-card to-card p-5">
-                    <div className="flex flex-col gap-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500 px-3 py-0.5 text-[11px] font-extrabold tracking-wider text-white uppercase">
-                          <Building2 className="size-3.5" aria-hidden="true" />
-                          Manager
-                        </span>
-                        <span className="inline-flex items-center gap-1 rounded-full bg-popover px-2.5 py-0.5 text-[11px] font-semibold text-muted-foreground">
-                          Administration
-                        </span>
-                      </div>
-
-                      <div className="mt-1">
-                        <h2 className="font-display text-xl font-bold text-foreground sm:text-2xl">
-                          {ACADEMY_MANAGER.name}
-                        </h2>
-                        <p className="mt-0.5 text-xs font-semibold text-amber-600 dark:text-amber-400 sm:text-sm">
-                          {ACADEMY_MANAGER.designation}
-                        </p>
-                      </div>
+                  <div className="flex min-w-0 flex-col justify-between gap-2 overflow-hidden rounded-2xl bg-gradient-to-br from-amber-500/14 via-card to-card p-3.5 sm:p-4">
+                    <div className="flex min-w-0 items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-500 px-2.5 py-0.5 text-[10px] font-bold tracking-wider text-white uppercase">
+                        <Building2 className="size-3" aria-hidden="true" />
+                        Manager
+                      </span>
+                      <span className="truncate text-[11px] font-medium text-muted-foreground">
+                        Administration
+                      </span>
                     </div>
-
-                    <div className="rounded-2xl bg-popover/85 p-3 text-xs">
-                      <p className="font-semibold text-foreground">
-                        Institutional Governance &amp; Administration
-                      </p>
-                    </div>
+                    <h2 className="truncate font-display text-base font-bold text-foreground sm:text-lg">
+                      {ACADEMY_MANAGER.name}
+                    </h2>
+                    <p className="truncate text-xs text-muted-foreground">
+                      {ACADEMY_MANAGER.designation}
+                    </p>
                   </div>
                 </div>
 
-                {/* The 9 Official Class Usthads Panel */}
-                <Panel
-                  id="principal-usthads-panel"
-                  eyebrow="Faculty"
-                  title="Class Usthads"
-                  icon={GraduationCap}
-                >
-                  <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-                    {OFFICIAL_CLASS_USTHADS.map((u) => {
-                      const assignedClasses = getAssignedClassesForUsthad(u)
-                      const primaryClass = assignedClasses[0] || u.className
-                      const row =
-                        classMatrixRows.find((r) => r.className === primaryClass) ??
-                        classMatrixRows[0]
-                      const roleBadgeTone =
-                        u.institutionalRole === 'Principal'
-                          ? 'bg-[#0095F6]/20 text-[#0077CC] dark:text-[#0095F6]'
-                          : u.institutionalRole === 'Swadr'
-                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
-                            : 'bg-muted/70 text-muted-foreground'
-
-                      return (
-                        <div
-                          key={u.id}
-                          className={cn(
-                            'flex flex-col justify-between gap-4 rounded-2xl p-4 transition-colors',
-                            u.isPrincipalRole ? 'bg-[#0095F6]/[0.09]' : 'bg-muted/40 hover:bg-muted/60',
-                          )}
-                        >
-                          <div className="flex flex-col gap-2">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div className="flex items-center gap-1.5">
-                                <span className="rounded-full bg-[#0095F6]/15 px-2.5 py-0.5 text-xs font-bold text-[#0077CC] dark:text-[#0095F6] tabular-nums">
-                                  {u.staffId}
-                                </span>
-                                {u.institutionalRole && (
-                                  <span
-                                    className={cn(
-                                      'rounded-full px-2.5 py-0.5 text-[11px] font-bold',
-                                      roleBadgeTone,
-                                    )}
-                                  >
-                                    {u.institutionalRole}
-                                  </span>
-                                )}
-                                {getCanonicalUsthadId(u.id) === getActiveStaffSecretaryUsthadId() && (
-                                  <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
-                                    Staff Secretary
-                                  </span>
-                                )}
-                              </div>
-                              <span className="text-xs font-semibold text-[#0077CC] dark:text-[#0095F6]">
-                                {assignedClasses.length > 0
-                                  ? assignedClasses.join(' & ')
-                                  : 'Teaching Only'}
-                              </span>
-                            </div>
-
-                            <div className="flex items-center gap-3">
-                              <ProfileInitialsAvatar
-                                name={u.name}
-                                avatarUrl={u.avatarUrl}
-                                className="size-11 text-xs shadow-xs"
-                              />
-                              <div className="min-w-0">
-                                <h3 className="truncate font-display text-lg font-bold text-foreground">
-                                  {u.name}
-                                </h3>
-                                <p className="text-xs text-muted-foreground">
-                                  {u.designation} •{' '}
-                                  {assignedClasses.length > 0
-                                    ? `Class ${assignedClasses.join(' & ')}`
-                                    : 'No Assigned Class'}
-                                </p>
-                              </div>
-                            </div>
-
-                            <p className="text-xs font-medium text-foreground/90">
-                              Specialization: <span className="text-muted-foreground">{u.specialization}</span>
-                            </p>
-
-                            <div className="grid grid-cols-3 gap-2 rounded-xl bg-popover/85 p-2.5 text-center text-xs">
-                              <div>
-                                <span className="block text-[10px] text-muted-foreground">Conducted</span>
-                                <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
-                                  {row.conductedCount}/{row.teachingPeriodsCount}
-                                </span>
-                              </div>
-                              <div>
-                                <span className="block text-[10px] text-muted-foreground">Not Held</span>
-                                <span
-                                  className={cn(
-                                    'font-mono font-bold tabular-nums',
-                                    row.notHeldCount > 0
-                                      ? 'text-red-600 dark:text-red-400'
-                                      : 'text-foreground',
-                                  )}
-                                >
-                                  {row.notHeldCount}
-                                </span>
-                              </div>
-                              <div>
-                                <span className="block text-[10px] text-muted-foreground">Class Rate</span>
-                                <span className="font-mono font-bold text-cyan tabular-nums">
-                                  {row.avgAttendance}%
-                                </span>
-                              </div>
-                            </div>
-
-                            <div className="text-[11px] text-muted-foreground tabular-nums">
-                              Staff ID: {u.staffId} •{' '}
-                              {assignedClasses.length > 0
-                                ? `Assigned ${assignedClasses.length === 1 ? 'Class' : 'Classes'}: ${assignedClasses.join(', ')}`
-                                : 'Teaching Usthad (No Assigned Class)'}
-                            </div>
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
-                            <Button
-                              type="button"
-                              size="sm"
-                              onClick={() => {
-                                setSelectedClassName(u.className)
-                                setActiveTab('monitor')
-                              }}
-                              className="flex-1 rounded-xl text-xs font-semibold"
-                            >
-                              Control Class &amp; Periods
-                            </Button>
-                            {u.isPrincipalRole && (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                onClick={() => {
-                                  window.dispatchEvent(
-                                    new CustomEvent('ics-switch-role', {
-                                      detail: { role: 'usthad', usthadId: u.id },
-                                    }),
-                                  )
-                                }}
-                                className="rounded-full bg-[#0095F6]/12 text-xs font-semibold text-[#0077CC] hover:bg-[#0095F6]/20 dark:text-[#0095F6]"
-                              >
-                                Usthad View
-                              </Button>
-                            )}
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              onClick={() => {
-                                setEditingUsthadId(u.id)
-                                const el = document.getElementById('principal-usthad-manager')
-                                el?.scrollIntoView({ behavior: 'smooth' })
-                              }}
-                              className="rounded-xl text-xs font-semibold"
-                            >
-                              Edit Usthad
-                            </Button>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              onClick={() => {
-                                setDirectoryClassFilter(u.className)
-                                setPeopleSubTab('students')
-                              }}
-                              className="rounded-xl text-xs font-semibold"
-                            >
-                              Students ({row.totalStudents})
-                            </Button>
-                          </div>
-                        </div>
-                      )
-                    })}
+                {/* Toast notifications for Usthad actions */}
+                {(usthadAssignToast || usthadProfileToast) && (
+                  <div className="flex items-center justify-between gap-2 rounded-2xl bg-emerald-500/12 px-3.5 py-2.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                    <span className="flex items-center gap-1.5 truncate">
+                      <Check className="size-4 shrink-0" aria-hidden="true" />
+                      {usthadAssignToast || usthadProfileToast}
+                    </span>
                   </div>
-                </Panel>
+                )}
 
-                {/* Principal Class Usthad Assignment & Usthad Profile Editor */}
-                <div id="principal-usthad-manager" className="grid gap-6 lg:grid-cols-2">
-                  {/* 1. Assign Class Usthad to Any Class */}
+                {/* Collapsible Tool Panels (Only shown when clicked, auto-close on Save!) */}
+                {usthadToolPanel === 'assign' && (
                   <Panel
                     id="principal-assign-usthad-panel"
                     eyebrow="Faculty"
-                    title="Class Usthad"
+                    title="Assign Class Usthad"
                     icon={UserCog}
+                    action={
+                      <button
+                        type="button"
+                        onClick={() => setUsthadToolPanel(null)}
+                        aria-label="Close"
+                        className="flex size-8 items-center justify-center rounded-full bg-muted text-muted-foreground hover:text-foreground"
+                      >
+                        <X className="size-4" aria-hidden="true" />
+                      </button>
+                    }
                   >
                     <form
                       onSubmit={(e) => {
@@ -2902,15 +2883,14 @@ export function PrincipalDashboard() {
                         if (!isClassUsthadChanged) return
                         assignClassUsthadByPrincipal(assignUsthadClass, assignUsthadStaffId)
                         refreshAllCampusData()
-                        setUsthadAssignToast(
-                          `Class ${assignUsthadClass} Usthad updated!`,
-                        )
+                        setUsthadAssignToast(`Class ${assignUsthadClass} Usthad updated!`)
+                        setUsthadToolPanel(null)
                         setTimeout(() => setUsthadAssignToast(null), 4000)
                       }}
-                      className="flex flex-col gap-4"
+                      className="flex flex-col gap-3.5"
                     >
                       <div className="grid gap-3 sm:grid-cols-2">
-                        <div className="flex flex-col gap-1.5">
+                        <div className="flex min-w-0 flex-col gap-1.5">
                           <Label htmlFor="pr-assign-usthad-class" className="text-xs">
                             Class
                           </Label>
@@ -2931,7 +2911,7 @@ export function PrincipalDashboard() {
                           </ThemeSelect>
                         </div>
 
-                        <div className="flex flex-col gap-1.5">
+                        <div className="flex min-w-0 flex-col gap-1.5">
                           <Label htmlFor="pr-assign-usthad-staff" className="text-xs">
                             Usthad
                           </Label>
@@ -2950,14 +2930,16 @@ export function PrincipalDashboard() {
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between gap-3 pt-1">
-                        {usthadAssignToast ? (
-                          <span className="text-xs font-semibold text-emerald-600 dark:text-lime">
-                            {usthadAssignToast}
-                          </span>
-                        ) : (
-                          <span />
-                        )}
+                      <div className="flex items-center justify-end gap-2 pt-1">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setUsthadToolPanel(null)}
+                          className="rounded-xl text-xs font-semibold"
+                        >
+                          Cancel
+                        </Button>
                         <Button
                           type="submit"
                           size="sm"
@@ -2969,13 +2951,24 @@ export function PrincipalDashboard() {
                       </div>
                     </form>
                   </Panel>
+                )}
 
-                  {/* 2. Edit Usthad Details or Add New Usthad */}
+                {usthadToolPanel === 'edit' && (
                   <Panel
                     id="principal-edit-usthad-panel"
                     eyebrow="Faculty"
-                    title="Edit Usthad"
+                    title={editingUsthadId === 'NEW' ? 'Add Usthad' : 'Edit Usthad'}
                     icon={GraduationCap}
+                    action={
+                      <button
+                        type="button"
+                        onClick={() => setUsthadToolPanel(null)}
+                        aria-label="Close"
+                        className="flex size-8 items-center justify-center rounded-full bg-muted text-muted-foreground hover:text-foreground"
+                      >
+                        <X className="size-4" aria-hidden="true" />
+                      </button>
+                    }
                   >
                     <form
                       onSubmit={(e) => {
@@ -2995,12 +2988,13 @@ export function PrincipalDashboard() {
                             ? `Added ${usthadFormName.trim()} (${usthadFormStaffId.trim()})!`
                             : `Updated ${usthadFormName.trim()}!`,
                         )
+                        setUsthadToolPanel(null)
                         setTimeout(() => setUsthadProfileToast(null), 4000)
                       }}
                       className="flex flex-col gap-3.5"
                     >
                       <div className="grid gap-3 sm:grid-cols-2">
-                        <div className="flex flex-col gap-1.5">
+                        <div className="flex min-w-0 flex-col gap-1.5">
                           <Label htmlFor="pr-edit-usthad-select" className="text-xs">
                             Usthad
                           </Label>
@@ -3019,7 +3013,7 @@ export function PrincipalDashboard() {
                           </ThemeSelect>
                         </div>
 
-                        <div className="flex flex-col gap-1.5">
+                        <div className="flex min-w-0 flex-col gap-1.5">
                           <Label htmlFor="pr-usthad-staff-id" className="text-xs">
                             Staff ID
                           </Label>
@@ -3035,7 +3029,7 @@ export function PrincipalDashboard() {
                       </div>
 
                       <div className="grid gap-3 sm:grid-cols-2">
-                        <div className="flex flex-col gap-1.5">
+                        <div className="flex min-w-0 flex-col gap-1.5">
                           <Label htmlFor="pr-usthad-name" className="text-xs">
                             Full Name
                           </Label>
@@ -3049,7 +3043,7 @@ export function PrincipalDashboard() {
                           />
                         </div>
 
-                        <div className="flex flex-col gap-1.5">
+                        <div className="flex min-w-0 flex-col gap-1.5">
                           <Label htmlFor="pr-usthad-designation" className="text-xs">
                             Designation
                           </Label>
@@ -3063,12 +3057,10 @@ export function PrincipalDashboard() {
                         </div>
                       </div>
 
-                      {/* Multi-Select Assigned Classes (Class Usthad of 0, 1, or Multiple Classes) */}
+                      {/* Multi-Select Assigned Classes */}
                       <div className="flex flex-col gap-2">
                         <div className="flex items-center justify-between gap-2">
-                          <Label className="text-xs">
-                            Assigned Classes (Multiple)
-                          </Label>
+                          <Label className="text-xs">Assigned Classes (Multiple)</Label>
                           <div className="flex items-center gap-2">
                             <span className="text-[11px] font-semibold text-[#0077CC] dark:text-[#0095F6] tabular-nums">
                               {usthadFormClasses.length > 0
@@ -3090,14 +3082,6 @@ export function PrincipalDashboard() {
                         <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4">
                           {ALL_ACADEMY_CLASS_NAMES.map((cls) => {
                             const selected = usthadFormClasses.includes(cls)
-                            const currentHolder = CLASS_USTHADS.find((cu) => cu.className === cls)
-                            const heldByOther =
-                              !selected &&
-                              Boolean(currentHolder?.staffId) &&
-                              !currentHolder?.id.startsWith('unassigned-') &&
-                              currentHolder?.staffId.toUpperCase() !==
-                                usthadFormStaffId.trim().toUpperCase()
-
                             return (
                               <button
                                 key={`edit_u_cls_${cls}`}
@@ -3111,21 +3095,14 @@ export function PrincipalDashboard() {
                                         ),
                                   )
                                 }
-                                title={
-                                  heldByOther && currentHolder
-                                    ? `Currently: ${currentHolder.name}`
-                                    : `Toggle Class ${cls}`
-                                }
                                 className={cn(
-                                  'flex items-center justify-center gap-1 rounded-xl px-2.5 py-2 text-xs font-semibold transition-all active:scale-[0.97]',
+                                  'flex items-center justify-center gap-1 rounded-xl px-2 py-2 text-xs font-semibold transition-all active:scale-[0.97]',
                                   selected
                                     ? 'bg-[#0095F6] text-white'
                                     : 'bg-muted/70 text-foreground hover:bg-muted',
                                 )}
                               >
-                                {selected ? (
-                                  <Check className="size-3.5 shrink-0" aria-hidden="true" />
-                                ) : null}
+                                {selected ? <Check className="size-3.5 shrink-0" aria-hidden="true" /> : null}
                                 <span>{cls}</span>
                               </button>
                             )
@@ -3133,7 +3110,7 @@ export function PrincipalDashboard() {
                         </div>
                       </div>
 
-                      <div className="flex flex-col gap-1.5">
+                      <div className="flex min-w-0 flex-col gap-1.5">
                         <Label htmlFor="pr-usthad-spec" className="text-xs">
                           Subjects
                         </Label>
@@ -3146,14 +3123,16 @@ export function PrincipalDashboard() {
                         />
                       </div>
 
-                      <div className="flex items-center justify-between gap-3 pt-1">
-                        {usthadProfileToast ? (
-                          <span className="text-xs font-semibold text-emerald-600 dark:text-lime">
-                            {usthadProfileToast}
-                          </span>
-                        ) : (
-                          <span />
-                        )}
+                      <div className="flex items-center justify-end gap-2 pt-1">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setUsthadToolPanel(null)}
+                          className="rounded-xl text-xs font-semibold"
+                        >
+                          Cancel
+                        </Button>
                         <Button
                           type="submit"
                           size="sm"
@@ -3169,124 +3148,419 @@ export function PrincipalDashboard() {
                       </div>
                     </form>
                   </Panel>
-                </div>
+                )}
+
+                {/* Compact Tap-to-Expand Class Usthads List (Zero Right-Edge Clipping!) */}
+                <Panel
+                  id="principal-usthads-panel"
+                  eyebrow="Faculty"
+                  title={`Class Usthads (${OFFICIAL_CLASS_USTHADS.length})`}
+                  icon={GraduationCap}
+                  action={
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={usthadToolPanel === 'assign' ? 'default' : 'outline'}
+                        onClick={() =>
+                          setUsthadToolPanel((prev) => (prev === 'assign' ? null : 'assign'))
+                        }
+                        className="h-8 rounded-full px-2.5 text-xs font-semibold"
+                      >
+                        <UserCog className="mr-1 size-3.5" aria-hidden="true" />
+                        Assign
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={usthadToolPanel === 'edit' ? 'default' : 'outline'}
+                        onClick={() => {
+                          if (usthadToolPanel === 'edit') {
+                            setUsthadToolPanel(null)
+                          } else {
+                            setEditingUsthadId('NEW')
+                            setUsthadToolPanel('edit')
+                          }
+                        }}
+                        className="h-8 rounded-full px-2.5 text-xs font-semibold"
+                      >
+                        <Plus className="mr-1 size-3.5" aria-hidden="true" />
+                        Add
+                      </Button>
+                    </div>
+                  }
+                >
+                  <div className="grid w-full min-w-0 grid-cols-1 gap-2 md:grid-cols-2">
+                    {OFFICIAL_CLASS_USTHADS.map((u) => {
+                      const assignedClasses = getAssignedClassesForUsthad(u)
+                      const primaryClass = assignedClasses[0] || u.className
+                      const row =
+                        classMatrixRows.find((r) => r.className === primaryClass) ??
+                        classMatrixRows[0]
+                      const isExpanded = expandedUsthadId === u.id
+
+                      return (
+                        <div
+                          key={u.id}
+                          className={cn(
+                            'flex w-full min-w-0 flex-col overflow-hidden rounded-2xl transition-colors',
+                            isExpanded
+                              ? 'bg-[#0095F6]/[0.08] ring-1 ring-[#0095F6]/30'
+                              : u.isPrincipalRole
+                                ? 'bg-[#0095F6]/[0.06]'
+                                : 'bg-muted/45',
+                          )}
+                        >
+                          <button
+                            type="button"
+                            aria-expanded={isExpanded}
+                            onClick={() =>
+                              setExpandedUsthadId((prev) => (prev === u.id ? null : u.id))
+                            }
+                            className="flex w-full min-w-0 items-center justify-between gap-2.5 px-3 py-2.5 text-left active:scale-[0.99]"
+                          >
+                            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                              <ProfileInitialsAvatar
+                                name={u.name}
+                                avatarUrl={u.avatarUrl}
+                                className="size-10 shrink-0 text-xs"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex min-w-0 items-center gap-1.5">
+                                  <h3 className="truncate font-display text-sm font-bold text-foreground">
+                                    {u.name}
+                                  </h3>
+                                  {u.institutionalRole && (
+                                    <span className="shrink-0 rounded-full bg-[#0095F6]/15 px-1.5 py-0.5 text-[9px] font-bold text-[#0077CC] dark:text-[#0095F6]">
+                                      {u.institutionalRole}
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="truncate text-[11px] text-muted-foreground tabular-nums">
+                                  {u.staffId} ·{' '}
+                                  {assignedClasses.length > 0
+                                    ? assignedClasses.join(' & ')
+                                    : 'Teaching Only'}
+                                  {getCanonicalUsthadId(u.id) === getActiveStaffSecretaryUsthadId()
+                                    ? ' · Secretary'
+                                    : ''}
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="flex shrink-0 items-center gap-2">
+                              <div className="text-right">
+                                <span className="block font-mono text-xs font-bold text-emerald-600 tabular-nums dark:text-emerald-400">
+                                  {row.conductedCount}/{row.teachingPeriodsCount}
+                                </span>
+                                <span className="block text-[10px] font-medium text-muted-foreground tabular-nums">
+                                  {row.avgAttendance}%
+                                </span>
+                              </div>
+                              <ChevronDown
+                                className={cn(
+                                  'size-4 shrink-0 text-muted-foreground transition-transform duration-150',
+                                  isExpanded && 'rotate-180 text-[#0095F6]',
+                                )}
+                                aria-hidden="true"
+                              />
+                            </div>
+                          </button>
+
+                          {isExpanded && (
+                            <div className="flex min-w-0 flex-col gap-2.5 border-t border-border/35 px-3 py-2.5">
+                              <p className="truncate text-[11px] text-muted-foreground">
+                                Subjects: <span className="font-medium text-foreground">{u.specialization}</span>
+                              </p>
+
+                              <div className="grid grid-cols-3 gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedClassName(primaryClass)
+                                    setMonitorView('attendance')
+                                    setActiveTab('monitor')
+                                    setExpandedUsthadId(null)
+                                  }}
+                                  className="flex items-center justify-center gap-1 rounded-xl bg-[#0095F6] px-2 py-2 text-[11px] font-semibold text-white active:scale-[0.97]"
+                                >
+                                  <ClipboardCheck className="size-3.5 shrink-0" aria-hidden="true" />
+                                  Periods
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setDirectoryClassFilter(primaryClass)
+                                    setPeopleSubTab('students')
+                                    setExpandedUsthadId(null)
+                                  }}
+                                  className="flex items-center justify-center gap-1 rounded-xl bg-card px-2 py-2 text-[11px] font-semibold text-foreground active:scale-[0.97]"
+                                >
+                                  <Users className="size-3.5 shrink-0" aria-hidden="true" />
+                                  Students
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingUsthadId(u.id)
+                                    setUsthadToolPanel('edit')
+                                    setExpandedUsthadId(null)
+                                  }}
+                                  className="flex items-center justify-center gap-1 rounded-xl bg-card px-2 py-2 text-[11px] font-semibold text-foreground active:scale-[0.97]"
+                                >
+                                  <Pencil className="size-3.5 shrink-0" aria-hidden="true" />
+                                  Edit
+                                </button>
+                              </div>
+
+                              {u.isPrincipalRole && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    window.dispatchEvent(
+                                      new CustomEvent('ics-switch-role', {
+                                        detail: { role: 'usthad', usthadId: u.id },
+                                      }),
+                                    )
+                                  }}
+                                  className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#0095F6]/14 py-2 text-xs font-semibold text-[#0077CC] dark:text-[#0095F6]"
+                                >
+                                  <BookOpen className="size-3.5" aria-hidden="true" />
+                                  Switch to Usthad View
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                </Panel>
               </div>
             )}
 
             {/* SUB-TAB 2: 22 CLASS LEADERS */}
             {peopleSubTab === 'leaders' && (
-              <div className="flex flex-col gap-6">
-                {/* Principal Class Leader Assignment Panel */}
-                <Panel
-                  id="principal-leader-editor"
-                  eyebrow="Leaders"
-                  title="Class Leaders"
-                  icon={UserCheck}
-                >
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault()
-                      if (!isClassLeadersChanged) return
-                      assignClassLeadersByPrincipal({
-                        className: leaderEditClass,
-                        mainStudentId: leaderMainStudentId,
-                        assistantStudentId: leaderAssistantStudentId,
-                      })
-                      refreshAllCampusData()
-                      setLeaderAdminToast(
-                        `Class ${leaderEditClass} leaders updated!`,
-                      )
-                      setTimeout(() => setLeaderAdminToast(null), 4000)
-                    }}
-                    className="flex flex-col gap-4"
-                  >
-                    <div className="grid gap-3 sm:grid-cols-3">
-                      <div className="flex flex-col gap-1.5">
-                        <Label htmlFor="pr-leader-class" className="text-xs">
-                          Class
-                        </Label>
-                        <ThemeSelect
-                          id="pr-leader-class"
-                          value={leaderEditClass}
-                          onChange={(e) => setLeaderEditClass(e.target.value)}
-                          className="h-10 rounded-xl border border-input bg-background px-3 text-xs font-semibold text-foreground outline-none"
-                        >
-                          {ALL_ACADEMY_CLASS_NAMES.map((cls) => (
-                            <option key={cls} value={cls}>
-                              Class {cls}
-                            </option>
-                          ))}
-                        </ThemeSelect>
-                      </div>
+              <div className="flex w-full min-w-0 flex-col gap-4">
+                {leaderAdminToast && (
+                  <div className="flex items-center gap-1.5 rounded-2xl bg-emerald-500/12 px-3.5 py-2.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                    <Check className="size-4 shrink-0" aria-hidden="true" />
+                    {leaderAdminToast}
+                  </div>
+                )}
 
-                      <div className="flex flex-col gap-1.5">
-                        <Label htmlFor="pr-leader-main" className="text-xs text-lime">
-                          Main Leader
-                        </Label>
-                        <ThemeSelect
-                          id="pr-leader-main"
-                          value={leaderMainStudentId}
-                          onChange={(e) => setLeaderMainStudentId(e.target.value)}
-                          className="h-10 rounded-xl border border-input bg-background px-3 text-xs font-semibold text-foreground outline-none"
-                        >
-                          {students
-                            .filter((s) => s.className === leaderEditClass)
-                            .map((s) => (
-                              <option key={s.id} value={s.id}>
-                                {s.name} ({s.admissionNo})
-                              </option>
-                            ))}
-                        </ThemeSelect>
-                      </div>
-
-                      <div className="flex flex-col gap-1.5">
-                        <Label htmlFor="pr-leader-assistant" className="text-xs text-cyan">
-                          Assistant Leader
-                        </Label>
-                        <ThemeSelect
-                          id="pr-leader-assistant"
-                          value={leaderAssistantStudentId}
-                          onChange={(e) => setLeaderAssistantStudentId(e.target.value)}
-                          className="h-10 rounded-xl border border-input bg-background px-3 text-xs font-semibold text-foreground outline-none"
-                        >
-                          {students
-                            .filter((s) => s.className === leaderEditClass)
-                            .map((s) => (
-                              <option key={s.id} value={s.id}>
-                                {s.name} ({s.admissionNo})
-                              </option>
-                            ))}
-                        </ThemeSelect>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-3 pt-1">
-                      {leaderAdminToast ? (
-                        <span className="text-xs font-semibold text-emerald-600 dark:text-lime">
-                          {leaderAdminToast}
-                        </span>
-                      ) : (
-                        <span />
-                      )}
-                      <Button
-                        type="submit"
-                        size="sm"
-                        disabled={!isClassLeadersChanged}
-                        className="rounded-xl text-xs font-semibold disabled:opacity-50"
+                {/* Collapsible Class Leader Assignment Panel (auto-closes on Save!) */}
+                {showLeaderEditor && (
+                  <Panel
+                    id="principal-leader-editor"
+                    eyebrow="Leaders"
+                    title="Change Class Leaders"
+                    icon={UserCheck}
+                    action={
+                      <button
+                        type="button"
+                        onClick={() => setShowLeaderEditor(false)}
+                        aria-label="Close"
+                        className="flex size-8 items-center justify-center rounded-full bg-muted text-muted-foreground hover:text-foreground"
                       >
-                        {isClassLeadersChanged ? 'Save' : 'Saved'}
-                      </Button>
-                    </div>
-                  </form>
-                </Panel>
+                        <X className="size-4" aria-hidden="true" />
+                      </button>
+                    }
+                  >
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault()
+                        if (!isClassLeadersChanged) return
+                        assignClassLeadersByPrincipal({
+                          className: leaderEditClass,
+                          mainStudentId: leaderMainStudentId,
+                          assistantStudentId: leaderAssistantStudentId,
+                        })
+                        refreshAllCampusData()
+                        setLeaderAdminToast(`Class ${leaderEditClass} leaders updated!`)
+                        setShowLeaderEditor(false)
+                        setTimeout(() => setLeaderAdminToast(null), 4000)
+                      }}
+                      className="flex flex-col gap-3.5"
+                    >
+                      <div className="grid gap-3 sm:grid-cols-3">
+                        <div className="flex min-w-0 flex-col gap-1.5">
+                          <Label htmlFor="pr-leader-class" className="text-xs">
+                            Class
+                          </Label>
+                          <ThemeSelect
+                            id="pr-leader-class"
+                            value={leaderEditClass}
+                            onChange={(e) => setLeaderEditClass(e.target.value)}
+                            className="h-10 rounded-xl border border-input bg-background px-3 text-xs font-semibold text-foreground outline-none"
+                          >
+                            {ALL_ACADEMY_CLASS_NAMES.map((cls) => (
+                              <option key={cls} value={cls}>
+                                Class {cls}
+                              </option>
+                            ))}
+                          </ThemeSelect>
+                        </div>
+
+                        <div className="flex min-w-0 flex-col gap-1.5">
+                          <Label htmlFor="pr-leader-main" className="text-xs text-lime">
+                            Main Leader
+                          </Label>
+                          <ThemeSelect
+                            id="pr-leader-main"
+                            value={leaderMainStudentId}
+                            onChange={(e) => setLeaderMainStudentId(e.target.value)}
+                            className="h-10 rounded-xl border border-input bg-background px-3 text-xs font-semibold text-foreground outline-none"
+                          >
+                            {students
+                              .filter((s) => s.className === leaderEditClass)
+                              .map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  {s.name} ({s.admissionNo})
+                                </option>
+                              ))}
+                          </ThemeSelect>
+                        </div>
+
+                        <div className="flex min-w-0 flex-col gap-1.5">
+                          <Label htmlFor="pr-leader-assistant" className="text-xs text-cyan">
+                            Assistant Leader
+                          </Label>
+                          <ThemeSelect
+                            id="pr-leader-assistant"
+                            value={leaderAssistantStudentId}
+                            onChange={(e) => setLeaderAssistantStudentId(e.target.value)}
+                            className="h-10 rounded-xl border border-input bg-background px-3 text-xs font-semibold text-foreground outline-none"
+                          >
+                            {students
+                              .filter((s) => s.className === leaderEditClass)
+                              .map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  {s.name} ({s.admissionNo})
+                                </option>
+                              ))}
+                          </ThemeSelect>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-end gap-2 pt-1">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setShowLeaderEditor(false)}
+                          className="rounded-xl text-xs font-semibold"
+                        >
+                          Cancel
+                        </Button>
+                        <Button
+                          type="submit"
+                          size="sm"
+                          disabled={!isClassLeadersChanged}
+                          className="rounded-xl text-xs font-semibold disabled:opacity-50"
+                        >
+                          {isClassLeadersChanged ? 'Save' : 'Saved'}
+                        </Button>
+                      </div>
+                    </form>
+                  </Panel>
+                )}
 
                 <Panel
                   id="principal-leaders-panel"
                   eyebrow="Leaders"
-                  title="Leaders List"
+                  title={`Class Leaders (${CLASS_LEADERS.length})`}
                   icon={UserCheck}
+                  action={
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={showLeaderEditor ? 'default' : 'outline'}
+                      onClick={() => setShowLeaderEditor((prev) => !prev)}
+                      className="h-8 rounded-full px-3 text-xs font-semibold"
+                    >
+                      <UserCog className="mr-1 size-3.5" aria-hidden="true" />
+                      Change
+                    </Button>
+                  }
                 >
-                  <div className="overflow-x-auto rounded-2xl bg-muted/35">
+                  {/* Zero-Overflow Mobile Compact Cards */}
+                  <div className="grid w-full min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 lg:hidden">
+                    {CLASS_LEADERS.map((cl) => {
+                      const studentObj =
+                        students.find((s) => s.id === cl.studentId) ?? students[0]
+                      return (
+                        <div
+                          key={cl.leaderId}
+                          className="flex w-full min-w-0 items-center justify-between gap-2.5 overflow-hidden rounded-2xl bg-muted/45 px-3 py-2.5"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono text-[11px] font-bold text-[#0077CC] dark:text-[#0095F6] tabular-nums">
+                                {cl.leaderId}
+                              </span>
+                              <span
+                                className={cn(
+                                  'rounded-full px-1.5 py-0.5 text-[9px] font-bold',
+                                  cl.roleTitle === 'Main Class Leader'
+                                    ? 'bg-[#0095F6]/15 text-[#0077CC] dark:text-[#0095F6]'
+                                    : 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-400',
+                                )}
+                              >
+                                {cl.roleTitle === 'Main Class Leader' ? 'Main' : 'Asst'}
+                              </span>
+                              <span className="text-[11px] font-bold text-foreground">
+                                {cl.className}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 truncate text-xs font-semibold text-foreground">
+                              {cl.studentName}
+                            </p>
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              title="Change Leader"
+                              aria-label={`Change leader for ${cl.className}`}
+                              onClick={() => {
+                                setLeaderEditClass(cl.className)
+                                setShowLeaderEditor(true)
+                              }}
+                              className="flex size-8 items-center justify-center rounded-xl bg-card text-foreground active:scale-95"
+                            >
+                              <Pencil className="size-3.5" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              title="Parent PDF"
+                              aria-label={`Parent PDF for ${cl.studentName}`}
+                              onClick={() => setPdfReportStudent(studentObj)}
+                              className="flex size-8 items-center justify-center rounded-xl bg-[#0095F6]/14 text-[#0077CC] dark:text-[#0095F6] active:scale-95"
+                            >
+                              <FileText className="size-3.5" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              title="Class Attendance"
+                              aria-label={`Inspect ${cl.className}`}
+                              onClick={() => {
+                                setSelectedClassName(cl.className)
+                                setMonitorView('attendance')
+                                setActiveTab('monitor')
+                              }}
+                              className="flex size-8 items-center justify-center rounded-xl bg-[#0095F6] text-white active:scale-95"
+                            >
+                              <ClipboardCheck className="size-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+
+                  {/* Desktop Table */}
+                  <div className="hidden w-full min-w-0 overflow-x-auto rounded-2xl bg-muted/35 lg:block">
                     <table className="w-full min-w-[780px] border-collapse text-left text-xs">
                       <thead>
                         <tr className="border-b border-border/40 bg-muted/50 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
@@ -3336,12 +3610,11 @@ export function PrincipalDashboard() {
                                     variant="outline"
                                     onClick={() => {
                                       setLeaderEditClass(cl.className)
-                                      const el = document.getElementById('principal-leader-editor')
-                                      el?.scrollIntoView({ behavior: 'smooth' })
+                                      setShowLeaderEditor(true)
                                     }}
                                     className="h-8 rounded-full px-3 text-xs font-semibold"
                                   >
-                                    Change Leader
+                                    Change
                                   </Button>
                                   <Button
                                     type="button"
@@ -3351,18 +3624,19 @@ export function PrincipalDashboard() {
                                     className="h-8 rounded-full bg-[#0095F6]/12 px-3 text-xs font-semibold text-[#0077CC] hover:bg-[#0095F6]/20 dark:text-[#0095F6]"
                                   >
                                     <FileText className="mr-1 size-3.5" aria-hidden="true" />
-                                    Parent PDF
+                                    PDF
                                   </Button>
                                   <Button
                                     type="button"
                                     size="sm"
                                     onClick={() => {
                                       setSelectedClassName(cl.className)
+                                      setMonitorView('attendance')
                                       setActiveTab('monitor')
                                     }}
                                     className="h-8 rounded-xl px-3 text-xs font-semibold"
                                   >
-                                    Inspect Class
+                                    Attendance
                                   </Button>
                                 </div>
                               </td>
@@ -3376,172 +3650,222 @@ export function PrincipalDashboard() {
               </div>
             )}
 
-            {/* SUB-TAB 3: STUDENTS DIRECTORY, ADD/REMOVE STUDENTS, MONTHLY ATTENDANCE EDITOR & LEAVE CONTROL */}
+            {/* SUB-TAB 3: ICON-DRIVEN STUDENTS DIRECTORY & COLLAPSIBLE TOOLS */}
             {peopleSubTab === 'students' && (
-              <div className="flex flex-col gap-6">
-                {/* Principal Add / Edit / Remove Student Panel */}
-                <Panel
-                  id="principal-student-admission-editor"
-                  eyebrow="Students"
-                  title={editingStudentId ? 'Edit Student' : 'Add Student'}
-                  icon={Plus}
-                  action={
-                    (loadAcademyAdminConfig().removedStudentIds?.length ?? 0) > 0 ? (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => {
-                          const removedCount = loadAcademyAdminConfig().removedStudentIds?.length ?? 0
-                          setConfirmRestoreDialog({
-                            title: `Restore ${removedCount} Removed Student${removedCount === 1 ? '' : 's'}?`,
-                            description:
-                              'All previously removed students will be restored back into their original classes.',
-                            confirmLabel: 'Restore',
-                            onConfirm: () => {
-                              restoreAllRemovedStudentsByPrincipal()
-                              refreshAllCampusData()
-                              setStudentAdminToast('Restored removed students!')
-                              setTimeout(() => setStudentAdminToast(null), 4000)
-                            },
-                          })
-                        }}
-                        className="h-8 rounded-xl border-amber-500/40 bg-amber-500/10 px-3 text-xs font-semibold text-amber-500 hover:bg-amber-500/20"
-                      >
-                        <RotateCcw className="mr-1.5 size-3.5" aria-hidden="true" />
-                        Restore ({loadAcademyAdminConfig().removedStudentIds?.length ?? 0})
-                      </Button>
-                    ) : undefined
-                  }
-                >
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault()
-                      if (!isStudentFormValidAndChanged) return
-                      if (editingStudentId) {
-                        updateStudentByPrincipal(editingStudentId, {
-                          name: studentFormName,
-                          admissionNo: studentFormAdmissionNo,
-                          className: studentFormClass,
-                        })
-                        setStudentAdminToast(
-                          `Updated ${studentFormName.trim()} (${studentFormAdmissionNo.trim()} • Class ${studentFormClass})!`,
-                        )
-                        setEditingStudentId(null)
+              <div className="flex w-full min-w-0 flex-col gap-4">
+                {/* 3-Icon Student Tools Bar (Opens 1 tool at a time & auto-closes on Save!) */}
+                <div className="grid w-full min-w-0 grid-cols-3 gap-2 rounded-2xl bg-card p-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (studentToolPanel === 'add' && !editingStudentId) {
+                        setStudentToolPanel(null)
                       } else {
-                        const created = addStudentByPrincipal({
-                          name: studentFormName,
-                          admissionNo: studentFormAdmissionNo,
-                          className: studentFormClass,
-                        })
-                        setStudentAdminToast(
-                          `Added ${created.name} (${created.admissionNo}) to Class ${created.className}!`,
-                        )
+                        setEditingStudentId(null)
+                        setStudentFormName('')
+                        setStudentFormAdmissionNo(getNextSuggestedAdmissionNo(studentFormClass))
+                        setStudentToolPanel('add')
                       }
-                      refreshAllCampusData()
-                      setStudentFormName('')
-                      setStudentFormAdmissionNo(getNextSuggestedAdmissionNo(studentFormClass))
-                      setTimeout(() => setStudentAdminToast(null), 4000)
                     }}
-                    className="flex flex-col gap-4"
+                    className={cn(
+                      'flex min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-2 py-2.5 text-center transition-all active:scale-[0.97]',
+                      studentToolPanel === 'add'
+                        ? 'bg-[#0095F6] text-white shadow-xs'
+                        : 'bg-muted/45 text-muted-foreground hover:bg-muted hover:text-foreground',
+                    )}
                   >
-                    <div className="grid gap-3 sm:grid-cols-3">
-                      <div className="flex flex-col gap-1.5">
-                        <Label htmlFor="pr-st-form-class" className="text-xs">
-                          Class
-                        </Label>
-                        <ThemeSelect
-                          id="pr-st-form-class"
-                          value={studentFormClass}
-                          onChange={(e) => {
-                            const nextCls = e.target.value
-                            setStudentFormClass(nextCls)
-                            if (!editingStudentId) {
-                              setStudentFormAdmissionNo(getNextSuggestedAdmissionNo(nextCls))
-                            }
-                          }}
-                          className="h-10 rounded-xl border border-input bg-background px-3 text-xs font-semibold text-foreground outline-none"
-                        >
-                          {ALL_ACADEMY_CLASS_NAMES.map((cls) => (
-                            <option key={cls} value={cls}>
-                              Class {cls}
-                            </option>
-                          ))}
-                        </ThemeSelect>
-                      </div>
+                    <Plus className="size-4.5 shrink-0" aria-hidden="true" />
+                    <span className="truncate text-[11px] font-bold">
+                      {editingStudentId ? 'Edit Student' : 'Add Student'}
+                    </span>
+                  </button>
 
-                      <div className="flex flex-col gap-1.5">
-                        <Label htmlFor="pr-st-form-name" className="text-xs">
-                          Full Name
-                        </Label>
-                        <Input
-                          id="pr-st-form-name"
-                          required
-                          value={studentFormName}
-                          onChange={(e) => setStudentFormName(e.target.value)}
-                          placeholder="e.g. Muhammed Ameen. K"
-                          className="h-10 rounded-xl text-xs"
-                        />
-                      </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setStudentToolPanel((prev) => (prev === 'monthly' ? null : 'monthly'))
+                    }
+                    className={cn(
+                      'flex min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-2 py-2.5 text-center transition-all active:scale-[0.97]',
+                      studentToolPanel === 'monthly'
+                        ? 'bg-[#0095F6] text-white shadow-xs'
+                        : 'bg-muted/45 text-muted-foreground hover:bg-muted hover:text-foreground',
+                    )}
+                  >
+                    <CalendarCheck className="size-4.5 shrink-0" aria-hidden="true" />
+                    <span className="truncate text-[11px] font-bold">Monthly Att.</span>
+                  </button>
 
-                      <div className="flex flex-col gap-1.5">
-                        <Label htmlFor="pr-st-form-adm" className="text-xs">
-                          Admission No.
-                        </Label>
-                        <div className="flex items-center gap-1.5">
-                          <Input
-                            id="pr-st-form-adm"
-                            required
-                            value={studentFormAdmissionNo}
-                            onChange={(e) => setStudentFormAdmissionNo(e.target.value)}
-                            placeholder="e.g. ICS2K261427"
-                            className="h-10 rounded-xl font-mono text-xs uppercase"
-                          />
-                          {!editingStudentId && (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              onClick={() =>
-                                setStudentFormAdmissionNo(
-                                  getNextSuggestedAdmissionNo(studentFormClass),
-                                )
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setStudentToolPanel((prev) => (prev === 'leave' ? null : 'leave'))
+                    }
+                    className={cn(
+                      'flex min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-2 py-2.5 text-center transition-all active:scale-[0.97]',
+                      studentToolPanel === 'leave'
+                        ? 'bg-[#0095F6] text-white shadow-xs'
+                        : 'bg-muted/45 text-muted-foreground hover:bg-muted hover:text-foreground',
+                    )}
+                  >
+                    <ClipboardCheck className="size-4.5 shrink-0" aria-hidden="true" />
+                    <span className="truncate text-[11px] font-bold">
+                      Leave ({campusMetrics.onLeaveNow})
+                    </span>
+                  </button>
+                </div>
+
+                {/* Toast banner when any student tool saves & auto-closes */}
+                {(studentAdminToast || attendanceSavedToast || leaveSavedToast) && (
+                  <div className="flex items-center gap-1.5 rounded-2xl bg-emerald-500/12 px-3.5 py-2.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                    <Check className="size-4 shrink-0" aria-hidden="true" />
+                    <span className="truncate">
+                      {studentAdminToast || attendanceSavedToast || leaveSavedToast}
+                    </span>
+                  </div>
+                )}
+
+                {/* Collapsible Tool 1: Add / Edit Student */}
+                {studentToolPanel === 'add' && (
+                  <Panel
+                    id="principal-student-admission-editor"
+                    eyebrow="Students"
+                    title={editingStudentId ? 'Edit Student' : 'Add Student'}
+                    icon={Plus}
+                    action={
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingStudentId(null)
+                          setStudentToolPanel(null)
+                        }}
+                        aria-label="Close"
+                        className="flex size-8 items-center justify-center rounded-full bg-muted text-muted-foreground hover:text-foreground"
+                      >
+                        <X className="size-4" aria-hidden="true" />
+                      </button>
+                    }
+                  >
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault()
+                        if (!isStudentFormValidAndChanged) return
+                        if (editingStudentId) {
+                          updateStudentByPrincipal(editingStudentId, {
+                            name: studentFormName,
+                            admissionNo: studentFormAdmissionNo,
+                            className: studentFormClass,
+                          })
+                          setStudentAdminToast(
+                            `Updated ${studentFormName.trim()} (${studentFormAdmissionNo.trim()} • Class ${studentFormClass})!`,
+                          )
+                          setEditingStudentId(null)
+                        } else {
+                          const created = addStudentByPrincipal({
+                            name: studentFormName,
+                            admissionNo: studentFormAdmissionNo,
+                            className: studentFormClass,
+                          })
+                          setStudentAdminToast(
+                            `Added ${created.name} (${created.admissionNo}) to Class ${created.className}!`,
+                          )
+                        }
+                        refreshAllCampusData()
+                        setStudentFormName('')
+                        setStudentFormAdmissionNo(getNextSuggestedAdmissionNo(studentFormClass))
+                        setStudentToolPanel(null)
+                        setTimeout(() => setStudentAdminToast(null), 4000)
+                      }}
+                      className="flex flex-col gap-3.5"
+                    >
+                      <div className="grid gap-3 sm:grid-cols-3">
+                        <div className="flex min-w-0 flex-col gap-1.5">
+                          <Label htmlFor="pr-st-form-class" className="text-xs">
+                            Class
+                          </Label>
+                          <ThemeSelect
+                            id="pr-st-form-class"
+                            value={studentFormClass}
+                            onChange={(e) => {
+                              const nextCls = e.target.value
+                              setStudentFormClass(nextCls)
+                              if (!editingStudentId) {
+                                setStudentFormAdmissionNo(getNextSuggestedAdmissionNo(nextCls))
                               }
-                              className="h-10 shrink-0 rounded-xl px-2.5 text-[11px] font-semibold"
-                            >
-                              Auto ID
-                            </Button>
-                          )}
+                            }}
+                            className="h-10 rounded-xl border border-input bg-background px-3 text-xs font-semibold text-foreground outline-none"
+                          >
+                            {ALL_ACADEMY_CLASS_NAMES.map((cls) => (
+                              <option key={cls} value={cls}>
+                                Class {cls}
+                              </option>
+                            ))}
+                          </ThemeSelect>
+                        </div>
+
+                        <div className="flex min-w-0 flex-col gap-1.5">
+                          <Label htmlFor="pr-st-form-name" className="text-xs">
+                            Full Name
+                          </Label>
+                          <Input
+                            id="pr-st-form-name"
+                            required
+                            value={studentFormName}
+                            onChange={(e) => setStudentFormName(e.target.value)}
+                            placeholder="e.g. Muhammed Ameen. K"
+                            className="h-10 rounded-xl text-xs"
+                          />
+                        </div>
+
+                        <div className="flex min-w-0 flex-col gap-1.5">
+                          <Label htmlFor="pr-st-form-adm" className="text-xs">
+                            Admission No.
+                          </Label>
+                          <div className="flex items-center gap-1.5">
+                            <Input
+                              id="pr-st-form-adm"
+                              required
+                              value={studentFormAdmissionNo}
+                              onChange={(e) => setStudentFormAdmissionNo(e.target.value)}
+                              placeholder="e.g. ICS2K261427"
+                              className="h-10 rounded-xl font-mono text-xs uppercase"
+                            />
+                            {!editingStudentId && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() =>
+                                  setStudentFormAdmissionNo(
+                                    getNextSuggestedAdmissionNo(studentFormClass),
+                                  )
+                                }
+                                className="h-10 shrink-0 rounded-xl px-2.5 text-[11px] font-semibold"
+                              >
+                                Auto ID
+                              </Button>
+                            )}
+                          </div>
                         </div>
                       </div>
-                    </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                      {studentAdminToast ? (
-                        <span className="text-xs font-semibold text-emerald-600 dark:text-lime">
-                          {studentAdminToast}
-                        </span>
-                      ) : (
-                        <span />
-                      )}
-                      <div className="flex items-center gap-2">
-                        {editingStudentId && (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            onClick={() => {
-                              setEditingStudentId(null)
-                              setStudentFormName('')
-                              setStudentFormAdmissionNo(
-                                getNextSuggestedAdmissionNo(studentFormClass),
-                              )
-                            }}
-                            className="rounded-xl text-xs font-semibold"
-                          >
-                            Cancel
-                          </Button>
-                        )}
+                      <div className="flex items-center justify-end gap-2 pt-1">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setEditingStudentId(null)
+                            setStudentFormName('')
+                            setStudentFormAdmissionNo(
+                              getNextSuggestedAdmissionNo(studentFormClass),
+                            )
+                            setStudentToolPanel(null)
+                          }}
+                          className="rounded-xl text-xs font-semibold"
+                        >
+                          Cancel
+                        </Button>
                         <Button
                           type="submit"
                           size="sm"
@@ -3556,21 +3880,31 @@ export function PrincipalDashboard() {
                             : 'Add Student'}
                         </Button>
                       </div>
-                    </div>
-                  </form>
-                </Panel>
-                {/* Monthly Attendance Override Editor + Campus Leave Action side by side */}
-                <div className="grid gap-6 lg:grid-cols-2">
-                  {/* Monthly Attendance Editor */}
+                    </form>
+                  </Panel>
+                )}
+
+                {/* Collapsible Tool 2: Monthly Attendance Editor */}
+                {studentToolPanel === 'monthly' && (
                   <Panel
                     id="principal-monthly-editor"
                     eyebrow="Attendance"
                     title="Monthly Attendance"
                     icon={CalendarCheck}
+                    action={
+                      <button
+                        type="button"
+                        onClick={() => setStudentToolPanel(null)}
+                        aria-label="Close"
+                        className="flex size-8 items-center justify-center rounded-full bg-muted text-muted-foreground hover:text-foreground"
+                      >
+                        <X className="size-4" aria-hidden="true" />
+                      </button>
+                    }
                   >
-                    <form onSubmit={handleSaveMonthAttendance} className="flex flex-col gap-4">
+                    <form onSubmit={handleSaveMonthAttendance} className="flex flex-col gap-3.5">
                       <div className="grid gap-3 sm:grid-cols-2">
-                        <div className="flex flex-col gap-1.5">
+                        <div className="flex min-w-0 flex-col gap-1.5">
                           <Label htmlFor="pr-edit-student" className="text-xs">
                             Select Student
                           </Label>
@@ -3588,9 +3922,9 @@ export function PrincipalDashboard() {
                           </ThemeSelect>
                         </div>
 
-                        <div className="flex flex-col gap-1.5">
+                        <div className="flex min-w-0 flex-col gap-1.5">
                           <span className="text-xs font-medium text-foreground">
-                            Month & Year
+                            Month &amp; Year
                           </span>
                           <MonthYearSelect
                             idPrefix="pr-edit-period"
@@ -3605,7 +3939,6 @@ export function PrincipalDashboard() {
                         </div>
                       </div>
 
-                      {/* Open Days / Working Days / Closed Days */}
                       <div className="grid grid-cols-3 gap-2 rounded-2xl bg-muted/50 p-3 text-xs">
                         <div className="flex flex-col">
                           <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
@@ -3617,7 +3950,7 @@ export function PrincipalDashboard() {
                         </div>
                         <div className="flex flex-col border-l border-border/40 pl-2.5">
                           <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                            Working Days
+                            Working
                           </span>
                           <span className="mt-0.5 font-display text-base font-bold text-foreground tabular-nums">
                             {editPresent + editAbsent + editLeave}
@@ -3625,7 +3958,7 @@ export function PrincipalDashboard() {
                         </div>
                         <div className="flex flex-col border-l border-border/40 pl-2.5">
                           <span className="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
-                            Closed Days
+                            Closed
                           </span>
                           <span className="mt-0.5 font-display text-base font-bold text-amber-700 tabular-nums dark:text-amber-300">
                             {selectedMonthRecord?.closedDays ?? 0}
@@ -3634,7 +3967,7 @@ export function PrincipalDashboard() {
                       </div>
 
                       <div className="grid grid-cols-3 gap-3">
-                        <div className="flex flex-col gap-1.5">
+                        <div className="flex min-w-0 flex-col gap-1.5">
                           <Label htmlFor="pr-present-days" className="text-xs text-emerald-600 dark:text-lime">
                             Present
                           </Label>
@@ -3648,7 +3981,7 @@ export function PrincipalDashboard() {
                             className="h-10 rounded-xl font-mono tabular-nums"
                           />
                         </div>
-                        <div className="flex flex-col gap-1.5">
+                        <div className="flex min-w-0 flex-col gap-1.5">
                           <Label htmlFor="pr-absent-days" className="text-xs text-red-500">
                             Absent
                           </Label>
@@ -3662,7 +3995,7 @@ export function PrincipalDashboard() {
                             className="h-10 rounded-xl font-mono tabular-nums"
                           />
                         </div>
-                        <div className="flex flex-col gap-1.5">
+                        <div className="flex min-w-0 flex-col gap-1.5">
                           <Label htmlFor="pr-leave-days" className="text-xs text-amber-500">
                             Leave
                           </Label>
@@ -3679,7 +4012,7 @@ export function PrincipalDashboard() {
                       </div>
 
                       {editAbsent > 0 && (
-                        <div className="flex flex-col gap-1.5">
+                        <div className="flex min-w-0 flex-col gap-1.5">
                           <Label htmlFor="pr-absent-reason" className="text-xs text-red-500">
                             Absent Reason
                           </Label>
@@ -3699,7 +4032,7 @@ export function PrincipalDashboard() {
                       )}
 
                       {editLeave > 0 && (
-                        <div className="flex flex-col gap-1.5">
+                        <div className="flex min-w-0 flex-col gap-1.5">
                           <Label htmlFor="pr-leave-reason" className="text-xs text-amber-500">
                             Leave Reason
                           </Label>
@@ -3718,16 +4051,16 @@ export function PrincipalDashboard() {
                         </div>
                       )}
 
-                      <div className="flex items-center justify-between gap-3 pt-1">
-                        {attendanceSavedToast ? (
-                          <span className="text-xs font-semibold text-emerald-600 dark:text-lime">
-                            {attendanceSavedToast}
-                          </span>
-                        ) : (
-                          <span className="text-xs text-muted-foreground">
-                            {isPrincipalMonthAttendanceDirty ? 'Unsaved changes' : 'All changes saved'}
-                          </span>
-                        )}
+                      <div className="flex items-center justify-end gap-2 pt-1">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setStudentToolPanel(null)}
+                          className="rounded-xl text-xs font-semibold"
+                        >
+                          Cancel
+                        </Button>
                         <Button
                           type="submit"
                           size="sm"
@@ -3739,13 +4072,25 @@ export function PrincipalDashboard() {
                       </div>
                     </form>
                   </Panel>
+                )}
 
-                  {/* Campus Leave Register Action */}
+                {/* Collapsible Tool 3: Campus Leave Register Action */}
+                {studentToolPanel === 'leave' && (
                   <Panel
                     id="principal-leave-control"
                     eyebrow="Leave"
                     title="Student Leave"
                     icon={ClipboardCheck}
+                    action={
+                      <button
+                        type="button"
+                        onClick={() => setStudentToolPanel(null)}
+                        aria-label="Close"
+                        className="flex size-8 items-center justify-center rounded-full bg-muted text-muted-foreground hover:text-foreground"
+                      >
+                        <X className="size-4" aria-hidden="true" />
+                      </button>
+                    }
                   >
                     <LeavePermissionControls
                       eligibleStudents={students}
@@ -3754,9 +4099,9 @@ export function PrincipalDashboard() {
                       actorRole="principal"
                       classFilterOptions={ALL_ACADEMY_CLASS_NAMES}
                     />
-                    <form onSubmit={handleSubmitLeaveForm} className="flex flex-col gap-4">
+                    <form onSubmit={handleSubmitLeaveForm} className="mt-3 flex flex-col gap-3.5">
                       <div className="grid gap-3 sm:grid-cols-2">
-                        <div className="flex flex-col gap-1.5">
+                        <div className="flex min-w-0 flex-col gap-1.5">
                           <Label htmlFor="pr-leave-student" className="text-xs">
                             Select Student
                           </Label>
@@ -3774,7 +4119,7 @@ export function PrincipalDashboard() {
                           </ThemeSelect>
                         </div>
 
-                        <div className="flex flex-col gap-1.5">
+                        <div className="flex min-w-0 flex-col gap-1.5">
                           <Label htmlFor="pr-leave-action" className="text-xs">
                             Action
                           </Label>
@@ -3816,7 +4161,7 @@ export function PrincipalDashboard() {
                       </div>
 
                       {leaveActionType === 'application' && (
-                        <div className="flex flex-col gap-1.5">
+                        <div className="flex min-w-0 flex-col gap-1.5">
                           <Label htmlFor="pr-leave-reason-select" className="text-xs">
                             Reason
                           </Label>
@@ -3835,7 +4180,7 @@ export function PrincipalDashboard() {
                         </div>
                       )}
 
-                      <div className="flex flex-col gap-1.5">
+                      <div className="flex min-w-0 flex-col gap-1.5">
                         <Label htmlFor="pr-leave-notes" className="text-xs">
                           Note
                         </Label>
@@ -3848,16 +4193,16 @@ export function PrincipalDashboard() {
                         />
                       </div>
 
-                      <div className="flex items-center justify-between gap-3 pt-1">
-                        {leaveSavedToast ? (
-                          <span className="text-xs font-semibold text-emerald-600 dark:text-lime">
-                            {leaveSavedToast}
-                          </span>
-                        ) : (
-                          <span className="text-xs text-muted-foreground">
-                            {campusMetrics.onLeaveNow} on leave
-                          </span>
-                        )}
+                      <div className="flex items-center justify-end gap-2 pt-1">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setStudentToolPanel(null)}
+                          className="rounded-xl text-xs font-semibold"
+                        >
+                          Cancel
+                        </Button>
                         <Button
                           type="submit"
                           size="sm"
@@ -3869,22 +4214,45 @@ export function PrincipalDashboard() {
                       </div>
                     </form>
                   </Panel>
-                </div>
+                )}
 
-                {/* All 181 Students Master Directory */}
+                {/* Student Directory (Immediately Visible, Zero Overflow!) */}
                 <Panel
                   id="principal-student-directory"
                   eyebrow="Students"
-                  title="Student Directory"
+                  title={`Students (${filteredDirectoryStudents.length})`}
                   icon={Users}
                   action={
-                    <span className="text-xs font-semibold text-lime tabular-nums">
-                      {filteredDirectoryStudents.length} / {students.length}
-                    </span>
+                    (loadAcademyAdminConfig().removedStudentIds?.length ?? 0) > 0 ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          const removedCount = loadAcademyAdminConfig().removedStudentIds?.length ?? 0
+                          setConfirmRestoreDialog({
+                            title: `Restore ${removedCount} Removed Student${removedCount === 1 ? '' : 's'}?`,
+                            description:
+                              'All previously removed students will be restored back into their original classes.',
+                            confirmLabel: 'Restore',
+                            onConfirm: () => {
+                              restoreAllRemovedStudentsByPrincipal()
+                              refreshAllCampusData()
+                              setStudentAdminToast('Restored removed students!')
+                              setTimeout(() => setStudentAdminToast(null), 4000)
+                            },
+                          })
+                        }}
+                        className="h-8 rounded-full border-amber-500/40 bg-amber-500/10 px-2.5 text-xs font-semibold text-amber-600 hover:bg-amber-500/20 dark:text-amber-400"
+                      >
+                        <RotateCcw className="mr-1 size-3.5" aria-hidden="true" />
+                        Restore ({loadAcademyAdminConfig().removedStudentIds?.length ?? 0})
+                      </Button>
+                    ) : undefined
                   }
                 >
-                  <div className="flex flex-col gap-4">
-                    <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                  <div className="flex w-full min-w-0 flex-col gap-3">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                       <div className="relative flex-1 sm:max-w-xs">
                         <Search
                           className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground"
@@ -3894,19 +4262,19 @@ export function PrincipalDashboard() {
                           type="search"
                           value={directorySearch}
                           onChange={(e) => setDirectorySearch(e.target.value)}
-                          placeholder="Search name, admission no, or batch..."
+                          placeholder="Search name, adm no, or class..."
                           className="h-10 rounded-xl pl-10 text-xs"
                         />
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
                         <ThemeSelect
                           aria-label="Filter by Class"
                           value={directoryClassFilter}
                           onChange={(e) => setDirectoryClassFilter(e.target.value)}
                           className="h-10 rounded-xl border border-input bg-background px-3 text-xs font-semibold text-foreground outline-none"
                         >
-                          <option value="ALL">All 11 Classes ({students.length} Students)</option>
+                          <option value="ALL">All Classes ({students.length})</option>
                           {CLASS_USTHADS.map((u) => (
                             <option key={u.className} value={u.className}>
                               {u.className}
@@ -3922,16 +4290,99 @@ export function PrincipalDashboard() {
                               e.target.value as 'all' | 'academy' | 'leave',
                             )
                           }
-                          className="h-10 rounded-full border-0 bg-muted px-3.5 text-xs font-semibold text-foreground outline-none"
+                          className="h-10 rounded-xl border border-input bg-background px-3 text-xs font-semibold text-foreground outline-none"
                         >
                           <option value="all">All Status</option>
-                          <option value="academy">Present in Academy</option>
-                          <option value="leave">Currently on Leave</option>
+                          <option value="academy">In Academy</option>
+                          <option value="leave">On Leave</option>
                         </ThemeSelect>
                       </div>
                     </div>
 
-                    <div className="max-h-[540px] overflow-y-auto rounded-2xl bg-muted/40">
+                    {/* Mobile Zero-Overflow Compact Student List */}
+                    <div className="flex max-h-[540px] w-full min-w-0 flex-col gap-2 overflow-y-auto lg:hidden">
+                      {filteredDirectoryStudents.map((item) => (
+                        <div
+                          key={item.student.id}
+                          className="flex w-full min-w-0 items-center justify-between gap-2 overflow-hidden rounded-2xl bg-muted/45 px-3 py-2.5"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <p className="truncate text-xs font-bold text-foreground">
+                                {item.student.name}
+                              </p>
+                              <span
+                                className={cn(
+                                  'shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-bold',
+                                  item.isOnLeave
+                                    ? 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
+                                    : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400',
+                                )}
+                              >
+                                {item.isOnLeave ? 'Leave' : `${item.overallRate}%`}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground tabular-nums">
+                              {item.student.className} · {item.student.admissionNo}
+                            </p>
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              title="Edit Student"
+                              aria-label={`Edit ${item.student.name}`}
+                              onClick={() => {
+                                setEditingStudentId(item.student.id)
+                                setStudentFormClass(item.student.className)
+                                setStudentFormName(item.student.name)
+                                setStudentFormAdmissionNo(item.student.admissionNo)
+                                setStudentToolPanel('add')
+                              }}
+                              className="flex size-8 items-center justify-center rounded-xl bg-card text-foreground active:scale-95"
+                            >
+                              <Pencil className="size-3.5" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              title="Leave / Attendance"
+                              aria-label={`Leave for ${item.student.name}`}
+                              onClick={() => {
+                                setSelectedStudentId(item.student.id)
+                                setLeaveStudentId(item.student.id)
+                                setStudentToolPanel('leave')
+                              }}
+                              className="flex size-8 items-center justify-center rounded-xl bg-card text-foreground active:scale-95"
+                            >
+                              <ClipboardCheck className="size-3.5" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              title="Parent PDF"
+                              aria-label={`Parent PDF for ${item.student.name}`}
+                              onClick={() => setPdfReportStudent(item.student)}
+                              className="flex size-8 items-center justify-center rounded-xl bg-[#0095F6] text-white active:scale-95"
+                            >
+                              <FileText className="size-3.5" aria-hidden="true" />
+                            </button>
+                            <DeleteActionMenu
+                              ariaLabel={`Options for ${item.student.name}`}
+                              onConfirmDelete={() => {
+                                removeStudentByPrincipal(item.student.id)
+                                refreshAllCampusData()
+                                setStudentAdminToast(
+                                  `Removed ${item.student.name} (${item.student.admissionNo}) from roster.`,
+                                )
+                                setTimeout(() => setStudentAdminToast(null), 4000)
+                              }}
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Desktop Master Directory Table */}
+                    <div className="hidden max-h-[540px] w-full min-w-0 overflow-auto rounded-2xl bg-muted/40 lg:block">
                       <table className="w-full min-w-[820px] border-collapse text-left text-xs">
                         <thead className="sticky top-0 z-10 border-b border-border/40 bg-card">
                           <tr className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase whitespace-nowrap">
@@ -3940,7 +4391,7 @@ export function PrincipalDashboard() {
                             <th className="px-3.5 py-3 whitespace-nowrap">Class</th>
                             <th className="px-3 py-3 text-right whitespace-nowrap">Attendance</th>
                             <th className="px-3.5 py-3 whitespace-nowrap">Campus Status</th>
-                            <th className="px-3.5 py-3 text-right whitespace-nowrap">Principal Actions</th>
+                            <th className="px-3.5 py-3 text-right whitespace-nowrap">Actions</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-border">
@@ -3980,14 +4431,11 @@ export function PrincipalDashboard() {
                                       setStudentFormClass(item.student.className)
                                       setStudentFormName(item.student.name)
                                       setStudentFormAdmissionNo(item.student.admissionNo)
-                                      const el = document.getElementById(
-                                        'principal-student-admission-editor',
-                                      )
-                                      el?.scrollIntoView({ behavior: 'smooth' })
+                                      setStudentToolPanel('add')
                                     }}
                                     className="h-7 rounded-lg px-2 text-[11px] font-semibold"
                                   >
-                                    Edit Info
+                                    Edit
                                   </Button>
                                   <Button
                                     type="button"
@@ -3996,12 +4444,11 @@ export function PrincipalDashboard() {
                                     onClick={() => {
                                       setSelectedStudentId(item.student.id)
                                       setLeaveStudentId(item.student.id)
-                                      const el = document.getElementById('principal-monthly-editor')
-                                      el?.scrollIntoView({ behavior: 'smooth' })
+                                      setStudentToolPanel('monthly')
                                     }}
                                     className="h-7 rounded-lg px-2.5 text-[11px] font-semibold"
                                   >
-                                    Attendance / Leave
+                                    Attendance
                                   </Button>
                                   <Button
                                     type="button"
@@ -4010,7 +4457,7 @@ export function PrincipalDashboard() {
                                     className="h-7 rounded-full bg-[#0095F6] px-3 text-[11px] font-semibold text-white hover:bg-[#0077CC]"
                                   >
                                     <FileText className="mr-1 size-3" aria-hidden="true" />
-                                    Parent PDF
+                                    PDF
                                   </Button>
                                   <DeleteActionMenu
                                     ariaLabel={`Options for ${item.student.name}`}

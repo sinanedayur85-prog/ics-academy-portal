@@ -17,7 +17,7 @@ export function Panel({ id, title, eyebrow, icon: Icon, action, className, child
       id={id}
       aria-labelledby={`${id}-title`}
       className={cn(
-        'scroll-mt-24 overflow-hidden rounded-3xl bg-card p-4 transition-colors duration-200 sm:p-5 md:p-6',
+        'w-full min-w-0 max-w-full scroll-mt-24 overflow-hidden rounded-3xl bg-card p-4 transition-colors duration-200 sm:p-5 md:p-6',
         className,
       )}
     >

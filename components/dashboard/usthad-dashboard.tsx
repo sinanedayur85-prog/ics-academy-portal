@@ -434,6 +434,7 @@ export function UsthadDashboard() {
     const nextMap = { ...periodSubmissionsMap, [subKey]: updatedSub }
     setPeriodSubmissionsMap(nextMap)
     savePeriodAttendanceSubmissions(nextMap)
+    setExpandedPeriodKey(null)
     setSubstituteToast(
       `${subUsthad.name} assigned as Substitute for Class ${slot.className} · ${slot.periodLabel} (${periodAttendanceDate}). Notification & alarm synced.`,
     )
@@ -447,6 +448,7 @@ export function UsthadDashboard() {
       role: 'Usthad',
     })
     setPeriodSubmissionsMap(nextMap)
+    setExpandedPeriodKey(null)
     setSubstituteToast(
       `Substitute cancelled for Class ${slot.className} · ${slot.periodLabel}. Returned to your periods.`,
     )
@@ -1438,7 +1440,7 @@ export function UsthadDashboard() {
 
         <main
           className={cn(
-            'mx-auto flex max-w-7xl flex-col lg:gap-6 lg:px-8 lg:py-10',
+            'mx-auto flex w-full min-w-0 max-w-7xl flex-col lg:gap-6 lg:px-8 lg:py-10',
             mobileTab === 'chat'
               ? 'max-lg:flex-1 max-lg:min-h-0 max-lg:w-full max-lg:max-w-none max-lg:gap-0 max-lg:p-0 max-lg:overflow-hidden'
               : 'gap-5 px-3.5 py-5 sm:gap-6 sm:px-5 sm:py-7 md:px-8 md:py-10',
@@ -2122,8 +2124,8 @@ export function UsthadDashboard() {
                                   : 'Assign another Usthad for this period. They will get a notification, 30s alarm & attendance access.'}
                               </p>
                             </div>
-                            <div className="flex flex-wrap items-center gap-2">
-                              <select
+                            <div className="flex min-w-0 flex-wrap items-center gap-2">
+                              <ThemeSelect
                                 aria-label="Select Substitute Usthad"
                                 value={draftSubId}
                                 onChange={(e) =>
@@ -2132,14 +2134,14 @@ export function UsthadDashboard() {
                                     [slotKey]: e.target.value,
                                   }))
                                 }
-                                className="h-10 min-w-[180px] rounded-xl bg-background px-3 text-xs font-medium text-foreground outline-none ring-1 ring-border focus:ring-2 focus:ring-[#0095F6]"
+                                className="h-10 w-full sm:w-auto sm:min-w-[180px] rounded-xl bg-background px-3 text-xs font-medium text-foreground ring-1 ring-border"
                               >
                                 {availableSubstituteUsthads.map((u) => (
                                   <option key={u.id} value={u.id}>
                                     {u.name}
                                   </option>
                                 ))}
-                              </select>
+                              </ThemeSelect>
                               <Button
                                 type="button"
                                 size="sm"

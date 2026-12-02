@@ -352,6 +352,12 @@ pre {
     max-width: 100%;
     overflow-x: clip;
   }
+  main,
+  section,
+  article {
+    min-width: 0;
+    max-width: 100%;
+  }
   @media all and (display-mode: standalone) {
     html,
     body {

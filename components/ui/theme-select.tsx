@@ -177,6 +177,7 @@ export function ThemeSelect({
   }, [isOpen])
 
   const handleSelect = (newValue: string) => {
+    setIsOpen(false)
     if (value === undefined) {
       setInternalValue(newValue)
     }
@@ -189,7 +190,6 @@ export function ThemeSelect({
       } as unknown as React.ChangeEvent<HTMLSelectElement>
       onChange(syntheticEvent)
     }
-    setIsOpen(false)
   }
 
   const cleanedClassName = className
@@ -235,19 +235,25 @@ export function ThemeSelect({
       {isOpen &&
         typeof document !== "undefined" &&
         createPortal(
-          <div
-            ref={menuRef}
-            role="listbox"
-            style={{
-              position: "fixed",
-              top: menuStyle.top !== undefined ? `${menuStyle.top}px` : undefined,
-              bottom: menuStyle.bottom !== undefined ? `${menuStyle.bottom}px` : undefined,
-              left: `${menuStyle.left}px`,
-              width: `${menuStyle.width}px`,
-              zIndex: 9999,
-            }}
-            className="overflow-hidden rounded-3xl border border-border/70 bg-white dark:bg-[#0E1419] shadow-[0_20px_55px_rgba(0,0,0,0.28)] dark:shadow-[0_24px_65px_rgba(0,0,0,0.85)] animate-in fade-in zoom-in-95 duration-150"
-          >
+          <>
+            <div
+              aria-hidden="true"
+              onClick={() => setIsOpen(false)}
+              className="fixed inset-0 z-[9998] bg-black/15"
+            />
+            <div
+              ref={menuRef}
+              role="listbox"
+              style={{
+                position: "fixed",
+                top: menuStyle.top !== undefined ? `${menuStyle.top}px` : undefined,
+                bottom: menuStyle.bottom !== undefined ? `${menuStyle.bottom}px` : undefined,
+                left: `${menuStyle.left}px`,
+                width: `${menuStyle.width}px`,
+                zIndex: 9999,
+              }}
+              className="overflow-hidden rounded-3xl border border-border/70 bg-white dark:bg-[#0E1419] shadow-[0_20px_55px_rgba(0,0,0,0.28)] dark:shadow-[0_24px_65px_rgba(0,0,0,0.85)] animate-in fade-in zoom-in-95 duration-150"
+            >
             {showSearch && (
               <div className="border-b border-border/50 p-2.5 bg-[#F3F5F7] dark:bg-[#080C10]">
                 <div className="relative flex items-center">
@@ -317,7 +323,8 @@ export function ThemeSelect({
                 })
               )}
             </div>
-          </div>,
+            </div>
+          </>,
           document.body
         )}
     </>

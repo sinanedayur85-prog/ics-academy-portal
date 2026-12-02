@@ -21,6 +21,7 @@ import {
   UserMinus,
   UserX,
   Users,
+  X,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ConfirmActionDialog } from '@/components/ui/confirm-action-dialog'
@@ -166,8 +167,18 @@ export function ClassLeaderAttendanceCard({
   const [otherReasonDraftByStudent, setOtherReasonDraftByStudent] = useState<
     Record<string, string>
   >({})
+  const [expandedPeriodIndex, setExpandedPeriodIndex] = useState<number | null>(null)
+  const [notHeldReasonOpen, setNotHeldReasonOpen] = useState<boolean>(false)
   const [reportStudent, setReportStudent] = useState<Student | null>(null)
   const [configVersion, setConfigVersion] = useState(0)
+
+  // Collapse open accordion period cleanly when switching class or date
+  useEffect(() => {
+    setExpandedPeriodIndex(null)
+    setNotHeldReasonOpen(false)
+    setOpenReasonStudentId(null)
+    setOtherReasonStudentId(null)
+  }, [leader.className, selectedDate])
 
   const effectiveRoleLabel =
     actorRoleLabel ?? (highlightLeaderBadge ? 'Class Leader' : 'Usthad')
@@ -592,8 +603,12 @@ export function ClassLeaderAttendanceCard({
     setSubmissions(updated)
     savePeriodAttendanceSubmissions(updated)
     setConfirmDeleteOpen(false)
+    setNotHeldReasonOpen(false)
     const submittedMsg = `${activePeriod.label} (${activePeriod.subject}) marked as "Class Not Held". Student attendance is locked for this period.`
     setJustSubmittedMessage(submittedMsg)
+    if (!inlineFocusedMode) {
+      setExpandedPeriodIndex(null)
+    }
     onAttendanceSubmitted?.(submittedMsg)
   }
 
@@ -666,10 +681,15 @@ export function ClassLeaderAttendanceCard({
     setSubmissions(updated)
     savePeriodAttendanceSubmissions(updated)
     setConfirmDeleteOpen(false)
+    setOpenReasonStudentId(null)
+    setOtherReasonStudentId(null)
     const submittedMsg = isUpdatingExisting
       ? `${activePeriod.label} (${activePeriod.subject}) attendance updated (${summaryCounts.present} Present, ${summaryCounts.absent} Absent, ${summaryCounts.leave} Leave).`
       : `${activePeriod.label} (${activePeriod.subject}) attendance submitted (${summaryCounts.present} Present, ${summaryCounts.absent} Absent, ${summaryCounts.leave} Leave).`
     setJustSubmittedMessage(submittedMsg)
+    if (!inlineFocusedMode) {
+      setExpandedPeriodIndex(null)
+    }
     onAttendanceSubmitted?.(submittedMsg)
   }
 
@@ -694,198 +714,22 @@ export function ClassLeaderAttendanceCard({
     setDraftRecords(nextDraft)
     setDraftReasons(nextReasons)
     setConfirmDeleteOpen(false)
+    setNotHeldReasonOpen(false)
+    if (!inlineFocusedMode) {
+      setExpandedPeriodIndex(null)
+    }
     setJustSubmittedMessage(
       `${activePeriod.label} (${activePeriod.subject}) attendance deleted and reset to Pending.`,
     )
   }
 
-  const contentBody = (
-    <div className={cn('flex flex-col', inlineFocusedMode ? 'gap-3.5' : 'gap-6')}>
-      {!inlineFocusedMode && (
-        <>
-        {/* Top Bar: Date Picker & Leader Info */}
-        <div className="flex flex-col justify-between gap-4 rounded-2xl bg-muted/45 p-4 sm:flex-row sm:items-center">
-          <div className="flex flex-col gap-1">
-            <p className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-              {isStaffViewer ? `Class ${leader.className} Periods` : 'Daily Periods'}
-            </p>
-            {classLeaders.length > 0 && (
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                Leaders:{' '}
-                {classLeaders.map((cl, idx) => (
-                  <span key={cl.leaderId}>
-                    {idx > 0 ? '  ·  ' : ''}
-                    <strong className="text-[#0077CC] dark:text-[#0095F6]">
-                      {cl.studentName}
-                      {isStaffViewer || cl.studentId === leader.id
-                        ? ` (${cl.leaderId})`
-                        : ''}
-                    </strong>
-                  </span>
-                ))}
-              </p>
-            )}
-          </div>
-          <div className="flex items-center gap-3">
-            <label
-              htmlFor="leader-attendance-date"
-              className="text-xs font-semibold tracking-wider text-muted-foreground uppercase whitespace-nowrap"
-            >
-              Date
-            </label>
-            <Input
-              id="leader-attendance-date"
-              type="date"
-              value={selectedDate}
-              onChange={(e) => setSelectedDate(e.target.value || getTodayDateString())}
-              className="h-10 w-44 rounded-full tabular-nums"
-            />
-          </div>
-        </div>
+  const teachingPeriods = useMemo(
+    () => periods.filter((p) => !p.isNonTeaching),
+    [periods],
+  )
 
-        {/* Period Selector Tabs */}
-        <div className="flex flex-col gap-2.5">
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-              Select Period (Semester {activeSemester} Schedule)
-            </p>
-            <p className="text-xs text-muted-foreground tabular-nums">
-              {activePeriod.time}
-            </p>
-          </div>
-
-          <div
-            role="tablist"
-            aria-label="Class periods"
-            className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-5"
-          >
-            {periods.map((period) => {
-              const periodKey = `${selectedDate}__${leader.className}__${period.index}`
-              const sub = !period.isNonTeaching ? submissions[periodKey] : undefined
-              const isSubmitted = Boolean(sub)
-              const sessionState = sub?.sessionStatus ?? (isSubmitted ? 'conducted' : 'pending')
-              const isSelected = period.index === activePeriod.index
-              const isOwnedByRestrictedUsthad = restrictedUsthad
-                ? !period.isNonTeaching && doesUsthadMatchTeacherName(restrictedUsthad, period.teacher)
-                : true
-              const isBreakSlot =
-                period.subject.toLowerCase().includes('refreshment') ||
-                period.subject.toLowerCase().includes('break')
-
-              return (
-                <button
-                  key={period.index}
-                  type="button"
-                  role="tab"
-                  aria-selected={isSelected}
-                  onClick={() => setSelectedPeriodIndex(period.index)}
-                  className={cn(
-                    'flex flex-col justify-between gap-2 rounded-2xl p-3.5 text-left transition-all duration-150 outline-none active:scale-[0.98]',
-                    period.isNonTeaching
-                      ? isSelected
-                        ? 'bg-muted/80 shadow-xs'
-                        : 'bg-muted/30 text-muted-foreground hover:bg-muted/50'
-                      : isSelected
-                        ? sessionState === 'not-held'
-                          ? 'bg-red-500/15 shadow-xs'
-                          : 'bg-[#0095F6]/15 shadow-xs'
-                        : sessionState === 'not-held'
-                          ? 'bg-red-500/[0.06] hover:bg-red-500/12'
-                          : !isOwnedByRestrictedUsthad
-                            ? 'bg-muted/30 opacity-80 hover:opacity-100'
-                            : 'bg-muted/40 hover:bg-muted/70',
-                  )}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span
-                      className={cn(
-                        'text-xs font-bold tracking-wider uppercase',
-                        period.isNonTeaching
-                          ? 'text-muted-foreground'
-                          : isSelected
-                            ? sessionState === 'not-held'
-                              ? 'text-red-500 dark:text-red-400'
-                              : 'text-[#0077CC] dark:text-[#0095F6]'
-                            : 'text-foreground',
-                      )}
-                    >
-                      {period.label}
-                    </span>
-                    {period.isNonTeaching ? (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
-                        <Clock className="size-3" aria-hidden="true" />
-                        Routine
-                      </span>
-                    ) : sessionState === 'not-held' ? (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-600 dark:text-red-400">
-                        <Ban className="size-3.5" aria-hidden="true" />
-                        Not Held
-                      </span>
-                    ) : isSubmitted ? (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
-                        <CheckCircle2 className="size-3.5" aria-hidden="true" />
-                        Conducted
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-600 dark:text-amber-400">
-                        <Clock className="size-3" aria-hidden="true" />
-                        Pending
-                      </span>
-                    )}
-                  </div>
-
-                  <div dir={/[\u0600-\u06FF]/.test(period.subject) ? 'rtl' : 'ltr'}>
-                    <p
-                      className={cn(
-                        'line-clamp-1 font-semibold text-foreground',
-                        /[\u0600-\u06FF]/.test(period.subject) ? 'font-arabic text-base' : 'text-sm',
-                      )}
-                    >
-                      {normalizeArabicTimetableText(period.subject) || '—'}
-                    </p>
-                    {!period.isNonTeaching && period.teacher.trim() && (
-                      <p
-                        className={cn(
-                          'mt-0.5 line-clamp-1 text-muted-foreground',
-                          /[\u0600-\u06FF]/.test(period.teacher) ? 'font-arabic text-sm' : 'text-xs',
-                        )}
-                      >
-                        {period.teacher}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="flex items-center justify-between gap-1.5">
-                    <p className="text-[11px] font-medium text-muted-foreground tabular-nums">
-                      {period.time}
-                    </p>
-                    {restrictedUsthad && !period.isNonTeaching && (
-                      <span
-                        className={cn(
-                          'inline-flex items-center gap-1 text-[10px] font-bold',
-                          isOwnedByRestrictedUsthad
-                            ? 'text-[#0077CC] dark:text-[#0095F6]'
-                            : 'text-muted-foreground',
-                        )}
-                      >
-                        {isOwnedByRestrictedUsthad ? (
-                          '• My Period'
-                        ) : (
-                          <>
-                            <Lock className="size-2.5" aria-hidden="true" />
-                            View Only
-                          </>
-                        )}
-                      </span>
-                    )}
-                  </div>
-                </button>
-              )
-            })}
-          </div>
-        </div>
-        </>
-      )}
+  const activePeriodEditor = (
+    <div className="flex min-w-0 flex-col gap-3.5">
 
         {/* Non-Teaching Slot Informational View (No Attendance Required) */}
         {isActivePeriodNonTeaching ? (
@@ -1023,6 +867,7 @@ export function ClassLeaderAttendanceCard({
                 onClick={() => {
                   if (isPeriodLockedForUsthad) return
                   setDraftSessionStatus('conducted')
+                  setNotHeldReasonOpen(false)
                   setJustSubmittedMessage(null)
                 }}
                 className={cn(
@@ -1044,6 +889,7 @@ export function ClassLeaderAttendanceCard({
                 onClick={() => {
                   if (isPeriodLockedForUsthad) return
                   setDraftSessionStatus('not-held')
+                  setNotHeldReasonOpen(true)
                   setJustSubmittedMessage(null)
                 }}
                 className={cn(
@@ -1059,43 +905,64 @@ export function ClassLeaderAttendanceCard({
             </div>
           </div>
 
-          {/* Reason Controls when Not Held */}
+          {/* Reason Controls when Not Held (Auto-closes immediately after selecting a reason) */}
           {isSessionNotHeld && (
             <div className="flex flex-col gap-3 border-t border-border/40 pt-3">
               <div className="flex flex-col gap-2">
-                <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-                  Reason Why Regular Usthad Did Not Take Class:
-                </span>
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {NOT_HELD_REASONS.map((reason) => {
-                    const isSelected = draftNotHeldReason === reason
-                    return (
-                      <button
-                        key={reason}
-                        type="button"
-                        disabled={isPeriodLockedForUsthad}
-                        onClick={() => {
-                          if (isPeriodLockedForUsthad) return
-                          setDraftNotHeldReason(reason)
-                          setJustSubmittedMessage(null)
-                        }}
-                        className={cn(
-                          'flex items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium transition-all disabled:cursor-not-allowed',
-                          isSelected
-                            ? 'bg-red-500/18 font-semibold text-red-700 dark:text-red-200'
-                            : 'bg-card/80 text-muted-foreground hover:bg-muted hover:text-foreground',
-                        )}
-                      >
-                        {isSelected ? (
-                          <Check className="size-3.5 shrink-0" aria-hidden="true" />
-                        ) : (
-                          <span className="size-3.5 shrink-0 rounded-full bg-muted-foreground/25" />
-                        )}
-                        <span className="line-clamp-1">{reason}</span>
-                      </button>
-                    )
-                  })}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+                    Reason:
+                  </span>
+                  <button
+                    type="button"
+                    disabled={isPeriodLockedForUsthad}
+                    onClick={() => setNotHeldReasonOpen((prev) => !prev)}
+                    className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-red-500/15 px-3 py-1.5 text-xs font-semibold text-red-700 transition-colors hover:bg-red-500/22 disabled:opacity-60 dark:text-red-300"
+                  >
+                    <span className="truncate">{draftNotHeldReason}</span>
+                    <ChevronDown
+                      className={cn(
+                        'size-3.5 shrink-0 transition-transform duration-150',
+                        notHeldReasonOpen && 'rotate-180',
+                      )}
+                      aria-hidden="true"
+                    />
+                  </button>
                 </div>
+
+                {notHeldReasonOpen && (
+                  <div className="grid gap-1.5 sm:grid-cols-2">
+                    {NOT_HELD_REASONS.map((reason) => {
+                      const isSelected = draftNotHeldReason === reason
+                      return (
+                        <button
+                          key={reason}
+                          type="button"
+                          disabled={isPeriodLockedForUsthad}
+                          onClick={() => {
+                            if (isPeriodLockedForUsthad) return
+                            setDraftNotHeldReason(reason)
+                            setNotHeldReasonOpen(false)
+                            setJustSubmittedMessage(null)
+                          }}
+                          className={cn(
+                            'flex items-center gap-2 rounded-xl px-3 py-2.5 text-left text-xs font-medium transition-all disabled:cursor-not-allowed',
+                            isSelected
+                              ? 'bg-red-500/18 font-semibold text-red-700 dark:text-red-200'
+                              : 'bg-card/80 text-muted-foreground hover:bg-muted hover:text-foreground',
+                          )}
+                        >
+                          {isSelected ? (
+                            <Check className="size-3.5 shrink-0" aria-hidden="true" />
+                          ) : (
+                            <span className="size-3.5 shrink-0 rounded-full bg-muted-foreground/25" />
+                          )}
+                          <span className="line-clamp-1">{reason}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
               </div>
 
               {isSessionNotHeld && (
@@ -1798,6 +1665,214 @@ export function ClassLeaderAttendanceCard({
         </div>
           </>
         )}
+    </div>
+  )
+
+  const contentBody = (
+    <div className={cn('flex min-w-0 flex-col', inlineFocusedMode ? 'gap-3.5' : 'gap-4')}>
+      {inlineFocusedMode ? (
+        activePeriodEditor
+      ) : (
+        <>
+          {/* Compact Date Picker & Leader Bar */}
+          <div className="flex min-w-0 flex-col justify-between gap-3 rounded-2xl bg-muted/45 p-3.5 sm:flex-row sm:items-center">
+            <div className="min-w-0 flex flex-col gap-0.5">
+              <p className="text-[11px] font-bold tracking-wider text-muted-foreground uppercase">
+                {isStaffViewer ? `Class ${leader.className} · Sem ${activeSemester}` : `Daily Periods · Sem ${activeSemester}`}
+              </p>
+              {classLeaders.length > 0 && (
+                <p className="truncate text-xs text-muted-foreground">
+                  Leaders:{' '}
+                  {classLeaders.map((cl, idx) => (
+                    <span key={cl.leaderId}>
+                      {idx > 0 ? ' · ' : ''}
+                      <strong className="text-[#0077CC] dark:text-[#0095F6]">
+                        {cl.studentName}
+                      </strong>
+                    </span>
+                  ))}
+                </p>
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <label
+                htmlFor="leader-attendance-date"
+                className="text-[11px] font-bold tracking-wider text-muted-foreground uppercase whitespace-nowrap"
+              >
+                Date
+              </label>
+              <Input
+                id="leader-attendance-date"
+                type="date"
+                value={selectedDate}
+                onChange={(e) => setSelectedDate(e.target.value || getTodayDateString())}
+                className="h-9 w-40 rounded-full text-xs tabular-nums"
+              />
+            </div>
+          </div>
+
+          {/* Instant confirmation banner shown when period auto-collapses after Save */}
+          {justSubmittedMessage && expandedPeriodIndex === null && (
+            <div className="flex items-center justify-between gap-2 rounded-2xl bg-emerald-500/12 px-3.5 py-2.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+              <div className="flex min-w-0 items-center gap-2">
+                <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
+                <span className="truncate">{justSubmittedMessage}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setJustSubmittedMessage(null)}
+                aria-label="Dismiss message"
+                className="flex size-7 shrink-0 items-center justify-center rounded-full hover:bg-emerald-500/15"
+              >
+                <X className="size-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          {/* Tap-to-Expand Period Accordion (mirrors Usthad Dashboard My Periods — zero scrolling!) */}
+          <div className="flex min-w-0 flex-col gap-2">
+            <p className="text-[11px] font-semibold text-muted-foreground">
+              Tap a period to mark attendance — closes automatically on submit.
+            </p>
+            {teachingPeriods.map((period) => {
+              const periodKey = `${selectedDate}__${leader.className}__${period.index}`
+              const sub = submissions[periodKey]
+              const isSubmitted = Boolean(sub)
+              const sessionState = sub?.sessionStatus ?? (isSubmitted ? 'conducted' : 'pending')
+              const isExpanded = expandedPeriodIndex === period.index
+              const isOwnedByRestrictedUsthad = restrictedUsthad
+                ? doesUsthadMatchTeacherName(restrictedUsthad, period.teacher)
+                : true
+
+              return (
+                <div key={period.index} className="min-w-0 flex flex-col">
+                  <button
+                    type="button"
+                    aria-expanded={isExpanded}
+                    onClick={() => {
+                      if (isExpanded) {
+                        setExpandedPeriodIndex(null)
+                      } else {
+                        setSelectedPeriodIndex(period.index)
+                        setExpandedPeriodIndex(period.index)
+                        setJustSubmittedMessage(null)
+                      }
+                    }}
+                    className={cn(
+                      'flex w-full min-w-0 items-center justify-between gap-3 rounded-2xl px-3.5 py-3 text-left transition-all duration-150 active:scale-[0.99]',
+                      isExpanded
+                        ? sessionState === 'not-held'
+                          ? 'bg-red-600 text-white shadow-sm'
+                          : 'bg-[#0095F6] text-white shadow-sm'
+                        : sessionState === 'not-held'
+                          ? 'bg-red-500/[0.08] text-foreground hover:bg-red-500/14'
+                          : !isOwnedByRestrictedUsthad
+                            ? 'bg-muted/30 text-foreground opacity-80 hover:opacity-100'
+                            : 'bg-muted/45 text-foreground hover:bg-muted/75',
+                    )}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={cn(
+                            'rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider',
+                            isExpanded
+                              ? 'bg-white/20 text-white'
+                              : 'bg-[#0095F6]/14 text-[#0077CC] dark:text-[#0095F6]',
+                          )}
+                        >
+                          {period.label}
+                        </span>
+                        <span
+                          className={cn(
+                            'text-[11px] font-medium tabular-nums',
+                            isExpanded ? 'text-white/85' : 'text-muted-foreground',
+                          )}
+                        >
+                          {period.time}
+                        </span>
+                        {sessionState === 'not-held' ? (
+                          <span
+                            className={cn(
+                              'inline-flex items-center gap-1 text-[11px] font-semibold',
+                              isExpanded ? 'text-white' : 'text-red-600 dark:text-red-400',
+                            )}
+                          >
+                            <Ban className="size-3" aria-hidden="true" />
+                            Not Held
+                          </span>
+                        ) : isSubmitted ? (
+                          <span
+                            className={cn(
+                              'inline-flex items-center gap-1 text-[11px] font-semibold',
+                              isExpanded ? 'text-white' : 'text-emerald-600 dark:text-emerald-400',
+                            )}
+                          >
+                            <CheckCircle2 className="size-3" aria-hidden="true" />
+                            Saved
+                          </span>
+                        ) : (
+                          <span
+                            className={cn(
+                              'inline-flex items-center gap-1 text-[11px] font-medium',
+                              isExpanded ? 'text-white/90' : 'text-amber-600 dark:text-amber-400',
+                            )}
+                          >
+                            <Clock className="size-3" aria-hidden="true" />
+                            Pending
+                          </span>
+                        )}
+                      </div>
+
+                      <div
+                        className="mt-1 flex min-w-0 items-baseline justify-between gap-2"
+                        dir={/[\u0600-\u06FF]/.test(period.subject) ? 'rtl' : 'ltr'}
+                      >
+                        <p
+                          className={cn(
+                            'truncate font-semibold',
+                            /[\u0600-\u06FF]/.test(period.subject) ? 'font-arabic text-base' : 'text-sm',
+                            isExpanded ? 'text-white' : 'text-foreground',
+                          )}
+                        >
+                          {normalizeArabicTimetableText(period.subject) || '—'}
+                        </p>
+                      </div>
+
+                      {period.teacher.trim() && (
+                        <p
+                          className={cn(
+                            'mt-0.5 truncate text-xs',
+                            isExpanded ? 'text-white/85' : 'text-muted-foreground',
+                          )}
+                        >
+                          {period.teacher}
+                          {restrictedUsthad && !isOwnedByRestrictedUsthad ? ' · View Only' : ''}
+                        </p>
+                      )}
+                    </div>
+
+                    <ChevronDown
+                      className={cn(
+                        'size-5 shrink-0 transition-transform duration-150',
+                        isExpanded ? 'rotate-180 text-white' : 'text-muted-foreground',
+                      )}
+                      aria-hidden="true"
+                    />
+                  </button>
+
+                  {isExpanded && (
+                    <div className="mt-2 min-w-0 rounded-2xl border border-[#0095F6]/25 bg-card p-3 shadow-xs sm:p-4">
+                      {activePeriodEditor}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </>
+      )}
+
       <ParentReportModal
         student={reportStudent}
         onClose={() => setReportStudent(null)}

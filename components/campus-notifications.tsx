@@ -451,6 +451,7 @@ export function CampusNotificationBell({
         kind: 'success',
         text: 'Real-time background notifications are now active on this device.',
       })
+      window.setTimeout(() => setOpen(false), 650)
     } else if (res.error) {
       setFeedback({ kind: 'error', text: res.error })
     }
@@ -466,6 +467,7 @@ export function CampusNotificationBell({
       kind: 'success',
       text: 'Background notifications paused on this device.',
     })
+    window.setTimeout(() => setOpen(false), 650)
     setBusy(false)
   }
 
@@ -476,6 +478,7 @@ export function CampusNotificationBell({
     if (outcome === 'accepted') {
       setDeferredPrompt(null)
       setIsStandalone(true)
+      window.setTimeout(() => setOpen(false), 450)
     }
   }
 
