@@ -50,6 +50,7 @@ import {
   Users,
   X,
 } from 'lucide-react'
+import { ConfirmActionDialog } from '@/components/ui/confirm-action-dialog'
 import { DeleteActionMenu } from '@/components/ui/delete-action-menu'
 import { MonthYearSelect } from '@/components/ui/month-year-select'
 import { ThemeSelect } from '@/components/ui/theme-select'
@@ -61,6 +62,7 @@ import {
 } from '@/components/campus-notifications'
 import { UsthadAcademicHub } from '@/components/dashboard/campus-academic-hub'
 import { CampusMessenger } from '@/components/dashboard/campus-messenger'
+import { exportUsthadDailyAttendanceVectorPdf } from '@/components/dashboard/daily-attendance-pdf'
 import { exportNoticeAsPdf, printOfficialNotice } from '@/components/dashboard/notice-pdf'
 import {
   ABSENT_REASONS,
@@ -70,6 +72,7 @@ import {
   CLASS_USTHADS,
   HIGH_SCHOOL_CLASS_NAMES,
   OFFICIAL_CLASS_USTHADS,
+  canUsthadManageLeaveForClass,
   deletePeriodAttendanceSubmission,
   doesUsthadMatchTeacherName,
   ensureCleanLaunchStorage,
@@ -82,6 +85,7 @@ import {
   getEffectiveStudentAttendance,
   getNoticeTargetClasses,
   getUsthadEffectivePeriodsForDate,
+  getUsthadLeaveAuthorizedClasses,
   getUsthadScheduledPeriodsAcrossClasses,
   getUsthadTeachingClasses,
   isHsMergedSchoolClass,
@@ -292,10 +296,14 @@ export function UsthadDashboard() {
     [liveBaseUsthad, configVersion],
   )
 
-  // Inside Usthad Portal, Leave Register, Return Entry & Student Leave Permission are strictly
-  // available ONLY when viewing a starred (★) class where this Usthad is the assigned Class Usthad.
-  // Non-starred classes are Subject Usthad mode (Principal manages all 11 classes in Principal Command Center).
-  const canManageLeaveForActiveClass = isAssignedClassUsthadForActiveClass
+  // Leave Register, Return Entry & Student Leave Permission are available for:
+  // 1) Assigned Class Usthads on their starred (★) class(es), AND
+  // 2) Swadr (Usthad Hafiz Fazlul Abid Naeemi) & Usthad Musthafa Saqafi across every class they teach.
+  // All other Subject Usthads remain restricted on non-starred classes.
+  const canManageLeaveForActiveClass = useMemo(
+    () => canUsthadManageLeaveForClass(liveBaseUsthad, activeClassName, activeSemester),
+    [liveBaseUsthad, activeClassName, activeSemester, configVersion],
+  )
 
   const isStaffSecretary = useMemo(() => {
     void configVersion
@@ -356,6 +364,8 @@ export function UsthadDashboard() {
   const [substituteDraftBySlotKey, setSubstituteDraftBySlotKey] = useState<Record<string, string>>({})
   const [substituteToast, setSubstituteToast] = useState<string | null>(null)
   const [periodSubmittedToast, setPeriodSubmittedToast] = useState<string | null>(null)
+  const [dailyPdfBusy, setDailyPdfBusy] = useState(false)
+  const [confirmResetMonthOpen, setConfirmResetMonthOpen] = useState(false)
 
   const effectivePeriodsForDate = useMemo<UsthadEffectivePeriodSlot[]>(
     () =>
@@ -514,10 +524,11 @@ export function UsthadDashboard() {
         }
         scrollTargetId = 'usthad-attendance-top'
       } else if (hash === 'usthad-leave' || hash === 'leave') {
-        const liveBatches = getAssignedClassesForUsthad(baseUsthad)
+        const sem = getActiveSemester()
+        const liveBatches = getUsthadLeaveAuthorizedClasses(baseUsthad, sem)
         if (liveBatches.length === 0) return
         setActiveClassName((currentCls) =>
-          isUsthadAssignedClassUsthadOfBatch(baseUsthad, currentCls)
+          canUsthadManageLeaveForClass(baseUsthad, currentCls, sem)
             ? currentCls
             : liveBatches[0],
         )
@@ -967,9 +978,10 @@ export function UsthadDashboard() {
     detailsText: string,
     overrideDateTime?: { dateString: string; timeString: string },
   ) {
-    const canManageTargetStudent = isUsthadAssignedClassUsthadOfBatch(
+    const canManageTargetStudent = canUsthadManageLeaveForClass(
       liveBaseUsthad,
       targetStudent.className,
+      activeSemester,
     )
     if (!canManageTargetStudent) return
 
@@ -987,7 +999,12 @@ export function UsthadDashboard() {
       recordType,
       dateString,
       timeString,
-      reason: recordType === 'return' ? 'Campus Return (Verified by Class Usthad)' : reasonText,
+      reason:
+        recordType === 'return'
+          ? isAssignedClassUsthadForActiveClass
+            ? 'Campus Return (Verified by Class Usthad)'
+            : `Campus Return (Verified by ${liveBaseUsthad.shortName})`
+          : reasonText,
       details: detailsText,
       status: 'recorded',
       createdAtMs: Date.now(),
@@ -1064,8 +1081,8 @@ export function UsthadDashboard() {
   async function handleDeleteLeaveLog(entry: SavedLeaveEntry) {
     const targetStudentClass = students.find((s) => s.id === entry.studentId)?.className
     const canManageTarget = targetStudentClass
-      ? isUsthadAssignedClassUsthadOfBatch(liveBaseUsthad, targetStudentClass)
-      : isAssignedClassUsthadForActiveClass
+      ? canUsthadManageLeaveForClass(liveBaseUsthad, targetStudentClass, activeSemester)
+      : canManageLeaveForActiveClass
     if (!canManageTarget) return
 
     const existing = loadStudentLeaveEntriesFromStorage(entry.studentId)
@@ -1868,7 +1885,7 @@ export function UsthadDashboard() {
                     Teaching Periods ({effectivePeriodsForDate.length})
                   </h3>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <label htmlFor="usthad-periods-date" className="sr-only">
                     Attendance Date
                   </label>
@@ -1881,6 +1898,34 @@ export function UsthadDashboard() {
                     }}
                     className="h-10 w-40 rounded-full bg-card text-xs font-semibold tabular-nums"
                   />
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={dailyPdfBusy}
+                    onClick={async () => {
+                      if (dailyPdfBusy) return
+                      setDailyPdfBusy(true)
+                      try {
+                        await exportUsthadDailyAttendanceVectorPdf({
+                          usthad: liveBaseUsthad,
+                          dateIso: periodAttendanceDate,
+                          semester: activeSemester,
+                          periodSubmissionsMap,
+                        })
+                      } finally {
+                        setDailyPdfBusy(false)
+                      }
+                    }}
+                    className="h-10 rounded-full bg-foreground px-3.5 text-xs font-semibold text-background hover:bg-foreground/90"
+                    title="Export your daily period attendance as a Vector PDF"
+                  >
+                    {dailyPdfBusy ? (
+                      <Loader2 className="mr-1.5 size-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Download className="mr-1.5 size-3.5" aria-hidden="true" />
+                    )}
+                    Daily PDF
+                  </Button>
                 </div>
               </div>
 
@@ -2283,7 +2328,7 @@ export function UsthadDashboard() {
                     <button
                       type="button"
                       disabled={!hasCurrentMonthOverride && !isUsthadMonthAttendanceDirty}
-                      onClick={handleResetMonthAttendance}
+                      onClick={() => setConfirmResetMonthOpen(true)}
                       className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground disabled:opacity-45"
                     >
                       <RotateCcw className="size-3" aria-hidden="true" />
@@ -4063,6 +4108,23 @@ export function UsthadDashboard() {
         preparedByRole="Class Usthad"
         preparedByName={usthad.name}
         preparedById={usthad.staffId}
+      />
+
+      <ConfirmActionDialog
+        open={confirmResetMonthOpen}
+        variant="restore"
+        title="Reset Month Attendance?"
+        description={
+          selectedStudent && selectedMonthRecord
+            ? `Restore ${selectedMonthRecord.month} ${selectedMonthRecord.year} attendance for ${selectedStudent.name} back to default values?`
+            : 'Restore this month attendance back to default values?'
+        }
+        confirmLabel="Restore"
+        onCancel={() => setConfirmResetMonthOpen(false)}
+        onConfirm={() => {
+          setConfirmResetMonthOpen(false)
+          handleResetMonthAttendance()
+        }}
       />
     </div>
   )

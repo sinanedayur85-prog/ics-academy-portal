@@ -1794,6 +1794,59 @@ export function isUsthadAssignedClassUsthadOfBatch(
   return doesUsthadMatchTeacherName(usthad, classUsthadEntry.name)
 }
 
+/**
+ * Swadr (Usthad Hafiz Fazlul Abid Naeemi, UST-05) and Usthad Musthafa Saqafi (UST-11)
+ * hold extended leave/return registration & student permission authority across EVERY class they teach.
+ */
+export function hasExtendedTeachingClassLeaveAuthority(
+  usthad?: Pick<ClassUsthad, 'id' | 'staffId' | 'name' | 'institutionalRole'> | null,
+): boolean {
+  if (!usthad) return false
+  if (usthad.institutionalRole === 'Swadr') return true
+  const canonicalId = getCanonicalUsthadId(usthad.id)
+  if (canonicalId === 'usthad-05' || canonicalId === 'usthad-11') return true
+  const staffKey = normalizeAdmissionKey(usthad.staffId)
+  if (staffKey === 'UST05' || staffKey === 'UST11') return true
+  const lowerName = String(usthad.name || '').toLowerCase()
+  if (
+    (lowerName.includes('fazl') && lowerName.includes('naeemi')) ||
+    (lowerName.includes('musthafa') && lowerName.includes('saqafi'))
+  ) {
+    return true
+  }
+  return false
+}
+
+export function getUsthadLeaveAuthorizedClasses(
+  usthad: ClassUsthad | null | undefined,
+  semester: 1 | 2 = CURRENT_SEMESTER,
+): string[] {
+  if (!usthad) return []
+  const assigned = getAssignedClassesForUsthad(usthad)
+  if (!hasExtendedTeachingClassLeaveAuthority(usthad)) {
+    return assigned
+  }
+  const merged = new Set<string>(assigned)
+  for (const cls of getUsthadTeachingClasses(usthad, semester)) {
+    merged.add(normalizeClassName(cls))
+  }
+  return ALL_ACADEMY_CLASS_NAMES.filter((cls) => merged.has(cls))
+}
+
+export function canUsthadManageLeaveForClass(
+  usthad: ClassUsthad | null | undefined,
+  className: string,
+  semester: 1 | 2 = CURRENT_SEMESTER,
+): boolean {
+  if (!usthad || !className) return false
+  if (isUsthadAssignedClassUsthadOfBatch(usthad, className)) return true
+  if (hasExtendedTeachingClassLeaveAuthority(usthad)) {
+    const norm = normalizeClassName(className)
+    return getUsthadTeachingClasses(usthad, semester).includes(norm)
+  }
+  return false
+}
+
 export function findUsthadByStaffId(identifier: string): ClassUsthad | undefined {
   const cleaned = normalizeAdmissionKey(identifier)
   if (!cleaned) return undefined
@@ -3385,11 +3438,9 @@ export function getCurrentSessionIdentity(): {
         className: usthad?.className || '',
         assignedClasses: isPrin
           ? ACADEMY_PRINCIPAL.assignedClasses || ['BS 3', 'BS 1']
-          : usthad?.teachingBatches && usthad.teachingBatches.length > 0
-            ? [...usthad.teachingBatches]
-            : usthad?.className
-              ? [usthad.className]
-              : [],
+          : usthad
+            ? getUsthadLeaveAuthorizedClasses(usthad, getActiveSemester())
+            : [],
         isStaff: true,
         isPrincipal: isPrin,
         identifierHint: usthad?.staffId || staffId || undefined,

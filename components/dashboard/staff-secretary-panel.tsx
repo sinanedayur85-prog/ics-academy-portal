@@ -42,6 +42,7 @@ import {
   upsertCampusAcademicRecord,
   type CampusAcademicRecord,
 } from '@/components/dashboard/academic-hub-data'
+import { ConfirmActionDialog } from '@/components/ui/confirm-action-dialog'
 import {
   exportAllClassesSyllabusReportPdf,
   exportStaffMeetingAttendancePdf,
@@ -215,6 +216,7 @@ export function StaffSecretaryPanel({
     () => buildDefaultMeetingAttendance(),
   )
   const [selectedViewingMeetingId, setSelectedViewingMeetingId] = useState<string>('')
+  const [meetingToDelete, setMeetingToDelete] = useState<StaffMeetingRecord | null>(null)
 
   useEffect(() => {
     setRecords(loadCampusAcademicRecords())
@@ -951,11 +953,7 @@ export function StaffSecretaryPanel({
                                 type="button"
                                 size="sm"
                                 variant="outline"
-                                onClick={() => {
-                                  deleteStaffMeetingRecord(m.id)
-                                  setToast(`Deleted meeting record for ${m.date}.`)
-                                  setTimeout(() => setToast(null), 3000)
-                                }}
+                                onClick={() => setMeetingToDelete(m)}
                                 className="h-8 rounded-full px-2.5 text-xs text-red-600 hover:bg-red-500/10"
                                 aria-label={`Delete meeting ${m.date}`}
                               >
@@ -1021,6 +1019,27 @@ export function StaffSecretaryPanel({
           </div>
         </div>
       )}
+
+      <ConfirmActionDialog
+        open={Boolean(meetingToDelete)}
+        variant="delete"
+        title="Delete Meeting Record?"
+        description={
+          meetingToDelete
+            ? `Delete "${meetingToDelete.title}" (${meetingToDelete.date}) and its staff attendance sheet?`
+            : 'Delete this staff meeting record?'
+        }
+        confirmLabel="Delete"
+        onCancel={() => setMeetingToDelete(null)}
+        onConfirm={() => {
+          if (!meetingToDelete) return
+          const targetDate = meetingToDelete.date
+          deleteStaffMeetingRecord(meetingToDelete.id)
+          setMeetingToDelete(null)
+          setToast(`Deleted meeting record for ${targetDate}.`)
+          setTimeout(() => setToast(null), 3000)
+        }}
+      />
     </Panel>
   )
 }

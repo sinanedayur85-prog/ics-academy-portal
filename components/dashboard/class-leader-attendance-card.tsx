@@ -6,6 +6,7 @@ import {
   Ban,
   Check,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Coffee,
   FileText,
@@ -22,6 +23,7 @@ import {
   Users,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { ConfirmActionDialog } from '@/components/ui/confirm-action-dialog'
 import { Input } from '@/components/ui/input'
 import {
   ABSENT_REASONS,
@@ -158,6 +160,12 @@ export function ClassLeaderAttendanceCard({
   const [onLeaveStudentIds, setOnLeaveStudentIds] = useState<Set<string>>(new Set())
   const [justSubmittedMessage, setJustSubmittedMessage] = useState<string | null>(null)
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState<boolean>(false)
+  const [confirmResetOpen, setConfirmResetOpen] = useState<boolean>(false)
+  const [openReasonStudentId, setOpenReasonStudentId] = useState<string | null>(null)
+  const [otherReasonStudentId, setOtherReasonStudentId] = useState<string | null>(null)
+  const [otherReasonDraftByStudent, setOtherReasonDraftByStudent] = useState<
+    Record<string, string>
+  >({})
   const [reportStudent, setReportStudent] = useState<Student | null>(null)
   const [configVersion, setConfigVersion] = useState(0)
 
@@ -165,6 +173,7 @@ export function ClassLeaderAttendanceCard({
     actorRoleLabel ?? (highlightLeaderBadge ? 'Class Leader' : 'Usthad')
   const isStaffViewer =
     effectiveRoleLabel === 'Usthad' ||
+    effectiveRoleLabel === 'Substitute Usthad' ||
     effectiveRoleLabel === 'Class Usthad' ||
     effectiveRoleLabel === 'Principal'
 
@@ -461,7 +470,8 @@ export function ClassLeaderAttendanceCard({
     setDraftReasons((prev) => {
       const next = { ...prev }
       if (status === 'absent') {
-        if (!ABSENT_REASONS.includes(next[studentId] ?? '')) {
+        const existingReason = (next[studentId] ?? '').trim()
+        if (!existingReason || ATTENDANCE_LEAVE_REASONS.includes(existingReason)) {
           next[studentId] = ABSENT_REASONS[0]
         }
       } else if (status === 'leave') {
@@ -473,6 +483,15 @@ export function ClassLeaderAttendanceCard({
       }
       return next
     })
+    if (status === 'absent' || status === 'leave') {
+      setOpenReasonStudentId(studentId)
+      if (otherReasonStudentId && otherReasonStudentId !== studentId) {
+        setOtherReasonStudentId(null)
+      }
+    } else {
+      if (openReasonStudentId === studentId) setOpenReasonStudentId(null)
+      if (otherReasonStudentId === studentId) setOtherReasonStudentId(null)
+    }
     setJustSubmittedMessage(null)
   }
 
@@ -1314,11 +1333,11 @@ export function ClassLeaderAttendanceCard({
                   ? !hasUnsavedChanges
                   : draftSessionStatus === 'conducted' && isAllDefaultPresent)
               }
-              onClick={handleResetPeriod}
+              onClick={() => setConfirmResetOpen(true)}
               className="rounded-full text-xs font-medium text-muted-foreground hover:text-foreground"
             >
               <RotateCcw className="mr-1.5 size-3.5" aria-hidden="true" />
-              Reset
+              Restore
             </Button>
           </div>
         </div>
@@ -1503,59 +1522,197 @@ export function ClassLeaderAttendanceCard({
                     </div>
                   </div>
 
-                  {/* 4-Reason Selector Bar when Absent or Leave is touched */}
+                  {/* Collapsible Absent / Leave Reason Dropdown with "Other" Custom Typing */}
                   {reasonOptions ? (
-                    <div
-                      className={cn(
-                        'flex flex-col gap-2 rounded-2xl p-2.5 sm:ml-10 sm:flex-row sm:items-center sm:justify-between',
-                        status === 'absent'
-                          ? 'bg-red-500/8'
-                          : 'bg-amber-500/8',
-                      )}
-                    >
-                      <span
-                        className={cn(
-                          'text-[11px] font-semibold tracking-wider uppercase whitespace-nowrap',
-                          status === 'absent'
-                            ? 'text-red-600 dark:text-red-400'
-                            : 'text-amber-700 dark:text-amber-300',
-                        )}
-                      >
-                        {status === 'absent' ? 'Select Absent Reason:' : 'Select Leave Reason:'}
-                      </span>
+                    (() => {
+                      const isReasonListOpen = openReasonStudentId === student.id
+                      const isCustomOtherReason =
+                        status === 'absent' &&
+                        (otherReasonStudentId === student.id ||
+                          (Boolean(selectedReason) && !ABSENT_REASONS.includes(selectedReason)))
+                      const otherTextValue =
+                        otherReasonDraftByStudent[student.id] ??
+                        (!ABSENT_REASONS.includes(selectedReason) && selectedReason !== 'Other'
+                          ? selectedReason
+                          : '')
 
-                      <div
-                        role="radiogroup"
-                        aria-label={`${status === 'absent' ? 'Absent' : 'Leave'} reason for ${student.name}`}
-                        className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-4"
-                      >
-                        {reasonOptions.map((reason) => {
-                          const isReasonSelected = selectedReason === reason
-                          return (
-                            <button
-                              key={reason}
-                              type="button"
-                              role="radio"
-                              aria-checked={isReasonSelected}
-                              onClick={() => handleReasonChange(student.id, reason)}
+                      return (
+                        <div
+                          className={cn(
+                            'flex flex-col gap-2 rounded-2xl p-2.5 sm:ml-10',
+                            status === 'absent' ? 'bg-red-500/8' : 'bg-amber-500/8',
+                          )}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span
                               className={cn(
-                                'flex items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-all',
-                                isReasonSelected
-                                  ? status === 'absent'
-                                    ? 'bg-red-500/20 font-semibold text-red-700 dark:text-red-300'
-                                    : 'bg-amber-500/20 font-semibold text-amber-800 dark:text-amber-200'
-                                  : 'bg-card/80 text-muted-foreground hover:bg-muted hover:text-foreground',
+                                'text-[11px] font-semibold tracking-wider uppercase',
+                                status === 'absent'
+                                  ? 'text-red-600 dark:text-red-400'
+                                  : 'text-amber-700 dark:text-amber-300',
                               )}
                             >
-                              {isReasonSelected ? (
-                                <Check className="size-3 shrink-0" aria-hidden="true" />
-                              ) : null}
-                              <span className="truncate">{reason}</span>
+                              {status === 'absent' ? 'Absent Reason:' : 'Leave Reason:'}{' '}
+                              <span className="normal-case font-bold text-foreground">
+                                {selectedReason || (status === 'absent' ? ABSENT_REASONS[0] : ATTENDANCE_LEAVE_REASONS[0])}
+                              </span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (isReasonListOpen) {
+                                  setOpenReasonStudentId(null)
+                                  if (otherReasonStudentId === student.id) {
+                                    setOtherReasonStudentId(null)
+                                  }
+                                } else {
+                                  setOpenReasonStudentId(student.id)
+                                }
+                              }}
+                              className={cn(
+                                'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors',
+                                status === 'absent'
+                                  ? 'bg-red-500/15 text-red-700 hover:bg-red-500/25 dark:text-red-300'
+                                  : 'bg-amber-500/15 text-amber-800 hover:bg-amber-500/25 dark:text-amber-200',
+                              )}
+                            >
+                              <span>{isReasonListOpen ? 'Close' : 'Change Reason'}</span>
+                              <ChevronDown
+                                className={cn(
+                                  'size-3.5 transition-transform duration-150',
+                                  isReasonListOpen && 'rotate-180',
+                                )}
+                                aria-hidden="true"
+                              />
                             </button>
-                          )
-                        })}
-                      </div>
-                    </div>
+                          </div>
+
+                          {isReasonListOpen ? (
+                            <div className="flex flex-col gap-2">
+                              <div
+                                role="radiogroup"
+                                aria-label={`${status === 'absent' ? 'Absent' : 'Leave'} reason for ${student.name}`}
+                                className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3"
+                              >
+                                {reasonOptions.map((reason) => {
+                                  const isReasonSelected =
+                                    selectedReason === reason && otherReasonStudentId !== student.id
+                                  return (
+                                    <button
+                                      key={reason}
+                                      type="button"
+                                      role="radio"
+                                      aria-checked={isReasonSelected}
+                                      onClick={() => {
+                                        handleReasonChange(student.id, reason)
+                                        if (otherReasonStudentId === student.id) {
+                                          setOtherReasonStudentId(null)
+                                        }
+                                        setOpenReasonStudentId(null)
+                                      }}
+                                      className={cn(
+                                        'flex items-center justify-start gap-1.5 rounded-xl px-3 py-2 text-left text-xs font-medium transition-all active:scale-[0.98]',
+                                        isReasonSelected
+                                          ? status === 'absent'
+                                            ? 'bg-red-500/20 font-semibold text-red-700 dark:text-red-300'
+                                            : 'bg-amber-500/20 font-semibold text-amber-800 dark:text-amber-200'
+                                          : 'bg-card/85 text-muted-foreground hover:bg-muted hover:text-foreground',
+                                      )}
+                                    >
+                                      {isReasonSelected ? (
+                                        <Check className="size-3.5 shrink-0" aria-hidden="true" />
+                                      ) : null}
+                                      <span className="truncate">{reason}</span>
+                                    </button>
+                                  )
+                                })}
+
+                                {status === 'absent' ? (
+                                  <button
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={isCustomOtherReason}
+                                    onClick={() => {
+                                      setOtherReasonStudentId(student.id)
+                                      const existingCustom =
+                                        !ABSENT_REASONS.includes(selectedReason) &&
+                                        selectedReason !== 'Other'
+                                          ? selectedReason
+                                          : otherReasonDraftByStudent[student.id] ?? ''
+                                      setOtherReasonDraftByStudent((prev) => ({
+                                        ...prev,
+                                        [student.id]: existingCustom,
+                                      }))
+                                      handleReasonChange(
+                                        student.id,
+                                        existingCustom.trim() || 'Other',
+                                      )
+                                    }}
+                                    className={cn(
+                                      'flex items-center justify-start gap-1.5 rounded-xl px-3 py-2 text-left text-xs font-medium transition-all active:scale-[0.98]',
+                                      isCustomOtherReason
+                                        ? 'bg-red-500/20 font-semibold text-red-700 dark:text-red-300'
+                                        : 'bg-card/85 text-muted-foreground hover:bg-muted hover:text-foreground',
+                                    )}
+                                  >
+                                    {isCustomOtherReason ? (
+                                      <Check className="size-3.5 shrink-0" aria-hidden="true" />
+                                    ) : null}
+                                    <span>Other (Type Reason)</span>
+                                  </button>
+                                ) : null}
+                              </div>
+
+                              {status === 'absent' && isCustomOtherReason ? (
+                                <div className="flex items-center gap-2">
+                                  <Input
+                                    type="text"
+                                    autoFocus
+                                    value={otherTextValue}
+                                    onChange={(e) => {
+                                      const val = e.target.value
+                                      setOtherReasonDraftByStudent((prev) => ({
+                                        ...prev,
+                                        [student.id]: val,
+                                      }))
+                                      handleReasonChange(student.id, val.trim() || 'Other')
+                                    }}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        e.preventDefault()
+                                        handleReasonChange(
+                                          student.id,
+                                          otherTextValue.trim() || 'Other',
+                                        )
+                                        setOtherReasonStudentId(null)
+                                        setOpenReasonStudentId(null)
+                                      }
+                                    }}
+                                    placeholder="Type absent reason here..."
+                                    className="h-9 flex-1 rounded-xl bg-background px-3 text-xs"
+                                  />
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    onClick={() => {
+                                      handleReasonChange(
+                                        student.id,
+                                        otherTextValue.trim() || 'Other',
+                                      )
+                                      setOtherReasonStudentId(null)
+                                      setOpenReasonStudentId(null)
+                                    }}
+                                    className="h-9 rounded-xl bg-red-600 px-3.5 text-xs font-semibold text-white hover:bg-red-700"
+                                  >
+                                    Done
+                                  </Button>
+                                </div>
+                              ) : null}
+                            </div>
+                          ) : null}
+                        </div>
+                      )
+                    })()
                   ) : null}
                 </div>
               )
@@ -1588,41 +1745,18 @@ export function ClassLeaderAttendanceCard({
 
           <div className="flex flex-wrap items-center gap-2.5 sm:justify-end">
             {existingSubmission && !isPeriodLockedForUsthad ? (
-              confirmDeleteOpen ? (
-                <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-red-500/12 px-3 py-1.5">
-                  <span className="text-xs font-semibold text-red-600 dark:text-red-300">
-                    Delete attendance for this period?
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleDeletePeriodSubmission}
-                    className="inline-flex h-8 items-center gap-1 rounded-full bg-red-600 px-3 text-xs font-semibold text-white transition-colors hover:bg-red-700 whitespace-nowrap"
-                  >
-                    <Trash2 className="size-3.5" aria-hidden="true" />
-                    Confirm Delete
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteOpen(false)}
-                    className="inline-flex h-8 items-center rounded-full bg-card px-3 text-xs font-semibold text-muted-foreground transition-colors hover:bg-muted hover:text-foreground whitespace-nowrap"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              ) : (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  onClick={() => {
-                    setConfirmDeleteOpen(true)
-                    setJustSubmittedMessage(null)
-                  }}
-                  className="h-11 rounded-full bg-red-500/12 px-4 text-xs font-semibold text-red-600 hover:bg-red-500/20 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 whitespace-nowrap shrink-0"
-                >
-                  <Trash2 className="mr-1.5 size-4" aria-hidden="true" />
-                  Delete Attendance
-                </Button>
-              )
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => {
+                  setConfirmDeleteOpen(true)
+                  setJustSubmittedMessage(null)
+                }}
+                className="h-11 rounded-full bg-red-500/12 px-4 text-xs font-semibold text-red-600 hover:bg-red-500/20 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 whitespace-nowrap shrink-0"
+              >
+                <Trash2 className="mr-1.5 size-4" aria-hidden="true" />
+                Delete Attendance
+              </Button>
             ) : null}
 
             <Button
@@ -1680,6 +1814,28 @@ export function ClassLeaderAttendanceCard({
               }
             : undefined
         }
+      />
+      <ConfirmActionDialog
+        open={confirmDeleteOpen}
+        variant="delete"
+        title={`Delete ${activePeriod.label} Attendance?`}
+        description={`This will remove the saved attendance record for Class ${leader.className} · ${activePeriod.label} (${selectedDate}).`}
+        confirmLabel="Delete"
+        onConfirm={handleDeletePeriodSubmission}
+        onCancel={() => setConfirmDeleteOpen(false)}
+      />
+
+      <ConfirmActionDialog
+        open={confirmResetOpen}
+        variant="restore"
+        title={`Restore ${activePeriod.label} Attendance?`}
+        description="Unsaved changes in this period will be discarded and restored to the previous state."
+        confirmLabel="Restore"
+        onConfirm={() => {
+          handleResetPeriod()
+          setConfirmResetOpen(false)
+        }}
+        onCancel={() => setConfirmResetOpen(false)}
       />
     </div>
   )

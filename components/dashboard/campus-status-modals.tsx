@@ -27,6 +27,7 @@ import {
   X,
 } from 'lucide-react'
 import { ImageCropperModal } from '@/components/dashboard/image-cropper-modal'
+import { ConfirmActionDialog } from '@/components/ui/confirm-action-dialog'
 import { cn } from '@/lib/utils'
 
 export interface CampusChatStatus {
@@ -431,6 +432,7 @@ export function StatusViewerModal({
   const [replyText, setReplyText] = useState('')
   const [sentReplyFlash, setSentReplyFlash] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
 
   useEffect(() => {
     setMounted(true)
@@ -442,6 +444,7 @@ export function StatusViewerModal({
       setProgress(0)
       setIsPaused(false)
       setShowViewersSheet(false)
+      setConfirmDeleteOpen(false)
       setReplyText('')
       setSentReplyFlash(false)
     }
@@ -457,7 +460,14 @@ export function StatusViewerModal({
   }, [open, currentStatus?.id, currentStatus?.actorId, currentActorId, onMarkViewed])
 
   useEffect(() => {
-    if (!open || !currentStatus || isPaused || showViewersSheet || replyText.trim().length > 0) {
+    if (
+      !open ||
+      !currentStatus ||
+      isPaused ||
+      showViewersSheet ||
+      confirmDeleteOpen ||
+      replyText.trim().length > 0
+    ) {
       return
     }
     const durationMs = currentStatus.type === 'image' ? 6000 : 5200
@@ -615,7 +625,7 @@ export function StatusViewerModal({
             <button
               type="button"
               disabled={isDeleting}
-              onClick={() => void handleDeleteCurrent()}
+              onClick={() => setConfirmDeleteOpen(true)}
               aria-label="Delete this story"
               title="Delete story"
               className="flex size-9 items-center justify-center rounded-full bg-black/35 text-red-200 hover:bg-red-500/40"
@@ -808,6 +818,20 @@ export function StatusViewerModal({
           </div>
         </div>
       )}
+
+      <ConfirmActionDialog
+        open={confirmDeleteOpen}
+        variant="delete"
+        title="Delete Story?"
+        description="This story will be permanently removed for everyone in campus chat."
+        confirmLabel="Delete"
+        busy={isDeleting}
+        onCancel={() => setConfirmDeleteOpen(false)}
+        onConfirm={() => {
+          setConfirmDeleteOpen(false)
+          void handleDeleteCurrent()
+        }}
+      />
     </div>,
     document.body,
   )

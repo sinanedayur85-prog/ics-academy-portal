@@ -21,6 +21,7 @@ import {
 import { AnimatePresence, motion } from 'motion/react'
 import { AnimatedWords } from '@/components/campus-motion'
 import { Button } from '@/components/ui/button'
+import { ConfirmActionDialog } from '@/components/ui/confirm-action-dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -204,6 +205,7 @@ export function LoginPortal({
   const [prefilledIdentifier, setPrefilledIdentifier] = useState('')
   const [pendingAttendanceNotice, setPendingAttendanceNotice] =
     useState<PendingClassAttendanceTarget | null>(null)
+  const [confirmClearOwnerOpen, setConfirmClearOwnerOpen] = useState(false)
 
   const refreshOwnerAndPush = useCallback(async () => {
     setPrimaryOwner(getPrimaryDeviceOwnerIdentity())
@@ -811,7 +813,7 @@ export function LoginPortal({
                 {primaryOwner && (
                   <button
                     type="button"
-                    onClick={() => void handleClearPhoneOwner()}
+                    onClick={() => setConfirmClearOwnerOpen(true)}
                     aria-label="Remove Phone Owner"
                     title="Remove Phone Owner"
                     className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-2xl bg-background text-muted-foreground transition-colors hover:bg-red-500/10 hover:text-red-500 dark:bg-white/8"
@@ -1109,6 +1111,23 @@ export function LoginPortal({
           })}
         </div>
       </div>
+
+      <ConfirmActionDialog
+        open={confirmClearOwnerOpen}
+        variant="delete"
+        title="Remove Phone Owner?"
+        description={
+          primaryOwner
+            ? `This will unlink ${primaryOwner.actorName} from this device's push alerts and class alarms.`
+            : 'This will unlink the saved phone owner from this device.'
+        }
+        confirmLabel="Delete"
+        onCancel={() => setConfirmClearOwnerOpen(false)}
+        onConfirm={() => {
+          setConfirmClearOwnerOpen(false)
+          void handleClearPhoneOwner()
+        }}
+      />
     </section>
   )
 }

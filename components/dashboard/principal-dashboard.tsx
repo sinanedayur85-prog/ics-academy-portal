@@ -62,6 +62,7 @@ import {
 } from 'firebase/storage'
 import { AppUpdateButton } from '@/components/app-update-manager'
 import { BrandLogoMark, BrandWordmark } from '@/components/brand-wordmark'
+import { ConfirmActionDialog } from '@/components/ui/confirm-action-dialog'
 import { DeleteActionMenu } from '@/components/ui/delete-action-menu'
 import { MonthYearSelect } from '@/components/ui/month-year-select'
 import { ThemeSelect } from '@/components/ui/theme-select'
@@ -72,6 +73,7 @@ import {
 import { UsthadAcademicHub } from '@/components/dashboard/campus-academic-hub'
 import { CampusMessenger } from '@/components/dashboard/campus-messenger'
 import { ClassLeaderAttendanceCard } from '@/components/dashboard/class-leader-attendance-card'
+import { exportPrincipalDailyAttendanceVectorPdf } from '@/components/dashboard/daily-attendance-pdf'
 import { exportNoticeAsPdf, printOfficialNotice } from '@/components/dashboard/notice-pdf'
 import {
   ABSENT_REASONS,
@@ -632,6 +634,29 @@ export function PrincipalDashboard() {
       JSON.parse(JSON.stringify(getClassSemesterTimetableByClassName(ttEditClass))),
     )
   }, [ttEditClass, configVersion])
+
+  const [dailyPdfBusy, setDailyPdfBusy] = useState(false)
+  const [confirmRestoreDialog, setConfirmRestoreDialog] = useState<{
+    title: string
+    description: string
+    confirmLabel?: string
+    onConfirm: () => void
+  } | null>(null)
+
+  const handleExportCampusDailyAttendancePdf = async () => {
+    if (dailyPdfBusy) return
+    setDailyPdfBusy(true)
+    try {
+      await exportPrincipalDailyAttendanceVectorPdf({
+        principalName: principal.name,
+        dateIso: selectedDate,
+        semester: getActiveSemester(),
+        periodSubmissionsMap: periodSubmissions,
+      })
+    } finally {
+      setDailyPdfBusy(false)
+    }
+  }
 
   // Enrich all students across all 11 batches
   const enrichedCampusStudents = useMemo(() => {
@@ -1872,6 +1897,21 @@ export function PrincipalDashboard() {
               <Button
                 type="button"
                 size="sm"
+                disabled={dailyPdfBusy}
+                onClick={() => void handleExportCampusDailyAttendancePdf()}
+                className="rounded-full bg-foreground px-3.5 text-xs font-semibold text-background hover:bg-foreground/90"
+                title="Download daily campus-wide attendance Vector PDF for all 11 classes"
+              >
+                {dailyPdfBusy ? (
+                  <Loader2 className="mr-1.5 size-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Download className="mr-1.5 size-3.5" aria-hidden="true" />
+                )}
+                Daily PDF
+              </Button>
+              <Button
+                type="button"
+                size="sm"
                 onClick={() => {
                   window.dispatchEvent(
                     new CustomEvent('ics-switch-role', {
@@ -2274,7 +2314,13 @@ export function PrincipalDashboard() {
                                 size="sm"
                                 variant="outline"
                                 onClick={() =>
-                                  handleRestoreNormalPeriod(row.className, cell.periodIndex)
+                                  setConfirmRestoreDialog({
+                                    title: `Restore ${row.className} · Period ${cell.periodIndex}?`,
+                                    description: `This will clear the Not Held / Substitute override for ${row.className} Period ${cell.periodIndex} on ${selectedDate} and restore it to normal status.`,
+                                    confirmLabel: 'Restore',
+                                    onConfirm: () =>
+                                      handleRestoreNormalPeriod(row.className, cell.periodIndex),
+                                  })
                                 }
                                 className="h-9 rounded-full px-3 text-xs font-medium whitespace-nowrap"
                               >
@@ -2296,6 +2342,22 @@ export function PrincipalDashboard() {
               eyebrow="Classes"
               title="All Classes"
               icon={Building2}
+              action={
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={dailyPdfBusy}
+                  onClick={() => void handleExportCampusDailyAttendancePdf()}
+                  className="h-8 rounded-full bg-foreground px-3.5 text-xs font-semibold text-background hover:bg-foreground/90"
+                >
+                  {dailyPdfBusy ? (
+                    <Loader2 className="mr-1.5 size-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Download className="mr-1.5 size-3.5" aria-hidden="true" />
+                  )}
+                  All Classes Daily PDF
+                </Button>
+              }
             >
               <div className="overflow-x-auto rounded-2xl bg-muted/40">
                 <table className="w-full min-w-[920px] border-collapse text-left text-xs">
@@ -3330,10 +3392,19 @@ export function PrincipalDashboard() {
                         size="sm"
                         variant="outline"
                         onClick={() => {
-                          restoreAllRemovedStudentsByPrincipal()
-                          refreshAllCampusData()
-                          setStudentAdminToast('Restored removed students!')
-                          setTimeout(() => setStudentAdminToast(null), 4000)
+                          const removedCount = loadAcademyAdminConfig().removedStudentIds?.length ?? 0
+                          setConfirmRestoreDialog({
+                            title: `Restore ${removedCount} Removed Student${removedCount === 1 ? '' : 's'}?`,
+                            description:
+                              'All previously removed students will be restored back into their original classes.',
+                            confirmLabel: 'Restore',
+                            onConfirm: () => {
+                              restoreAllRemovedStudentsByPrincipal()
+                              refreshAllCampusData()
+                              setStudentAdminToast('Restored removed students!')
+                              setTimeout(() => setStudentAdminToast(null), 4000)
+                            },
+                          })
                         }}
                         className="h-8 rounded-xl border-amber-500/40 bg-amber-500/10 px-3 text-xs font-semibold text-amber-500 hover:bg-amber-500/20"
                       >
@@ -4085,11 +4156,19 @@ export function PrincipalDashboard() {
                           disabled={isTimetableAtDefault}
                           onClick={() => {
                             if (isTimetableAtDefault) return
-                            const resetTt = resetClassTimetableByPrincipal(ttEditClass)
-                            setTtDraft(resetTt)
-                            refreshAllCampusData()
-                            setTtAdminToast(`Reset Class ${ttEditClass} timetable to default!`)
-                            setTimeout(() => setTtAdminToast(null), 4000)
+                            const targetClass = ttEditClass
+                            setConfirmRestoreDialog({
+                              title: `Reset Class ${targetClass} Timetable?`,
+                              description: `All custom subject, teacher, and period timing edits for Class ${targetClass} will be restored to default.`,
+                              confirmLabel: 'Restore',
+                              onConfirm: () => {
+                                const resetTt = resetClassTimetableByPrincipal(targetClass)
+                                setTtDraft(resetTt)
+                                refreshAllCampusData()
+                                setTtAdminToast(`Reset Class ${targetClass} timetable to default!`)
+                                setTimeout(() => setTtAdminToast(null), 4000)
+                              },
+                            })
                           }}
                           className="h-8 rounded-full text-xs font-semibold disabled:opacity-50"
                         >
@@ -4170,10 +4249,19 @@ export function PrincipalDashboard() {
                                         <button
                                           type="button"
                                           onClick={() => {
-                                            const nextPeriods = ttDraft.periods.map((p, pIdx) =>
-                                              pIdx === idx ? { ...p, time: defaultTime } : p,
-                                            )
-                                            setTtDraft({ ...ttDraft, periods: nextPeriods })
+                                            setConfirmRestoreDialog({
+                                              title: `Reset ${period.label} Timing?`,
+                                              description: `Restore ${period.label} timing for Class ${ttEditClass} back to default (${defaultTime})?`,
+                                              confirmLabel: 'Restore',
+                                              onConfirm: () => {
+                                                setTtDraft((prev) => ({
+                                                  ...prev,
+                                                  periods: prev.periods.map((p, pIdx) =>
+                                                    pIdx === idx ? { ...p, time: defaultTime } : p,
+                                                  ),
+                                                }))
+                                              },
+                                            })
                                           }}
                                           className="inline-flex items-center gap-0.5 rounded-full bg-card px-2 py-0.5 text-[10px] font-semibold text-muted-foreground hover:text-foreground"
                                           title={`Reset to default (${defaultTime})`}
@@ -5325,6 +5413,20 @@ export function PrincipalDashboard() {
         preparedByRole="Principal"
         preparedByName={principal.name}
         preparedById={principal.staffId}
+      />
+
+      <ConfirmActionDialog
+        open={Boolean(confirmRestoreDialog)}
+        variant="restore"
+        title={confirmRestoreDialog?.title ?? 'Restore Default?'}
+        description={confirmRestoreDialog?.description}
+        confirmLabel={confirmRestoreDialog?.confirmLabel ?? 'Restore'}
+        onCancel={() => setConfirmRestoreDialog(null)}
+        onConfirm={() => {
+          const action = confirmRestoreDialog?.onConfirm
+          setConfirmRestoreDialog(null)
+          action?.()
+        }}
       />
     </div>
   )
