@@ -154,15 +154,32 @@ function drawAcademyHeader(params: {
   pdf.setLineWidth(0.45)
   pdf.roundedRect(marginX, topY, contentW, headerH, 2.5, 2.5, 'FD')
 
-  // Top accent bar
+  // Top green accent bar cleanly inset inside the rounded card
   pdf.setFillColor(0, 146, 69)
-  pdf.rect(marginX, topY, contentW, 2.2, 'F')
+  pdf.roundedRect(marginX + 0.4, topY + 0.4, contentW - 0.8, 2.0, 1.0, 1.0, 'F')
 
-  let textStartX = marginX + 4
+  let textStartX = marginX + 4.5
   if (logoDataUrl) {
     try {
-      pdf.addImage(logoDataUrl, 'PNG', marginX + 3.5, topY + 4.5, 16, 16)
-      textStartX = marginX + 22
+      const LOGO_ASPECT_RATIO = 762 / 1024 // Exact natural pixel ratio of ics-mark-transparent.png (381:512)
+      const badgeW = 14.6
+      const badgeH = 18.2
+      const badgeX = marginX + 3.8
+      const badgeY = topY + 4.2
+      pdf.setFillColor(255, 255, 255)
+      pdf.setDrawColor(209, 231, 221)
+      pdf.setLineWidth(0.25)
+      pdf.roundedRect(badgeX, badgeY, badgeW, badgeH, 2.0, 2.0, 'FD')
+
+      const innerPad = 1.4
+      const maxLogoW = badgeW - innerPad * 2
+      const maxLogoH = badgeH - innerPad * 2
+      const drawH = Math.min(maxLogoH, maxLogoW / LOGO_ASPECT_RATIO)
+      const drawW = drawH * LOGO_ASPECT_RATIO
+      const imgX = badgeX + (badgeW - drawW) / 2
+      const imgY = badgeY + (badgeH - drawH) / 2
+      pdf.addImage(logoDataUrl, 'PNG', imgX, imgY, drawW, drawH)
+      textStartX = badgeX + badgeW + 3.6
     } catch {
       // Ignore logo render fallback
     }

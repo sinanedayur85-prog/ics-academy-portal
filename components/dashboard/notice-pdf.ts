@@ -139,7 +139,7 @@ function buildOfficialNoticeInnerHtml(
           <div style="display:flex;align-items:center;gap:14px;">
             ${
               logoDataUrl
-                ? `<img src="${logoDataUrl}" alt="ICS Academy" style="width:54px;height:54px;object-fit:contain;display:block;" />`
+                ? `<div style="width:46px;height:58px;flex-shrink:0;display:flex;align-items:center;justify-content:center;background:#ffffff;border-radius:8px;"><img src="${logoDataUrl}" alt="ICS Academy" width="40" height="54" style="width:40.18px;height:54px;flex-shrink:0;display:block;" /></div>`
                 : ''
             }
             <div>
@@ -238,6 +238,9 @@ async function generateOfficialNoticePdfBlob(
   host.style.left = '-10000px'
   host.style.top = '0'
   host.style.width = '794px'
+  host.style.fontSize = '16px'
+  host.style.setProperty('-webkit-text-size-adjust', 'none')
+  host.style.setProperty('text-size-adjust', 'none')
   host.style.background = '#ffffff'
   host.style.zIndex = '-1'
   host.innerHTML = innerHtml

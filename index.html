@@ -4,11 +4,20 @@
     <meta charset="UTF-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
+      content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content"
     />
     <meta name="theme-color" content="#000000" />
     <style>
-      html, body, #root { background-color: #ffffff; margin: 0; height: 100%; min-height: 100%; }
+      html, body, #root {
+        background-color: #ffffff;
+        margin: 0;
+        height: 100%;
+        min-height: 100%;
+        max-width: 100%;
+        overflow-x: clip;
+        -webkit-text-size-adjust: none;
+        text-size-adjust: none;
+      }
       html.dark, html.dark body, html.dark #root { background-color: #000000; }
     </style>
     <script>
@@ -20,6 +29,32 @@
           var meta = document.querySelector('meta[name="theme-color"]');
           if (meta) meta.setAttribute('content', isDark ? '#000000' : '#FFFFFF');
         } catch (e) {}
+        function lockAppFontScale() {
+          try {
+            var root = document.documentElement;
+            if (!root || !window.getComputedStyle) return;
+            var vw = Math.min(window.innerWidth || 390, root.clientWidth || 390);
+            var targetBase = vw <= 340 ? 14.5 : vw <= 380 ? 15 : 16;
+            var probe = document.createElement('span');
+            probe.setAttribute('aria-hidden', 'true');
+            probe.style.cssText =
+              'position:fixed;left:-9999px;top:-9999px;visibility:hidden;pointer-events:none;font-size:16px!important;line-height:1!important;';
+            probe.textContent = 'M';
+            root.appendChild(probe);
+            var measuredPx = parseFloat(window.getComputedStyle(probe).fontSize) || 16;
+            root.removeChild(probe);
+            var osScale = measuredPx / 16;
+            if (!isFinite(osScale) || osScale < 0.75) osScale = 1;
+            if (osScale > 2.25) osScale = 2.25;
+            var lockedRootPx = targetBase / osScale;
+            root.style.setProperty('font-size', lockedRootPx.toFixed(3) + 'px', 'important');
+          } catch (e) {}
+        }
+        lockAppFontScale();
+        window.addEventListener('DOMContentLoaded', lockAppFontScale, { passive: true });
+        window.addEventListener('resize', lockAppFontScale, { passive: true });
+        window.addEventListener('orientationchange', lockAppFontScale, { passive: true });
+        window.addEventListener('pageshow', lockAppFontScale, { passive: true });
       })();
     </script>
     <script>

@@ -1211,7 +1211,7 @@ export function ParentReportModal({
                       src="/images/ics-mark-transparent.png"
                       alt="ICS Academy Logo"
                       crossOrigin="anonymous"
-                      className="h-full w-auto object-contain"
+                      className="aspect-[381/512] h-full w-auto shrink-0 object-contain"
                     />
                   </div>
                   <div>
@@ -1483,7 +1483,7 @@ export function ParentReportModal({
                             src="/images/ics-mark-transparent.png"
                             alt="ICS Academy Logo"
                             crossOrigin="anonymous"
-                            className="h-full w-auto object-contain"
+                            className="aspect-[381/512] h-full w-auto shrink-0 object-contain"
                           />
                         </div>
                         <div>

@@ -293,14 +293,17 @@ function drawInstitutionalHeader(params: {
   const isTall = headerH >= 22
 
   if (logoDataUrl) {
+    const LOGO_ASPECT_RATIO = 762 / 1024
     const boxW = isTall ? 14.5 : isCompact ? 11.2 : 12.2
     const boxH = headerH - 3.6
     const boxX = marginX + 4.8
     const boxY = y + 1.8
     pdf.setFillColor(255, 255, 255)
     pdf.roundedRect(boxX, boxY, boxW, boxH, 2.0, 2.0, 'F')
-    const markH = boxH - 2.0
-    const markW = markH * (381 / 512)
+    const maxW = Math.max(4, boxW - 2.0)
+    const maxH = Math.max(4, boxH - 2.0)
+    const markH = Math.min(maxH, maxW / LOGO_ASPECT_RATIO)
+    const markW = markH * LOGO_ASPECT_RATIO
     const markX = boxX + (boxW - markW) / 2
     const markY = boxY + (boxH - markH) / 2
     pdf.addImage(logoDataUrl, 'PNG', markX, markY, markW, markH)
@@ -393,14 +396,17 @@ function drawMinimalTimetableHeader(params: {
 
   // Left ICS Academy logo mark
   if (logoDataUrl) {
-    const boxW = headerH >= 20 ? 12.8 : 11.8
+    const LOGO_ASPECT_RATIO = 762 / 1024
+    const boxW = headerH >= 20 ? 14.0 : 12.2
     const boxH = headerH - 3.6
     const boxX = marginX + 4.8
     const boxY = y + 1.8
     pdf.setFillColor(255, 255, 255)
     pdf.roundedRect(boxX, boxY, boxW, boxH, 2.0, 2.0, 'F')
-    const markH = boxH - 2.0
-    const markW = markH * (381 / 512)
+    const maxW = Math.max(4, boxW - 2.0)
+    const maxH = Math.max(4, boxH - 2.0)
+    const markH = Math.min(maxH, maxW / LOGO_ASPECT_RATIO)
+    const markW = markH * LOGO_ASPECT_RATIO
     const markX = boxX + (boxW - markW) / 2
     const markY = boxY + (boxH - markH) / 2
     pdf.addImage(logoDataUrl, 'PNG', markX, markY, markW, markH)

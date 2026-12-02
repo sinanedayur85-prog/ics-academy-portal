@@ -1336,10 +1336,11 @@ export async function exportStudentZadulKhairReceiptPdf(params: {
   pdf.roundedRect(margin, y, contentWidth, headerH, 3.5, 3.5, 'F')
 
   if (logoDataUrl) {
+    const LOGO_ASPECT_RATIO = 762 / 1024
     pdf.setFillColor(255, 255, 255)
     pdf.roundedRect(margin + 4.5, y + 3.6, 15.8, 19.8, 2.4, 2.4, 'F')
-    const markH = 16.8
-    const markW = markH * (381 / 512)
+    const markH = Math.min(16.8, (15.8 - 2.2) / LOGO_ASPECT_RATIO)
+    const markW = markH * LOGO_ASPECT_RATIO
     const markX = margin + 4.5 + (15.8 - markW) / 2
     const markY = y + 3.6 + (19.8 - markH) / 2
     pdf.addImage(logoDataUrl, 'PNG', markX, markY, markW, markH)
@@ -1723,10 +1724,11 @@ export async function exportClassZadulKhairReportPdf(params: {
   pdf.roundedRect(margin, y, contentWidth, headerH, 3.5, 3.5, 'F')
 
   if (logoDataUrl) {
+    const LOGO_ASPECT_RATIO = 762 / 1024
     pdf.setFillColor(255, 255, 255)
     pdf.roundedRect(margin + 4.5, y + 3.8, 16, 20.4, 2.5, 2.5, 'F')
-    const markH = 17.2
-    const markW = markH * (381 / 512)
+    const markH = Math.min(17.2, (16 - 2.2) / LOGO_ASPECT_RATIO)
+    const markW = markH * LOGO_ASPECT_RATIO
     const markX = margin + 4.5 + (16 - markW) / 2
     const markY = y + 3.8 + (20.4 - markH) / 2
     pdf.addImage(logoDataUrl, 'PNG', markX, markY, markW, markH)

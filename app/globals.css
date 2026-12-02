@@ -304,12 +304,30 @@ pre {
 @layer base {
   html {
     height: 100%;
+    max-width: 100%;
+    overflow-x: clip;
     scroll-behavior: smooth;
-    -webkit-text-size-adjust: 100%;
-    text-size-adjust: 100%;
-    font-size: 106.25%;
+    -webkit-text-size-adjust: none;
+    -moz-text-size-adjust: none;
+    text-size-adjust: none;
+    font-size: 16px;
     overscroll-behavior-y: none;
     background-color: var(--background);
+  }
+  @media (max-width: 380px) {
+    html {
+      font-size: 15px;
+    }
+  }
+  @media (max-width: 340px) {
+    html {
+      font-size: 14.5px;
+    }
+  }
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
   }
   * {
     @apply border-border;
@@ -321,10 +339,18 @@ pre {
   body {
     @apply bg-background text-foreground font-sans transition-colors duration-200;
     min-height: 100%;
+    max-width: 100%;
+    overflow-x: clip;
     margin: 0;
     padding: 0;
+    -webkit-text-size-adjust: none;
+    text-size-adjust: none;
     overscroll-behavior-y: none;
     -webkit-font-smoothing: antialiased;
+  }
+  #root {
+    max-width: 100%;
+    overflow-x: clip;
   }
   @media all and (display-mode: standalone) {
     html,
