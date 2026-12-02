@@ -21,9 +21,12 @@ function createAiClient(apiKey) {
   })
 }
 
-// Warm-instance model caches so unavailable (404) models are skipped in 0ms on subsequent requests
+// Warm-instance model caches so unavailable (404) models are skipped in 0ms
+// and temporarily overloaded (503/429) models cool down so healthy models run first
 const UNAVAILABLE_MODEL_TTL_MS = 15 * 60 * 1000
+const BUSY_MODEL_COOLDOWN_MS = 45 * 1000
 const unavailableModels = new Map()
+const busyModels = new Map()
 const preferredWorkingModelByTier = new Map()
 
 function isModelMarkedUnavailable(modelName) {
@@ -36,8 +39,32 @@ function isModelMarkedUnavailable(modelName) {
   return true
 }
 
+function isModelCoolingDown(modelName) {
+  const ts = busyModels.get(modelName)
+  if (!ts) return false
+  if (Date.now() - ts > BUSY_MODEL_COOLDOWN_MS) {
+    busyModels.delete(modelName)
+    return false
+  }
+  return true
+}
+
+function clearPreferredIfMatches(modelName) {
+  for (const [key, value] of preferredWorkingModelByTier.entries()) {
+    if (value === modelName) {
+      preferredWorkingModelByTier.delete(key)
+    }
+  }
+}
+
 function markModelUnavailable(modelName) {
   unavailableModels.set(modelName, Date.now())
+  clearPreferredIfMatches(modelName)
+}
+
+function markModelBusy(modelName) {
+  busyModels.set(modelName, Date.now())
+  clearPreferredIfMatches(modelName)
 }
 
 function isNotFoundModelError(err) {
@@ -57,7 +84,10 @@ function isTransientOrFallbackError(err) {
     isNotFoundModelError(err) ||
     msg.includes('TIMEOUT:') ||
     msg.includes('503') ||
+    msg.includes('502') ||
+    msg.includes('504') ||
     msg.includes('UNAVAILABLE') ||
+    msg.includes('Service Unavailable') ||
     msg.includes('high demand') ||
     msg.includes('429') ||
     msg.includes('RESOURCE_EXHAUSTED') ||
@@ -66,6 +96,81 @@ function isTransientOrFallbackError(err) {
     msg.includes('ECONNRESET') ||
     msg.includes('socket hang up')
   )
+}
+
+function extractReadableErrorText(raw) {
+  let text = typeof raw === 'string' ? raw : raw instanceof Error ? raw.message : String(raw || '')
+  text = text.replace(/^AI service error:\s*/i, '').trim()
+
+  for (let depth = 0; depth < 3; depth++) {
+    if (!text.startsWith('{')) break
+    try {
+      const parsed = JSON.parse(text)
+      const inner =
+        parsed?.error?.message ??
+        (typeof parsed?.error === 'string' ? parsed.error : null) ??
+        parsed?.message
+      if (typeof inner === 'string' && inner.trim()) {
+        text = inner.trim()
+        continue
+      }
+    } catch {
+      break
+    }
+    break
+  }
+
+  return text
+}
+
+function formatFriendlyAiError(err) {
+  const raw = err instanceof Error ? err.message : String(err || '')
+  const readable = extractReadableErrorText(raw)
+  const combined = `${raw} ${readable}`
+
+  if (/API_KEY_INVALID|API key not valid|PERMISSION_DENIED|403/i.test(combined)) {
+    return {
+      status: 503,
+      retryable: false,
+      message: 'AI API key configuration issue. Please contact the academy administrator.',
+    }
+  }
+  if (/503|UNAVAILABLE|Service Unavailable|high demand|overloaded|502|504/i.test(combined)) {
+    return {
+      status: 503,
+      retryable: true,
+      message: 'AI servers are experiencing high demand right now. Please tap Retry in a moment.',
+    }
+  }
+  if (/429|RESOURCE_EXHAUSTED|quota|rate limit/i.test(combined)) {
+    return {
+      status: 429,
+      retryable: true,
+      message: 'AI service is temporarily busy. Please wait a few seconds and tap Retry.',
+    }
+  }
+  if (/TIMEOUT:/i.test(combined)) {
+    return {
+      status: 504,
+      retryable: true,
+      message: 'AI response took longer than expected. Please tap Retry.',
+    }
+  }
+
+  const cleanFallback =
+    readable && !readable.startsWith('{') && readable.length <= 220
+      ? readable
+      : 'AI mentor is temporarily unavailable. Please tap Retry.'
+
+  return {
+    status: 503,
+    retryable: true,
+    message: cleanFallback,
+  }
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 function getOrderedModels(modelTier, isLongForm) {
@@ -84,21 +189,28 @@ function getOrderedModels(modelTier, isLongForm) {
           'gemini-4-hydrogen',
           'gemini-3.1-flash-lite',
           'gemini-2.5-flash',
-          'gemini-3-flash-preview',
           'gemini-2.5-flash-lite',
           'gemini-3.1-flash-lite-preview',
+          'gemini-3-flash-preview',
         ]
 
   const preferred = preferredWorkingModelByTier.get(tierKey)
   const prioritized =
-    preferred && baseList.includes(preferred)
+    preferred &&
+    baseList.includes(preferred) &&
+    !isModelMarkedUnavailable(preferred) &&
+    !isModelCoolingDown(preferred)
       ? [preferred, ...baseList.filter((m) => m !== preferred)]
       : baseList
 
-  const filtered = prioritized.filter((m) => !isModelMarkedUnavailable(m))
+  const notUnavailable = prioritized.filter((m) => !isModelMarkedUnavailable(m))
+  const candidates = notUnavailable.length > 0 ? notUnavailable : prioritized
+  const healthy = candidates.filter((m) => !isModelCoolingDown(m))
+  const cooling = candidates.filter((m) => isModelCoolingDown(m))
+
   return {
     tierKey,
-    models: filtered.length > 0 ? filtered : prioritized,
+    models: [...healthy, ...cooling],
   }
 }
 
@@ -461,154 +573,213 @@ export default async function handler(req, res) {
         clientClosed = true
       })
 
-      let lastError = ''
+      let lastErr = null
+      const startedAt = Date.now()
       const firstChunkTimeoutMs =
-        longFormInfo.isLongForm || validAttachments.length > 0 ? 22000 : 14000
+        longFormInfo.isLongForm || validAttachments.length > 0 ? 18000 : 10000
+      const maxRetryBudgetMs =
+        longFormInfo.isLongForm || validAttachments.length > 0 ? 36000 : 20000
 
-      for (const modelName of models) {
-        if (clientClosed) return
-        try {
-          const config = buildModelConfig(modelName, systemInstruction, longFormInfo.isLongForm)
-          const streamIterable = await withTimeout(
-            ai.models.generateContentStream({
-              model: modelName,
-              contents,
-              config,
-            }),
-            firstChunkTimeoutMs,
-            `${modelName} connect`,
-          )
+      for (let pass = 0; pass < 2; pass++) {
+        const passModels =
+          pass === 0
+            ? models
+            : models.filter((m) => !isModelMarkedUnavailable(m)).slice(0, 3)
 
-          const iterator = streamIterable[Symbol.asyncIterator]()
-          let firstText = ''
-
-          // Read until first non-empty text chunk BEFORE sending SSE headers so fallback stays clean
-          while (true) {
-            const step = await withTimeout(
-              iterator.next(),
-              firstChunkTimeoutMs,
-              `${modelName} first token`,
-            )
-            if (step.done) break
-            const chunkText = typeof step.value?.text === 'string' ? step.value.text : ''
-            if (chunkText) {
-              firstText = redactPrivateIds(chunkText)
-              break
-            }
+        if (pass > 0) {
+          if (clientClosed || passModels.length === 0 || Date.now() - startedAt > maxRetryBudgetMs) {
+            break
           }
+          await sleep(700 + Math.floor(Math.random() * 450))
+        }
 
-          if (!firstText) {
-            continue
-          }
+        let stopRetries = false
 
-          preferredWorkingModelByTier.set(tierKey, modelName)
-
+        for (const modelName of passModels) {
           if (clientClosed) return
+          try {
+            const config = buildModelConfig(modelName, systemInstruction, longFormInfo.isLongForm)
+            const attemptTimeoutMs = pass > 0 ? firstChunkTimeoutMs + 2000 : firstChunkTimeoutMs
+            const streamIterable = await withTimeout(
+              ai.models.generateContentStream({
+                model: modelName,
+                contents,
+                config,
+              }),
+              attemptTimeoutMs,
+              `${modelName} connect`,
+            )
 
-          res.status(200)
-          res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
-          res.setHeader('Cache-Control', 'no-cache, no-transform')
-          res.setHeader('Connection', 'keep-alive')
-          res.setHeader('X-Accel-Buffering', 'no')
-          if (typeof res.flushHeaders === 'function') {
-            res.flushHeaders()
-          }
+            const iterator = streamIterable[Symbol.asyncIterator]()
+            let firstText = ''
 
-          writeSseEvent(res, {
-            type: 'meta',
-            modelUsed: modelName,
-            role,
-            language: validLanguage,
-          })
-          writeSseEvent(res, { type: 'delta', text: firstText })
-
-          while (!clientClosed) {
-            const nextStep = await withTimeout(iterator.next(), 25000, `${modelName} chunk`)
-            if (nextStep.done) break
-            const deltaText = typeof nextStep.value?.text === 'string' ? nextStep.value.text : ''
-            if (deltaText) {
-              writeSseEvent(res, { type: 'delta', text: redactPrivateIds(deltaText) })
+            // Read until first non-empty text chunk BEFORE sending SSE headers so fallback stays clean
+            while (true) {
+              const step = await withTimeout(
+                iterator.next(),
+                attemptTimeoutMs,
+                `${modelName} first token`,
+              )
+              if (step.done) break
+              const chunkText = typeof step.value?.text === 'string' ? step.value.text : ''
+              if (chunkText) {
+                firstText = redactPrivateIds(chunkText)
+                break
+              }
             }
-          }
 
-          if (!clientClosed) {
-            writeSseEvent(res, { type: 'done', modelUsed: modelName })
-            res.end()
-          }
-          return
-        } catch (err) {
-          lastError = err instanceof Error ? err.message : String(err)
-          if (isNotFoundModelError(err)) {
-            markModelUnavailable(modelName)
-          }
-          if (res.headersSent) {
+            if (!firstText) {
+              continue
+            }
+
+            preferredWorkingModelByTier.set(tierKey, modelName)
+            busyModels.delete(modelName)
+
+            if (clientClosed) return
+
+            res.status(200)
+            res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+            res.setHeader('Cache-Control', 'no-cache, no-transform')
+            res.setHeader('Connection', 'keep-alive')
+            res.setHeader('X-Accel-Buffering', 'no')
+            if (typeof res.flushHeaders === 'function') {
+              res.flushHeaders()
+            }
+
+            writeSseEvent(res, {
+              type: 'meta',
+              modelUsed: modelName,
+              role,
+              language: validLanguage,
+            })
+            writeSseEvent(res, { type: 'delta', text: firstText })
+
+            while (!clientClosed) {
+              const nextStep = await withTimeout(iterator.next(), 25000, `${modelName} chunk`)
+              if (nextStep.done) break
+              const deltaText = typeof nextStep.value?.text === 'string' ? nextStep.value.text : ''
+              if (deltaText) {
+                writeSseEvent(res, { type: 'delta', text: redactPrivateIds(deltaText) })
+              }
+            }
+
             if (!clientClosed) {
-              writeSseEvent(res, { type: 'error', error: lastError })
+              writeSseEvent(res, { type: 'done', modelUsed: modelName })
               res.end()
             }
             return
+          } catch (err) {
+            lastErr = err
+            if (isNotFoundModelError(err)) {
+              markModelUnavailable(modelName)
+            } else if (isTransientOrFallbackError(err)) {
+              markModelBusy(modelName)
+            }
+            if (res.headersSent) {
+              if (!clientClosed) {
+                const formatted = formatFriendlyAiError(err)
+                writeSseEvent(res, {
+                  type: 'error',
+                  error: formatted.message,
+                  retryable: formatted.retryable,
+                })
+                res.end()
+              }
+              return
+            }
+            if (isTransientOrFallbackError(err)) {
+              continue
+            }
+            stopRetries = true
+            break
           }
-          if (isTransientOrFallbackError(err)) {
-            continue
-          }
-          break
         }
+
+        if (stopRetries) break
       }
 
       if (!res.headersSent) {
-        res.status(503).json({
-          error: `AI service error: ${lastError || 'All models busy. Please try again.'}`,
+        const formatted = formatFriendlyAiError(lastErr)
+        res.status(formatted.status).json({
+          error: formatted.message,
+          retryable: formatted.retryable,
         })
       }
       return
     }
 
     // Standard non-streaming JSON response (100% backward compatible for older APKs)
-    let lastError = ''
-    const requestTimeoutMs = longFormInfo.isLongForm ? 55000 : validAttachments.length > 0 ? 35000 : 25000
+    let lastErr = null
+    const startedAt = Date.now()
+    const requestTimeoutMs = longFormInfo.isLongForm ? 45000 : validAttachments.length > 0 ? 28000 : 18000
+    const maxRetryBudgetMs = longFormInfo.isLongForm || validAttachments.length > 0 ? 36000 : 20000
 
-    for (const modelName of models) {
-      try {
-        const config = buildModelConfig(modelName, systemInstruction, longFormInfo.isLongForm)
-        const response = await withTimeout(
-          ai.models.generateContent({
-            model: modelName,
-            contents,
-            config,
-          }),
-          requestTimeoutMs,
-          modelName,
-        )
-        const replyText = redactPrivateIds(String(response.text || '').trim())
-        if (replyText) {
-          preferredWorkingModelByTier.set(tierKey, modelName)
-          res.status(200).json({
-            reply: replyText,
-            modelUsed: modelName,
-            role,
-            language: validLanguage,
-          })
-          return
-        }
-      } catch (err) {
-        lastError = err instanceof Error ? err.message : String(err)
-        if (isNotFoundModelError(err)) {
-          markModelUnavailable(modelName)
-        }
-        if (isTransientOrFallbackError(err)) {
-          continue
-        }
-        break
+    for (let pass = 0; pass < 2; pass++) {
+      const passModels =
+        pass === 0
+          ? models
+          : models.filter((m) => !isModelMarkedUnavailable(m)).slice(0, 3)
+
+      if (pass > 0) {
+        if (passModels.length === 0 || Date.now() - startedAt > maxRetryBudgetMs) break
+        await sleep(700 + Math.floor(Math.random() * 450))
       }
+
+      let stopRetries = false
+
+      for (const modelName of passModels) {
+        try {
+          const config = buildModelConfig(modelName, systemInstruction, longFormInfo.isLongForm)
+          const response = await withTimeout(
+            ai.models.generateContent({
+              model: modelName,
+              contents,
+              config,
+            }),
+            requestTimeoutMs,
+            modelName,
+          )
+          const replyText = redactPrivateIds(String(response.text || '').trim())
+          if (replyText) {
+            preferredWorkingModelByTier.set(tierKey, modelName)
+            busyModels.delete(modelName)
+            res.status(200).json({
+              reply: replyText,
+              modelUsed: modelName,
+              role,
+              language: validLanguage,
+            })
+            return
+          }
+        } catch (err) {
+          lastErr = err
+          if (isNotFoundModelError(err)) {
+            markModelUnavailable(modelName)
+          } else if (isTransientOrFallbackError(err)) {
+            markModelBusy(modelName)
+          }
+          if (isTransientOrFallbackError(err)) {
+            continue
+          }
+          stopRetries = true
+          break
+        }
+      }
+
+      if (stopRetries) break
     }
 
-    res.status(503).json({
-      error: `AI service error: ${lastError || 'All models busy. Please try again.'}`,
+    const formatted = formatFriendlyAiError(lastErr)
+    res.status(formatted.status).json({
+      error: formatted.message,
+      retryable: formatted.retryable,
     })
   } catch (err) {
     if (!res.headersSent) {
-      res.status(500).json({
-        error: err instanceof Error ? err.message : 'Chat request failed',
+      const formatted = formatFriendlyAiError(err)
+      res.status(formatted.status).json({
+        error: formatted.message,
+        retryable: formatted.retryable,
       })
     } else {
       res.end()

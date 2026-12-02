@@ -453,7 +453,10 @@ function isTransientOrTimeoutError(error: unknown): boolean {
   return (
     msg.includes('TIMEOUT:') ||
     msg.includes('503') ||
+    msg.includes('502') ||
+    msg.includes('504') ||
     msg.includes('UNAVAILABLE') ||
+    msg.includes('Service Unavailable') ||
     msg.includes('high demand') ||
     msg.includes('429') ||
     msg.includes('RESOURCE_EXHAUSTED') ||
@@ -461,12 +464,98 @@ function isTransientOrTimeoutError(error: unknown): boolean {
     msg.includes('NOT_FOUND') ||
     msg.includes('no longer available') ||
     msg.includes('overloaded') ||
-    msg.includes('fetch failed')
+    msg.includes('fetch failed') ||
+    msg.includes('ECONNRESET') ||
+    msg.includes('socket hang up')
   )
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+function extractReadableAiErrorText(raw: unknown): string {
+  let text = typeof raw === 'string' ? raw : raw instanceof Error ? raw.message : String(raw || '')
+  text = text.replace(/^AI service error:\s*/i, '').trim()
+
+  for (let depth = 0; depth < 3; depth++) {
+    if (!text.startsWith('{')) break
+    try {
+      const parsed = JSON.parse(text) as {
+        error?: { message?: string } | string
+        message?: string
+      }
+      const inner =
+        (typeof parsed?.error === 'object' ? parsed.error?.message : null) ??
+        (typeof parsed?.error === 'string' ? parsed.error : null) ??
+        parsed?.message
+      if (typeof inner === 'string' && inner.trim()) {
+        text = inner.trim()
+        continue
+      }
+    } catch {
+      break
+    }
+    break
+  }
+
+  return text
+}
+
+function formatFriendlyAiError(error: unknown): {
+  status: number
+  retryable: boolean
+  message: string
+} {
+  const raw = error instanceof Error ? error.message : String(error || '')
+  const readable = extractReadableAiErrorText(raw)
+  const combined = `${raw} ${readable}`
+
+  if (/API_KEY_INVALID|API key not valid|PERMISSION_DENIED|403/i.test(combined)) {
+    return {
+      status: 503,
+      retryable: false,
+      message: 'AI API key configuration issue. Please contact the academy administrator.',
+    }
+  }
+  if (/503|UNAVAILABLE|Service Unavailable|high demand|overloaded|502|504/i.test(combined)) {
+    return {
+      status: 503,
+      retryable: true,
+      message: 'AI servers are experiencing high demand right now. Please tap Retry in a moment.',
+    }
+  }
+  if (/429|RESOURCE_EXHAUSTED|quota|rate limit/i.test(combined)) {
+    return {
+      status: 429,
+      retryable: true,
+      message: 'AI service is temporarily busy. Please wait a few seconds and tap Retry.',
+    }
+  }
+  if (/TIMEOUT:/i.test(combined)) {
+    return {
+      status: 504,
+      retryable: true,
+      message: 'AI response took longer than expected. Please tap Retry.',
+    }
+  }
+
+  const cleanFallback =
+    readable && !readable.startsWith('{') && readable.length <= 220
+      ? readable
+      : 'AI mentor is temporarily unavailable. Please tap Retry.'
+
+  return {
+    status: 503,
+    retryable: true,
+    message: cleanFallback,
+  }
+}
+
 const UNAVAILABLE_MODEL_TTL_MS = 15 * 60 * 1000
+const BUSY_MODEL_COOLDOWN_MS = 45 * 1000
 const unavailableAiModels = new Map<string, number>()
+const busyAiModels = new Map<string, number>()
 const preferredWorkingModelByTier = new Map<string, string>()
 
 function isModelMarkedUnavailable(modelName: string): boolean {
@@ -477,6 +566,34 @@ function isModelMarkedUnavailable(modelName: string): boolean {
     return false
   }
   return true
+}
+
+function isModelCoolingDown(modelName: string): boolean {
+  const ts = busyAiModels.get(modelName)
+  if (!ts) return false
+  if (Date.now() - ts > BUSY_MODEL_COOLDOWN_MS) {
+    busyAiModels.delete(modelName)
+    return false
+  }
+  return true
+}
+
+function clearPreferredModelIfMatches(modelName: string): void {
+  for (const [key, value] of preferredWorkingModelByTier.entries()) {
+    if (value === modelName) {
+      preferredWorkingModelByTier.delete(key)
+    }
+  }
+}
+
+function markAiModelUnavailable(modelName: string): void {
+  unavailableAiModels.set(modelName, Date.now())
+  clearPreferredModelIfMatches(modelName)
+}
+
+function markAiModelBusy(modelName: string): void {
+  busyAiModels.set(modelName, Date.now())
+  clearPreferredModelIfMatches(modelName)
 }
 
 function isNotFoundModelError(error: unknown): boolean {
@@ -509,21 +626,28 @@ function getOrderedChatModels(
           'gemini-4-hydrogen',
           'gemini-3.1-flash-lite',
           'gemini-2.5-flash',
-          'gemini-3-flash-preview',
           'gemini-2.5-flash-lite',
           'gemini-3.1-flash-lite-preview',
+          'gemini-3-flash-preview',
         ]
 
   const preferred = preferredWorkingModelByTier.get(tierKey)
   const prioritized =
-    preferred && baseModels.includes(preferred)
+    preferred &&
+    baseModels.includes(preferred) &&
+    !isModelMarkedUnavailable(preferred) &&
+    !isModelCoolingDown(preferred)
       ? [preferred, ...baseModels.filter((m) => m !== preferred)]
       : baseModels
 
-  const filtered = prioritized.filter((m) => !isModelMarkedUnavailable(m))
+  const notUnavailable = prioritized.filter((m) => !isModelMarkedUnavailable(m))
+  const candidates = notUnavailable.length > 0 ? notUnavailable : prioritized
+  const healthy = candidates.filter((m) => !isModelCoolingDown(m))
+  const cooling = candidates.filter((m) => isModelCoolingDown(m))
+
   return {
     tierKey,
-    models: filtered.length > 0 ? filtered : prioritized,
+    models: [...healthy, ...cooling],
   }
 }
 
@@ -553,45 +677,62 @@ async function generateWithFallback(
 ): Promise<string> {
   const { tierKey, models } = getOrderedChatModels('flash', isLongForm)
   let lastError: unknown = null
+  const startedAt = Date.now()
+  const maxRetryBudgetMs = isLongForm ? 45000 : 22000
 
-  for (const modelName of models) {
-    try {
-      const ai = getAiClient()
-      const timeoutMs = isLongForm
-        ? 110000
-        : modelName.includes('lite')
-          ? 24000
-          : 35000
-      const response = await withTimeout(
-        ai.models.generateContent({
-          model: modelName,
-          contents,
-          config: {
-            systemInstruction,
-            ...buildGeminiThinkingConfig(modelName, isLongForm),
-          },
-        }),
-        timeoutMs,
-        modelName,
-      )
-      if (response.text) {
-        if (!isResponseValidForLanguage(response.text, language)) {
-          console.warn(`Model ${modelName} returned wrong script for ${language}, retrying next model...`)
+  for (let pass = 0; pass < 2; pass++) {
+    const passModels =
+      pass === 0
+        ? models
+        : models.filter((m) => !isModelMarkedUnavailable(m)).slice(0, 3)
+
+    if (pass > 0) {
+      if (passModels.length === 0 || Date.now() - startedAt > maxRetryBudgetMs) break
+      await sleep(700 + Math.floor(Math.random() * 450))
+    }
+
+    for (const modelName of passModels) {
+      try {
+        const ai = getAiClient()
+        const timeoutMs = isLongForm
+          ? 110000
+          : modelName.includes('lite')
+            ? 18000
+            : 24000
+        const response = await withTimeout(
+          ai.models.generateContent({
+            model: modelName,
+            contents,
+            config: {
+              systemInstruction,
+              ...buildGeminiThinkingConfig(modelName, isLongForm),
+            },
+          }),
+          timeoutMs,
+          modelName,
+        )
+        if (response.text) {
+          if (!isResponseValidForLanguage(response.text, language)) {
+            console.warn(`Model ${modelName} returned wrong script for ${language}, retrying next model...`)
+            continue
+          }
+          preferredWorkingModelByTier.set(tierKey, modelName)
+          busyAiModels.delete(modelName)
+          return redactPrivateIdsFromBotReply(response.text)
+        }
+      } catch (err) {
+        lastError = err
+        if (isNotFoundModelError(err)) {
+          markAiModelUnavailable(modelName)
+        } else if (isTransientOrTimeoutError(err)) {
+          markAiModelBusy(modelName)
+        }
+        if (isTransientOrTimeoutError(err)) {
+          console.warn(`Model ${modelName} slow/busy, falling back to next available model...`)
           continue
         }
-        preferredWorkingModelByTier.set(tierKey, modelName)
-        return redactPrivateIdsFromBotReply(response.text)
+        throw err
       }
-    } catch (err) {
-      lastError = err
-      if (isNotFoundModelError(err)) {
-        unavailableAiModels.set(modelName, Date.now())
-      }
-      if (isTransientOrTimeoutError(err)) {
-        console.warn(`Model ${modelName} slow/busy, falling back to next available model...`)
-        continue
-      }
-      throw err
     }
   }
 
@@ -675,55 +816,72 @@ async function sendMultiTurnChatWithFallback(
   const { tierKey, models } = getOrderedChatModels(preferredTier, longFormInfo.isLongForm)
 
   let lastError: unknown = null
+  const startedAt = Date.now()
+  const maxRetryBudgetMs = longFormInfo.isLongForm || validAttachments.length > 0 ? 40000 : 22000
 
-  for (const modelName of models) {
-    try {
-      const ai = getAiClient()
-      const requestTimeoutMs = longFormInfo.isLongForm
-        ? 110000
-        : validAttachments.length > 0
-          ? 38000
-          : modelName.includes('lite')
-            ? 22000
-            : 32000
+  for (let pass = 0; pass < 2; pass++) {
+    const passModels =
+      pass === 0
+        ? models
+        : models.filter((m) => !isModelMarkedUnavailable(m)).slice(0, 3)
 
-      const response = await withTimeout(
-        ai.models.generateContent({
-          model: modelName,
-          contents,
-          config: {
-            systemInstruction,
-            ...buildGeminiThinkingConfig(modelName, longFormInfo.isLongForm),
-          },
-        }),
-        requestTimeoutMs,
-        modelName,
-      )
-      const responseText = response.text
+    if (pass > 0) {
+      if (passModels.length === 0 || Date.now() - startedAt > maxRetryBudgetMs) break
+      await sleep(700 + Math.floor(Math.random() * 450))
+    }
 
-      if (responseText) {
-        if (!isResponseValidForLanguage(responseText, language)) {
-          console.warn(
-            `Chat model ${modelName} returned mismatched language script for '${language}', trying next model...`,
-          )
+    for (const modelName of passModels) {
+      try {
+        const ai = getAiClient()
+        const requestTimeoutMs = longFormInfo.isLongForm
+          ? 110000
+          : validAttachments.length > 0
+            ? 32000
+            : modelName.includes('lite')
+              ? 18000
+              : 24000
+
+        const response = await withTimeout(
+          ai.models.generateContent({
+            model: modelName,
+            contents,
+            config: {
+              systemInstruction,
+              ...buildGeminiThinkingConfig(modelName, longFormInfo.isLongForm),
+            },
+          }),
+          requestTimeoutMs,
+          modelName,
+        )
+        const responseText = response.text
+
+        if (responseText) {
+          if (!isResponseValidForLanguage(responseText, language)) {
+            console.warn(
+              `Chat model ${modelName} returned mismatched language script for '${language}', trying next model...`,
+            )
+            continue
+          }
+          preferredWorkingModelByTier.set(tierKey, modelName)
+          busyAiModels.delete(modelName)
+          return {
+            reply: redactPrivateIdsFromBotReply(responseText),
+            modelUsed: modelName,
+          }
+        }
+      } catch (err) {
+        lastError = err
+        if (isNotFoundModelError(err)) {
+          markAiModelUnavailable(modelName)
+        } else if (isTransientOrTimeoutError(err)) {
+          markAiModelBusy(modelName)
+        }
+        if (isTransientOrTimeoutError(err)) {
+          console.warn(`Chat model ${modelName} slow/busy, falling back immediately...`)
           continue
         }
-        preferredWorkingModelByTier.set(tierKey, modelName)
-        return {
-          reply: redactPrivateIdsFromBotReply(responseText),
-          modelUsed: modelName,
-        }
+        throw err
       }
-    } catch (err) {
-      lastError = err
-      if (isNotFoundModelError(err)) {
-        unavailableAiModels.set(modelName, Date.now())
-      }
-      if (isTransientOrTimeoutError(err)) {
-        console.warn(`Chat model ${modelName} slow/busy, falling back immediately...`)
-        continue
-      }
-      throw err
     }
   }
 
@@ -808,16 +966,11 @@ async function startServer() {
       })
     } catch (error) {
       console.error('Gemini study assistant error:', error)
-      if (isTransientOrTimeoutError(error)) {
-        res.status(429).json({
-          error:
-            'The AI server is currently busy. Please try again in a few moments.',
-        })
-        return
-      }
-      const message =
-        error instanceof Error ? error.message : 'Failed to generate scholarly response.'
-      res.status(500).json({ error: message })
+      const formatted = formatFriendlyAiError(error)
+      res.status(formatted.status).json({
+        error: formatted.message,
+        retryable: formatted.retryable,
+      })
     }
   })
 
@@ -883,7 +1036,10 @@ async function startServer() {
         )
         const { tierKey, models } = getOrderedChatModels(validTier, longFormInfo.isLongForm)
         const firstChunkTimeoutMs =
-          longFormInfo.isLongForm || validAttachments.length > 0 ? 22000 : 14000
+          longFormInfo.isLongForm || validAttachments.length > 0 ? 18000 : 10000
+        const maxRetryBudgetMs =
+          longFormInfo.isLongForm || validAttachments.length > 0 ? 36000 : 20000
+        const startedAt = Date.now()
 
         let clientClosed = false
         req.on('close', () => {
@@ -892,103 +1048,123 @@ async function startServer() {
 
         let lastError: unknown = null
 
-        for (const modelName of models) {
-          if (clientClosed) return
-          try {
-            const ai = getAiClient()
-            const streamIterable = await withTimeout(
-              ai.models.generateContentStream({
-                model: modelName,
-                contents,
-                config: {
-                  systemInstruction,
-                  ...buildGeminiThinkingConfig(modelName, longFormInfo.isLongForm),
-                },
-              }),
-              firstChunkTimeoutMs,
-              `${modelName} connect`,
-            )
+        for (let pass = 0; pass < 2; pass++) {
+          const passModels =
+            pass === 0
+              ? models
+              : models.filter((m) => !isModelMarkedUnavailable(m)).slice(0, 3)
 
-            const iterator = streamIterable[Symbol.asyncIterator]()
-            let firstText = ''
-
-            while (true) {
-              const step = await withTimeout(
-                iterator.next(),
-                firstChunkTimeoutMs,
-                `${modelName} first token`,
-              )
-              if (step.done) break
-              const chunkText = typeof step.value?.text === 'string' ? step.value.text : ''
-              if (chunkText) {
-                firstText = redactPrivateIdsFromBotReply(chunkText)
-                break
-              }
+          if (pass > 0) {
+            if (clientClosed || passModels.length === 0 || Date.now() - startedAt > maxRetryBudgetMs) {
+              break
             }
+            await sleep(700 + Math.floor(Math.random() * 450))
+          }
 
-            if (!firstText) continue
-
-            preferredWorkingModelByTier.set(tierKey, modelName)
+          for (const modelName of passModels) {
             if (clientClosed) return
+            try {
+              const ai = getAiClient()
+              const attemptTimeoutMs = pass > 0 ? firstChunkTimeoutMs + 2000 : firstChunkTimeoutMs
+              const streamIterable = await withTimeout(
+                ai.models.generateContentStream({
+                  model: modelName,
+                  contents,
+                  config: {
+                    systemInstruction,
+                    ...buildGeminiThinkingConfig(modelName, longFormInfo.isLongForm),
+                  },
+                }),
+                attemptTimeoutMs,
+                `${modelName} connect`,
+              )
 
-            res.status(200)
-            res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
-            res.setHeader('Cache-Control', 'no-cache, no-transform')
-            res.setHeader('Connection', 'keep-alive')
-            res.setHeader('X-Accel-Buffering', 'no')
-            res.flushHeaders()
+              const iterator = streamIterable[Symbol.asyncIterator]()
+              let firstText = ''
 
-            res.write(
-              `data: ${JSON.stringify({
-                type: 'meta',
-                modelUsed: modelName,
-                role: validRole,
-                language: validLanguage,
-              })}\n\n`,
-            )
-            res.write(`data: ${JSON.stringify({ type: 'delta', text: firstText })}\n\n`)
-
-            while (!clientClosed) {
-              const nextStep = await withTimeout(iterator.next(), 25000, `${modelName} chunk`)
-              if (nextStep.done) break
-              const deltaText = typeof nextStep.value?.text === 'string' ? nextStep.value.text : ''
-              if (deltaText) {
-                res.write(
-                  `data: ${JSON.stringify({
-                    type: 'delta',
-                    text: redactPrivateIdsFromBotReply(deltaText),
-                  })}\n\n`,
+              while (true) {
+                const step = await withTimeout(
+                  iterator.next(),
+                  attemptTimeoutMs,
+                  `${modelName} first token`,
                 )
+                if (step.done) break
+                const chunkText = typeof step.value?.text === 'string' ? step.value.text : ''
+                if (chunkText) {
+                  firstText = redactPrivateIdsFromBotReply(chunkText)
+                  break
+                }
               }
-            }
 
-            if (!clientClosed) {
-              res.write(`data: ${JSON.stringify({ type: 'done', modelUsed: modelName })}\n\n`)
-              res.end()
-            }
-            return
-          } catch (err) {
-            lastError = err
-            if (isNotFoundModelError(err)) {
-              unavailableAiModels.set(modelName, Date.now())
-            }
-            if (res.headersSent) {
+              if (!firstText) continue
+
+              preferredWorkingModelByTier.set(tierKey, modelName)
+              busyAiModels.delete(modelName)
+              if (clientClosed) return
+
+              res.status(200)
+              res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+              res.setHeader('Cache-Control', 'no-cache, no-transform')
+              res.setHeader('Connection', 'keep-alive')
+              res.setHeader('X-Accel-Buffering', 'no')
+              res.flushHeaders()
+
+              res.write(
+                `data: ${JSON.stringify({
+                  type: 'meta',
+                  modelUsed: modelName,
+                  role: validRole,
+                  language: validLanguage,
+                })}\n\n`,
+              )
+              res.write(`data: ${JSON.stringify({ type: 'delta', text: firstText })}\n\n`)
+
+              while (!clientClosed) {
+                const nextStep = await withTimeout(iterator.next(), 25000, `${modelName} chunk`)
+                if (nextStep.done) break
+                const deltaText = typeof nextStep.value?.text === 'string' ? nextStep.value.text : ''
+                if (deltaText) {
+                  res.write(
+                    `data: ${JSON.stringify({
+                      type: 'delta',
+                      text: redactPrivateIdsFromBotReply(deltaText),
+                    })}\n\n`,
+                  )
+                }
+              }
+
               if (!clientClosed) {
-                res.write(
-                  `data: ${JSON.stringify({
-                    type: 'error',
-                    error: err instanceof Error ? err.message : 'Stream interrupted',
-                  })}\n\n`,
-                )
+                res.write(`data: ${JSON.stringify({ type: 'done', modelUsed: modelName })}\n\n`)
                 res.end()
               }
               return
+            } catch (err) {
+              lastError = err
+              if (isNotFoundModelError(err)) {
+                markAiModelUnavailable(modelName)
+              } else if (isTransientOrTimeoutError(err)) {
+                markAiModelBusy(modelName)
+              }
+              if (res.headersSent) {
+                if (!clientClosed) {
+                  const formatted = formatFriendlyAiError(err)
+                  res.write(
+                    `data: ${JSON.stringify({
+                      type: 'error',
+                      error: formatted.message,
+                      retryable: formatted.retryable,
+                    })}\n\n`,
+                  )
+                  res.end()
+                }
+                return
+              }
+              if (isTransientOrTimeoutError(err)) {
+                console.warn(`Chat stream model ${modelName} slow/busy, falling back immediately...`)
+                continue
+              }
+              throw err
             }
-            if (isTransientOrTimeoutError(err)) {
-              console.warn(`Chat stream model ${modelName} slow/busy, falling back immediately...`)
-              continue
-            }
-            throw err
           }
         }
 
@@ -1018,16 +1194,11 @@ async function startServer() {
         res.end()
         return
       }
-      if (isTransientOrTimeoutError(error)) {
-        res.status(429).json({
-          error:
-            'The AI server is currently busy or timed out. Please try again in a few moments.',
-        })
-        return
-      }
-      const errMessage =
-        error instanceof Error ? error.message : 'Failed to receive reply from Gemini chatbot.'
-      res.status(500).json({ error: errMessage })
+      const formatted = formatFriendlyAiError(error)
+      res.status(formatted.status).json({
+        error: formatted.message,
+        retryable: formatted.retryable,
+      })
     }
   })
 
@@ -1078,10 +1249,10 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
 
         const fastTextModels = [
           'gemini-3.1-flash-lite',
-          'gemini-3.1-flash-lite-preview',
-          'gemini-3.8-flash',
+          'gemini-4-hydrogen',
           'gemini-2.5-flash-lite',
           'gemini-2.5-flash',
+          'gemini-3.1-flash-lite-preview',
         ] as const
 
         for (const modelName of fastTextModels) {
@@ -1091,7 +1262,7 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
               ai.models.generateContent({
                 model: modelName,
                 contents: scriptPrompt,
-                ...(modelName === 'gemini-3.8-flash'
+                ...(modelName === 'gemini-4-hydrogen'
                   ? { config: { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } }
                   : {}),
               }),
@@ -1132,12 +1303,12 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
 
       const transcribeModels = [
         'gemini-3.1-flash-lite',
+        'gemini-4-hydrogen',
         'gemini-3.5-transcribe',
-        'gemini-3.8-flash',
-        'gemini-3.1-flash-lite-preview',
-        'gemini-3-flash-preview',
         'gemini-2.5-flash-lite',
         'gemini-2.5-flash',
+        'gemini-3.1-flash-lite-preview',
+        'gemini-3-flash-preview',
       ] as const
 
       let transcript = ''
@@ -1161,7 +1332,7 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
                   ],
                 },
               ],
-              ...(modelName === 'gemini-3.8-flash'
+              ...(modelName === 'gemini-4-hydrogen'
                 ? { config: { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } }
                 : {}),
             }),

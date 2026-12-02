@@ -37,6 +37,7 @@ import {
   Zap,
 } from 'lucide-react'
 import {
+  formatClientAiErrorMessage,
   streamAiChatReply,
   normalizeSpokenVoiceText,
   transcribeVoiceAudio,
@@ -1305,7 +1306,14 @@ export function GeminiChatbot({
   const [threads, setThreads] = useState<Record<ChatRole, ChatTurnMessage[]>>(() => buildDefaultThreads('en'))
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
+  const [isRetryingConnection, setIsRetryingConnection] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [lastFailedRequest, setLastFailedRequest] = useState<{
+    text: string
+    attachments: ChatAttachmentItem[]
+    role: ChatRole
+    userMsgId: string
+  } | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [savedId, setSavedId] = useState<string | null>(null)
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null)
@@ -1787,8 +1795,19 @@ export function GeminiChatbot({
     setIsTranscribingVoice(false)
   }
 
-  async function handleSendMessage(customText?: string) {
-    const attachmentsToSend = [...pendingAttachments]
+  async function handleSendMessage(
+    customText?: string,
+    retryOptions?: {
+      attachments?: ChatAttachmentItem[]
+      reuseUserMsgId?: string
+      targetRole?: ChatRole
+    },
+  ) {
+    const isRetry = Boolean(retryOptions?.reuseUserMsgId)
+    const targetRole = retryOptions?.targetRole ?? role
+    const attachmentsToSend = retryOptions?.attachments
+      ? [...retryOptions.attachments]
+      : [...pendingAttachments]
     const currentDomValue = textareaRef.current?.value ?? ''
     const rawTypedText = (customText ?? (input || currentDomValue)).trim()
 
@@ -1801,15 +1820,22 @@ export function GeminiChatbot({
 
     lastSentTextRef.current = rawTypedText
     lastSentAtRef.current = Date.now()
-    setInput('')
-
-    if (textareaRef.current) {
-      textareaRef.current.value = ''
-      textareaRef.current.style.height = '40px'
+    if (!isRetry) {
+      setInput('')
+      if (textareaRef.current) {
+        textareaRef.current.value = ''
+        textareaRef.current.style.height = '40px'
+      }
     }
 
-    const previousHistory = currentMessages
-      .filter((m) => !m.id.startsWith('welcome-') && m.text.trim().length > 0)
+    const activeThreadMessages = threads[targetRole] ?? currentMessages
+    const previousHistory = activeThreadMessages
+      .filter(
+        (m) =>
+          !m.id.startsWith('welcome-') &&
+          m.id !== retryOptions?.reuseUserMsgId &&
+          m.text.trim().length > 0,
+      )
       .map((m) => ({
         role: m.role,
         text: m.text,
@@ -1828,8 +1854,12 @@ export function GeminiChatbot({
 
     const textToSend = rawTypedText || defaultImagePrompt
 
-    setPendingAttachments([])
+    if (!isRetry) {
+      setPendingAttachments([])
+    }
     setErrorMessage(null)
+    setLastFailedRequest(null)
+    setIsRetryingConnection(false)
 
     // In Auto mode, keep the UI language in English ('en') so starter chips, placeholders, and error banners never flip to Arabic/RTL
     if (!isAutoLanguage && effectiveLanguage !== language) {
@@ -1838,31 +1868,34 @@ export function GeminiChatbot({
       setLanguage('en')
     }
 
-    const userMsg: ChatTurnMessage = {
-      id: `user-${Date.now()}`,
-      role: 'user',
-      text: textToSend,
-      timestamp: Date.now(),
-      persona: role,
-      ...(attachmentsToSend.length > 0
-        ? {
-            attachments: attachmentsToSend.map((att) => ({
-              name: att.name,
-              mimeType: att.mimeType,
-              previewUrl: att.previewUrl,
-            })),
-          }
-        : {}),
-    }
+    const userMsgId = retryOptions?.reuseUserMsgId ?? `user-${Date.now()}`
 
-    setThreads((prev) => ({
-      ...prev,
-      [role]: [...(prev[role] ?? []), userMsg],
-    }))
+    if (!isRetry) {
+      const userMsg: ChatTurnMessage = {
+        id: userMsgId,
+        role: 'user',
+        text: textToSend,
+        timestamp: Date.now(),
+        persona: targetRole,
+        ...(attachmentsToSend.length > 0
+          ? {
+              attachments: attachmentsToSend.map((att) => ({
+                name: att.name,
+                mimeType: att.mimeType,
+                previewUrl: att.previewUrl,
+              })),
+            }
+          : {}),
+      }
+
+      setThreads((prev) => ({
+        ...prev,
+        [targetRole]: [...(prev[targetRole] ?? []), userMsg],
+      }))
+    }
 
     setSending(true)
 
-    const targetRole = role
     const botMsgId = `model-${Date.now()}`
     const abortController = new AbortController()
     streamAbortRef.current = abortController
@@ -1934,6 +1967,9 @@ export function GeminiChatbot({
         },
         {
           signal: abortController.signal,
+          onStatusChange: (status) => {
+            setIsRetryingConnection(status === 'retrying')
+          },
           onModelResolved: (modelName) => {
             if (modelName) resolvedModelName = modelName
           },
@@ -1955,6 +1991,7 @@ export function GeminiChatbot({
       const finalModelName = String(data.modelUsed ?? resolvedModelName)
 
       if (sanitizedBotReply) {
+        setLastFailedRequest(null)
         if (hasInsertedBotBubble) {
           setThreads((prev) => ({
             ...prev,
@@ -1987,18 +2024,33 @@ export function GeminiChatbot({
       if (abortController.signal.aborted) {
         return
       }
-      const rawMsg =
-        err instanceof Error
-          ? err.message
-          : 'Could not receive a response right now. Please try again.'
-      setErrorMessage(rawMsg)
+      setErrorMessage(formatClientAiErrorMessage(err))
+      if (!hasInsertedBotBubble) {
+        setLastFailedRequest({
+          text: textToSend,
+          attachments: attachmentsToSend,
+          role: targetRole,
+          userMsgId,
+        })
+      }
     } finally {
       if (streamAbortRef.current === abortController) {
         streamAbortRef.current = null
       }
+      setIsRetryingConnection(false)
       setStreamingMessageId(null)
       setSending(false)
     }
+  }
+
+  function handleRetryLastMessage() {
+    if (!lastFailedRequest || sending) return
+    const failed = lastFailedRequest
+    void handleSendMessage(failed.text, {
+      attachments: failed.attachments,
+      reuseUserMsgId: failed.userMsgId,
+      targetRole: failed.role,
+    })
   }
 
   function handleResetThread() {
@@ -2011,6 +2063,7 @@ export function GeminiChatbot({
       streamAbortRef.current = null
     }
     setStreamingMessageId(null)
+    setIsRetryingConnection(false)
     setSending(false)
     cancelAllVoiceActivity(true)
     setInput('')
@@ -2032,6 +2085,7 @@ export function GeminiChatbot({
       return updated
     })
     setPendingAttachments([])
+    setLastFailedRequest(null)
     setErrorMessage(null)
   }
 
@@ -3361,12 +3415,14 @@ export function GeminiChatbot({
                   <span
                     className={cn(
                       'font-medium text-foreground',
-                      language === 'ml' && 'font-malayalam',
-                      language === 'ar' && 'font-arabic',
-                      language === 'ur' && 'font-urdu text-sm',
+                      !isRetryingConnection && language === 'ml' && 'font-malayalam',
+                      !isRetryingConnection && language === 'ar' && 'font-arabic',
+                      !isRetryingConnection && language === 'ur' && 'font-urdu text-sm',
                     )}
                   >
-                    {UI_TEXT[language].thinking(currentPersona.title)}
+                    {isRetryingConnection
+                      ? 'Reconnecting to backup AI mentor...'
+                      : UI_TEXT[language].thinking(currentPersona.title)}
                   </span>
                   <span
                     className={cn(
@@ -3534,16 +3590,32 @@ export function GeminiChatbot({
               <div
                 role="alert"
                 dir="ltr"
-                className="mx-3.5 mt-2 flex items-center justify-between gap-2 rounded-2xl bg-destructive/15 px-3.5 py-2 text-left text-xs text-destructive"
+                className="mx-3.5 mt-2 flex items-center justify-between gap-2.5 rounded-2xl bg-destructive/15 px-3.5 py-2.5 text-left text-xs text-destructive"
               >
-                <span>{errorMessage}</span>
-                <button
-                  type="button"
-                  onClick={() => setErrorMessage(null)}
-                  className="font-sans font-semibold underline whitespace-nowrap shrink-0"
-                >
-                  Dismiss
-                </button>
+                <span className="min-w-0 flex-1 leading-relaxed">{errorMessage}</span>
+                <div className="flex shrink-0 items-center gap-2">
+                  {lastFailedRequest && lastFailedRequest.role === role ? (
+                    <button
+                      type="button"
+                      onClick={handleRetryLastMessage}
+                      disabled={sending}
+                      className="inline-flex items-center gap-1 rounded-full bg-destructive px-3 py-1 font-sans text-[11px] font-semibold text-white transition-opacity hover:opacity-90 active:scale-95 disabled:opacity-50"
+                    >
+                      <RotateCcw className="size-3" aria-hidden="true" />
+                      Retry
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setErrorMessage(null)
+                      setLastFailedRequest(null)
+                    }}
+                    className="font-sans font-semibold underline whitespace-nowrap shrink-0"
+                  >
+                    Dismiss
+                  </button>
+                </div>
               </div>
             ) : null}
 

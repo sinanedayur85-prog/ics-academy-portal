@@ -64,183 +64,298 @@ function isLongFormPrompt(text: string): boolean {
   )
 }
 
+function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Request aborted', 'AbortError'))
+      return
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(new DOMException('Request aborted', 'AbortError'))
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+export function formatClientAiErrorMessage(raw: unknown): string {
+  let text = typeof raw === 'string' ? raw : raw instanceof Error ? raw.message : String(raw || '')
+  text = text.replace(/^AI service error:\s*/i, '').trim()
+
+  for (let depth = 0; depth < 3; depth++) {
+    if (!text.startsWith('{')) break
+    try {
+      const parsed = JSON.parse(text) as {
+        error?: { message?: string } | string
+        message?: string
+      }
+      const inner =
+        (typeof parsed?.error === 'object' ? parsed.error?.message : null) ??
+        (typeof parsed?.error === 'string' ? parsed.error : null) ??
+        parsed?.message
+      if (typeof inner === 'string' && inner.trim()) {
+        text = inner.trim()
+        continue
+      }
+    } catch {
+      break
+    }
+    break
+  }
+
+  if (/API_KEY_INVALID|API key not valid|PERMISSION_DENIED|403|GEMINI_API_KEY/i.test(text)) {
+    return 'AI service is temporarily unavailable due to configuration. Please inform the academy admin.'
+  }
+  if (/503|UNAVAILABLE|Service Unavailable|high demand|overloaded|502|504/i.test(text)) {
+    return 'AI servers are experiencing high demand right now. Please tap Retry in a moment.'
+  }
+  if (/429|RESOURCE_EXHAUSTED|quota|rate limit|temporarily busy/i.test(text)) {
+    return 'AI service is temporarily busy. Please wait a few seconds and tap Retry.'
+  }
+  if (/timed out|timeout|AbortError/i.test(text)) {
+    return 'AI response took longer than expected. Please tap Retry.'
+  }
+  if (/Failed to fetch|NetworkError|Load failed|Unable to reach/i.test(text)) {
+    return 'Unable to reach the AI server. Please check your internet connection and tap Retry.'
+  }
+
+  if (!text || text.startsWith('{') || text.length > 220) {
+    return 'AI mentor is temporarily unavailable. Please tap Retry.'
+  }
+
+  return text
+}
+
+function isRetryableClientError(msg: string, httpStatus?: number): boolean {
+  if (httpStatus && [408, 429, 500, 502, 503, 504].includes(httpStatus)) {
+    return true
+  }
+  return /503|502|504|429|UNAVAILABLE|Service Unavailable|high demand|overloaded|busy|timed out|timeout|Failed to fetch|NetworkError|Load failed|Unable to reach|temporarily unavailable/i.test(
+    msg,
+  )
+}
+
 export async function streamAiChatReply(
   payload: AiChatRequestPayload,
   options?: {
     onDelta?: (delta: string, accumulated: string) => void
     onModelResolved?: (modelUsed: string) => void
+    onStatusChange?: (status: 'connecting' | 'retrying') => void
     signal?: AbortSignal
   },
 ): Promise<{ reply: string; modelUsed: string }> {
   const urls = getCandidateApiUrls('/api/ai/chat')
   const hasAttachments = Array.isArray(payload.attachments) && payload.attachments.length > 0
   const isLongForm = isLongFormPrompt(payload.message)
-  const firstByteTimeoutMs = isLongForm || hasAttachments ? 42000 : 25000
-  const chunkIdleTimeoutMs = isLongForm ? 35000 : 28000
+  const firstByteTimeoutMs = isLongForm || hasAttachments ? 60000 : 38000
+  const chunkIdleTimeoutMs = isLongForm ? 38000 : 30000
   const fallbackModelLabel =
     payload.modelTier === 'flash-lite' ? 'gemini-3.1-flash-lite' : 'gemini-4-hydrogen'
 
+  const MAX_CLIENT_ATTEMPTS = 2
   let lastErrorMsg = ''
+  let lastHttpStatus: number | undefined
 
-  for (const url of urls) {
+  for (let attempt = 0; attempt < MAX_CLIENT_ATTEMPTS; attempt++) {
     if (options?.signal?.aborted) {
       throw new DOMException('Request aborted', 'AbortError')
     }
 
-    const controller = new AbortController()
-    const onExternalAbort = () => controller.abort()
-    options?.signal?.addEventListener('abort', onExternalAbort, { once: true })
-
-    let timeoutId: ReturnType<typeof setTimeout> | null = setTimeout(
-      () => controller.abort(),
-      firstByteTimeoutMs,
-    )
-
-    const resetIdleTimer = () => {
-      if (timeoutId) clearTimeout(timeoutId)
-      timeoutId = setTimeout(() => controller.abort(), chunkIdleTimeoutMs)
+    if (attempt > 0) {
+      options?.onStatusChange?.('retrying')
+      await sleepWithAbort(1100 + Math.floor(Math.random() * 450), options?.signal)
+    } else {
+      options?.onStatusChange?.('connecting')
     }
 
-    const clearTimer = () => {
-      if (timeoutId) {
-        clearTimeout(timeoutId)
-        timeoutId = null
+    let retryableFailure = false
+
+    for (const url of urls) {
+      if (options?.signal?.aborted) {
+        throw new DOMException('Request aborted', 'AbortError')
       }
-    }
 
-    try {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'text/event-stream, application/json',
-        },
-        signal: controller.signal,
-        body: JSON.stringify({ ...payload, stream: true }),
-      })
+      const controller = new AbortController()
+      const onExternalAbort = () => controller.abort()
+      options?.signal?.addEventListener('abort', onExternalAbort, { once: true })
 
-      const contentType = (res.headers.get('content-type') || '').toLowerCase()
+      let timeoutId: ReturnType<typeof setTimeout> | null = setTimeout(
+        () => controller.abort(),
+        firstByteTimeoutMs,
+      )
 
-      if (res.ok && contentType.includes('text/event-stream') && res.body) {
-        const reader = res.body.getReader()
-        const decoder = new TextDecoder()
-        let buffer = ''
-        let accumulated = ''
-        let modelUsed = fallbackModelLabel
-        let streamError = ''
+      const resetIdleTimer = () => {
+        if (timeoutId) clearTimeout(timeoutId)
+        timeoutId = setTimeout(() => controller.abort(), chunkIdleTimeoutMs)
+      }
 
-        resetIdleTimer()
+      const clearTimer = () => {
+        if (timeoutId) {
+          clearTimeout(timeoutId)
+          timeoutId = null
+        }
+      }
 
-        try {
-          while (true) {
-            const { value, done } = await reader.read()
-            if (done) break
-            resetIdleTimer()
+      try {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'text/event-stream, application/json',
+          },
+          signal: controller.signal,
+          body: JSON.stringify({ ...payload, stream: true }),
+        })
 
-            buffer += decoder.decode(value, { stream: true })
+        lastHttpStatus = res.status
+        const contentType = (res.headers.get('content-type') || '').toLowerCase()
 
-            let sepIdx = buffer.indexOf('\n\n')
-            while (sepIdx !== -1) {
-              const rawEvent = buffer.slice(0, sepIdx)
-              buffer = buffer.slice(sepIdx + 2)
+        if (res.ok && contentType.includes('text/event-stream') && res.body) {
+          const reader = res.body.getReader()
+          const decoder = new TextDecoder()
+          let buffer = ''
+          let accumulated = ''
+          let modelUsed = fallbackModelLabel
+          let streamError = ''
 
-              const lines = rawEvent.split('\n')
-              for (const line of lines) {
-                const trimmed = line.trim()
-                if (!trimmed.startsWith('data:')) continue
-                const jsonStr = trimmed.slice(5).trim()
-                if (!jsonStr || jsonStr === '[DONE]') continue
+          resetIdleTimer()
 
-                try {
-                  const evt = JSON.parse(jsonStr) as {
-                    type?: string
-                    text?: string
-                    modelUsed?: string
-                    reply?: string
-                    error?: string
-                  }
+          try {
+            while (true) {
+              const { value, done } = await reader.read()
+              if (done) break
+              resetIdleTimer()
 
-                  if (evt.modelUsed) {
-                    modelUsed = evt.modelUsed
-                    options?.onModelResolved?.(modelUsed)
-                  }
+              buffer += decoder.decode(value, { stream: true })
 
-                  if (evt.type === 'delta' && typeof evt.text === 'string' && evt.text.length > 0) {
-                    accumulated += evt.text
-                    options?.onDelta?.(evt.text, accumulated)
-                  } else if (evt.type === 'done') {
-                    if (!accumulated && typeof evt.reply === 'string' && evt.reply.trim()) {
-                      accumulated = evt.reply.trim()
-                      options?.onDelta?.(accumulated, accumulated)
+              let sepIdx = buffer.indexOf('\n\n')
+              while (sepIdx !== -1) {
+                const rawEvent = buffer.slice(0, sepIdx)
+                buffer = buffer.slice(sepIdx + 2)
+
+                const lines = rawEvent.split('\n')
+                for (const line of lines) {
+                  const trimmed = line.trim()
+                  if (!trimmed.startsWith('data:')) continue
+                  const jsonStr = trimmed.slice(5).trim()
+                  if (!jsonStr || jsonStr === '[DONE]') continue
+
+                  try {
+                    const evt = JSON.parse(jsonStr) as {
+                      type?: string
+                      text?: string
+                      modelUsed?: string
+                      reply?: string
+                      error?: string
+                      retryable?: boolean
                     }
-                  } else if (evt.type === 'error' && evt.error) {
-                    streamError = evt.error
-                  }
-                } catch {
-                  // Ignore malformed partial SSE line
-                }
-              }
 
-              sepIdx = buffer.indexOf('\n\n')
+                    if (evt.modelUsed) {
+                      modelUsed = evt.modelUsed
+                      options?.onModelResolved?.(modelUsed)
+                    }
+
+                    if (evt.type === 'delta' && typeof evt.text === 'string' && evt.text.length > 0) {
+                      accumulated += evt.text
+                      options?.onDelta?.(evt.text, accumulated)
+                    } else if (evt.type === 'done') {
+                      if (!accumulated && typeof evt.reply === 'string' && evt.reply.trim()) {
+                        accumulated = evt.reply.trim()
+                        options?.onDelta?.(accumulated, accumulated)
+                      }
+                    } else if (evt.type === 'error' && evt.error) {
+                      streamError = evt.error
+                      if (evt.retryable !== false) {
+                        retryableFailure = true
+                      }
+                    }
+                  } catch {
+                    // Ignore malformed partial SSE line
+                  }
+                }
+
+                sepIdx = buffer.indexOf('\n\n')
+              }
+            }
+          } finally {
+            clearTimer()
+            try {
+              reader.releaseLock()
+            } catch {
+              // Ignore lock release errors
             }
           }
-        } finally {
-          clearTimer()
-          try {
-            reader.releaseLock()
-          } catch {
-            // Ignore lock release errors
+
+          if (accumulated.trim()) {
+            return {
+              reply: accumulated.trim(),
+              modelUsed,
+            }
+          }
+          if (streamError) {
+            lastErrorMsg = streamError
+            if (isRetryableClientError(streamError)) {
+              retryableFailure = true
+            }
+          } else {
+            retryableFailure = true
+          }
+          continue
+        }
+
+        clearTimer()
+
+        if (contentType.includes('application/json')) {
+          const data = (await res.json()) as {
+            reply?: string
+            modelUsed?: string
+            error?: string
+            retryable?: boolean
+          }
+          if (res.ok && data && typeof data.reply === 'string' && data.reply.trim()) {
+            const reply = data.reply.trim()
+            const modelUsed = data.modelUsed || fallbackModelLabel
+            options?.onModelResolved?.(modelUsed)
+            options?.onDelta?.(reply, reply)
+            return { reply, modelUsed }
+          }
+          if (data?.error) {
+            lastErrorMsg = data.error
+          }
+          if (data?.retryable === true || isRetryableClientError(lastErrorMsg, res.status)) {
+            retryableFailure = true
+          }
+        } else if (!res.ok) {
+          lastErrorMsg = `HTTP ${res.status}`
+          if (isRetryableClientError(lastErrorMsg, res.status)) {
+            retryableFailure = true
           }
         }
+      } catch (err) {
+        clearTimer()
+        if (options?.signal?.aborted) {
+          throw err
+        }
+        if (err instanceof Error && err.message) {
+          lastErrorMsg =
+            err.name === 'AbortError' ? 'AI response timed out. Please tap Retry.' : err.message
+        }
+        retryableFailure = true
+      } finally {
+        options?.signal?.removeEventListener('abort', onExternalAbort)
+      }
+    }
 
-        if (accumulated.trim()) {
-          return {
-            reply: accumulated.trim(),
-            modelUsed,
-          }
-        }
-        if (streamError) {
-          lastErrorMsg = streamError
-        }
-        continue
-      }
-
-      clearTimer()
-
-      if (contentType.includes('application/json')) {
-        const data = (await res.json()) as {
-          reply?: string
-          modelUsed?: string
-          error?: string
-        }
-        if (res.ok && data && typeof data.reply === 'string' && data.reply.trim()) {
-          const reply = data.reply.trim()
-          const modelUsed = data.modelUsed || fallbackModelLabel
-          options?.onModelResolved?.(modelUsed)
-          options?.onDelta?.(reply, reply)
-          return { reply, modelUsed }
-        }
-        if (data?.error) {
-          lastErrorMsg = data.error
-        }
-      }
-    } catch (err) {
-      clearTimer()
-      if (options?.signal?.aborted) {
-        throw err
-      }
-      if (err instanceof Error && err.message) {
-        lastErrorMsg = err.name === 'AbortError' ? 'AI response timed out. Please try again.' : err.message
-      }
-    } finally {
-      options?.signal?.removeEventListener('abort', onExternalAbort)
+    if (!retryableFailure && !isRetryableClientError(lastErrorMsg, lastHttpStatus)) {
+      break
     }
   }
 
-  throw new Error(
-    lastErrorMsg ||
-      'Unable to reach the AI server. Please check your internet connection and try again.',
-  )
+  throw new Error(formatClientAiErrorMessage(lastErrorMsg))
 }
 
 export async function fetchAiChatReply(
@@ -257,44 +372,64 @@ export async function fetchAiStudyAssistantReply(payload: {
   studentName?: string
 }): Promise<{ response: string }> {
   const urls = getCandidateApiUrls('/api/ai/study-assistant')
-  const requestTimeoutMs = isLongFormPrompt(payload.prompt) ? 90000 : 35000
+  const requestTimeoutMs = isLongFormPrompt(payload.prompt) ? 90000 : 38000
   let lastErrorMsg = ''
 
-  for (const url of urls) {
-    const controller = new AbortController()
-    const timeoutId = setTimeout(() => controller.abort(), requestTimeoutMs)
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt > 0) {
+      await sleepWithAbort(1100 + Math.floor(Math.random() * 450))
+    }
 
-    try {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify(payload),
-      })
-      clearTimeout(timeoutId)
+    let retryableFailure = false
 
-      const contentType = res.headers.get('content-type') || ''
-      if (contentType.includes('application/json')) {
-        const data = (await res.json()) as { response?: string; error?: string }
-        if (res.ok && data && typeof data.response === 'string' && data.response.trim()) {
-          return { response: data.response.trim() }
+    for (const url of urls) {
+      const controller = new AbortController()
+      const timeoutId = setTimeout(() => controller.abort(), requestTimeoutMs)
+
+      try {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify(payload),
+        })
+        clearTimeout(timeoutId)
+
+        const contentType = res.headers.get('content-type') || ''
+        if (contentType.includes('application/json')) {
+          const data = (await res.json()) as {
+            response?: string
+            error?: string
+            retryable?: boolean
+          }
+          if (res.ok && data && typeof data.response === 'string' && data.response.trim()) {
+            return { response: data.response.trim() }
+          }
+          if (data?.error) {
+            lastErrorMsg = data.error
+          }
+          if (data?.retryable === true || isRetryableClientError(lastErrorMsg, res.status)) {
+            retryableFailure = true
+          }
+        } else if (!res.ok) {
+          lastErrorMsg = `HTTP ${res.status}`
+          if (isRetryableClientError(lastErrorMsg, res.status)) {
+            retryableFailure = true
+          }
         }
-        if (data?.error) {
-          lastErrorMsg = data.error
+      } catch (err) {
+        clearTimeout(timeoutId)
+        if (err instanceof Error && err.message) {
+          lastErrorMsg = err.message
         }
-      }
-    } catch (err) {
-      clearTimeout(timeoutId)
-      if (err instanceof Error && err.message) {
-        lastErrorMsg = err.message
+        retryableFailure = true
       }
     }
+
+    if (!retryableFailure) break
   }
 
-  throw new Error(
-    lastErrorMsg ||
-      'Unable to reach the AI server. Please try again shortly.',
-  )
+  throw new Error(formatClientAiErrorMessage(lastErrorMsg))
 }
 
 export async function transcribeVoiceAudio(payload: {
