@@ -474,18 +474,7 @@ export function StatusViewerModal({
     const stepMs = 50
     const increment = (stepMs / durationMs) * 100
     const timer = window.setInterval(() => {
-      setProgress((prev) => {
-        const next = prev + increment
-        if (next >= 100) {
-          if (activeIdx < statuses.length - 1) {
-            setActiveIdx((i) => i + 1)
-            return 0
-          }
-          onClose()
-          return 100
-        }
-        return next
-      })
+      setProgress((prev) => (prev >= 100 ? 100 : Math.min(100, prev + increment)))
     }, stepMs)
     return () => window.clearInterval(timer)
   }, [
@@ -493,11 +482,19 @@ export function StatusViewerModal({
     currentStatus,
     isPaused,
     showViewersSheet,
+    confirmDeleteOpen,
     replyText,
-    activeIdx,
-    statuses.length,
-    onClose,
   ])
+
+  useEffect(() => {
+    if (!open || !currentStatus || progress < 100) return
+    if (activeIdx < statuses.length - 1) {
+      setActiveIdx((i) => i + 1)
+      setProgress(0)
+    } else {
+      onClose()
+    }
+  }, [open, currentStatus, progress, activeIdx, statuses.length, onClose])
 
   if (!open || !mounted || !currentStatus) return null
 
