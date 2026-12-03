@@ -462,6 +462,7 @@ export interface ServerUsthadAlarmSlotPayload {
     periodIndex: number
     periodLabel: string
     subject: string
+    onlyForDateKey?: string
   }[]
 }
 

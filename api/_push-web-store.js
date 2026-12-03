@@ -712,3 +712,386 @@ export async function listMatchingFcmTokens(filter) {
   return uniqueTokens
 }
 
+// ============================================================================
+// Persistent Cloud Usthad Class-Time Alarm Store (Firebase RTDB via Admin token)
+// Survives server restarts/sleep so cron-triggered FCM + Web Push alarms reach
+// Android APK and iPhone Home Screen PWA even when the app is completely closed.
+// ============================================================================
+
+let cachedFcmAccessToken = null
+let cachedFcmTokenExpiryMs = 0
+
+export function canonicalizeAlarmActorId(raw) {
+  if (typeof raw !== 'string') return ''
+  const clean = raw.trim()
+  if (!clean) return ''
+  const lower = clean.toLowerCase()
+  if (lower === 'principal-01' || lower === 'principal-1') return 'usthad-07'
+  if (/^usthad-\d{2}/.test(lower)) {
+    return lower.slice(0, 9)
+  }
+  return clean
+}
+
+export function doesActorIdMatch(candidateActorId, targetActorId) {
+  const a = typeof candidateActorId === 'string' ? candidateActorId.trim() : ''
+  const b = typeof targetActorId === 'string' ? targetActorId.trim() : ''
+  if (!a || !b) return false
+  if (a === b) return true
+  return canonicalizeAlarmActorId(a) === canonicalizeAlarmActorId(b)
+}
+
+export function sanitizeActorTopicName(actorId) {
+  const clean = typeof actorId === 'string' ? actorId.trim() : ''
+  if (!isValidPortalActorId(clean)) return ''
+  return `ics_actor_${clean.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64)}`
+}
+
+export function isValidUsthadOrPrincipalActorId(raw) {
+  return (
+    typeof raw === 'string' &&
+    raw.trim().length >= 6 &&
+    raw.trim().length <= 64 &&
+    /^(usthad|principal)-[a-zA-Z0-9_-]+$/.test(raw.trim())
+  )
+}
+
+export function sanitizeAlarmSchedulePayload(raw) {
+  const actorId = typeof raw?.actorId === 'string' ? raw.actorId.trim() : ''
+  if (!isValidUsthadOrPrincipalActorId(actorId)) {
+    return null
+  }
+
+  const actorName =
+    typeof raw?.actorName === 'string' && raw.actorName.trim()
+      ? raw.actorName.trim().slice(0, 120)
+      : 'Usthad'
+
+  const slots = Array.isArray(raw?.slots)
+    ? raw.slots
+        .filter(
+          (s) =>
+            s &&
+            typeof s.startMinutes === 'number' &&
+            Number.isFinite(s.startMinutes) &&
+            s.startMinutes >= 0 &&
+            s.startMinutes < 1440 &&
+            Array.isArray(s.classes) &&
+            s.classes.length > 0,
+        )
+        .slice(0, 24)
+        .map((s) => ({
+          startMinutes: Math.floor(s.startMinutes),
+          timeRange: typeof s.timeRange === 'string' ? s.timeRange.trim().slice(0, 60) : '',
+          classes: s.classes.slice(0, 6).map((c) => ({
+            className: typeof c?.className === 'string' ? c.className.trim().slice(0, 32) : '',
+            periodIndex:
+              typeof c?.periodIndex === 'number' && Number.isFinite(c.periodIndex)
+                ? Math.max(1, Math.min(16, Math.floor(c.periodIndex)))
+                : 1,
+            periodLabel:
+              typeof c?.periodLabel === 'string' && c.periodLabel.trim()
+                ? c.periodLabel.trim().slice(0, 48)
+                : 'Period',
+            subject:
+              typeof c?.subject === 'string' && c.subject.trim()
+                ? c.subject.trim().slice(0, 120)
+                : 'Class',
+            ...(typeof c?.onlyForDateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(c.onlyForDateKey.trim())
+              ? { onlyForDateKey: c.onlyForDateKey.trim() }
+              : {}),
+          })),
+        }))
+    : []
+
+  const holidays = Array.isArray(raw?.holidays)
+    ? raw.holidays
+        .filter(
+          (h) =>
+            h &&
+            typeof h.departureMs === 'number' &&
+            Number.isFinite(h.departureMs) &&
+            typeof h.returnMs === 'number' &&
+            Number.isFinite(h.returnMs) &&
+            h.returnMs >= h.departureMs,
+        )
+        .slice(0, 40)
+        .map((h) => ({
+          departureMs: Math.floor(h.departureMs),
+          returnMs: Math.floor(h.returnMs),
+          targetClasses: Array.isArray(h.targetClasses)
+            ? h.targetClasses
+                .filter((c) => typeof c === 'string' && c.trim().length > 0)
+                .map((c) => normalizeClassLabel(c))
+                .filter(Boolean)
+                .slice(0, 20)
+            : [],
+        }))
+    : []
+
+  return {
+    actorId: canonicalizeAlarmActorId(actorId),
+    originalActorId: actorId,
+    actorName,
+    slots,
+    holidays,
+    updatedAtMs: Date.now(),
+  }
+}
+
+export async function upsertUsthadAlarmSchedule(rawSchedule) {
+  const clean = sanitizeAlarmSchedulePayload(rawSchedule)
+  if (!clean) {
+    throw new Error('Valid Usthad actorId and schedule payload are required.')
+  }
+  const token = await getRtdbAdminAccessToken()
+  const key = sanitizeRtdbKey(clean.actorId)
+  const url = `${getRtdbBaseUrl()}/campusUsthadAlarmSchedules/${encodeURIComponent(key)}.json`
+
+  const res = await fetch(url, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json; charset=UTF-8',
+    },
+    body: JSON.stringify(clean),
+  })
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '')
+    throw new Error(`RTDB alarm schedule save failed (${res.status}): ${errText.slice(0, 180)}`)
+  }
+  return clean
+}
+
+export async function listUsthadAlarmSchedules() {
+  try {
+    const token = await getRtdbAdminAccessToken()
+    const url = `${getRtdbBaseUrl()}/campusUsthadAlarmSchedules.json`
+    const res = await fetch(url, {
+      cache: 'no-store',
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(4000),
+    })
+    if (!res.ok) return []
+    const data = await res.json()
+    if (!data || typeof data !== 'object') return []
+    const schedules = []
+    for (const value of Object.values(data)) {
+      if (!value || typeof value !== 'object') continue
+      if (!isValidUsthadOrPrincipalActorId(value.actorId)) continue
+      if (!Array.isArray(value.slots) || value.slots.length === 0) continue
+      schedules.push({
+        actorId: canonicalizeAlarmActorId(value.actorId),
+        originalActorId: typeof value.originalActorId === 'string' ? value.originalActorId : value.actorId,
+        actorName: typeof value.actorName === 'string' ? value.actorName : 'Usthad',
+        slots: value.slots,
+        holidays: Array.isArray(value.holidays) ? value.holidays : [],
+        updatedAtMs: Number(value.updatedAtMs || 0),
+      })
+    }
+    return schedules
+  } catch {
+    return []
+  }
+}
+
+export async function getFiredClassAlarmsForDate(dateKey) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateKey || ''))) return new Set()
+  try {
+    const token = await getRtdbAdminAccessToken()
+    const url = `${getRtdbBaseUrl()}/campusFiredClassAlarms/${encodeURIComponent(dateKey)}.json`
+    const res = await fetch(url, {
+      cache: 'no-store',
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(3000),
+    })
+    if (!res.ok) return new Set()
+    const data = await res.json()
+    if (!data || typeof data !== 'object') return new Set()
+    return new Set(Object.keys(data))
+  } catch {
+    return new Set()
+  }
+}
+
+export async function markClassAlarmFired(dateKey, dedupKey, meta = {}) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateKey || ''))) return false
+  try {
+    const token = await getRtdbAdminAccessToken()
+    const safeKey = sanitizeRtdbKey(dedupKey)
+    const url = `${getRtdbBaseUrl()}/campusFiredClassAlarms/${encodeURIComponent(dateKey)}/${encodeURIComponent(safeKey)}.json`
+    const res = await fetch(url, {
+      method: 'PUT',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json; charset=UTF-8',
+      },
+      body: JSON.stringify({
+        firedAtMs: Date.now(),
+        ...meta,
+      }),
+      signal: AbortSignal.timeout(3000),
+    })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+export async function pruneOldFiredClassAlarms(currentDateKey) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(currentDateKey || ''))) return
+  try {
+    const token = await getRtdbAdminAccessToken()
+    const url = `${getRtdbBaseUrl()}/campusFiredClassAlarms.json?shallow=true`
+    const res = await fetch(url, {
+      cache: 'no-store',
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(2500),
+    })
+    if (!res.ok) return
+    const keysObj = await res.json()
+    if (!keysObj || typeof keysObj !== 'object') return
+    const currentMs = Date.parse(`${currentDateKey}T00:00:00Z`)
+    if (!Number.isFinite(currentMs)) return
+    const staleKeys = Object.keys(keysObj).filter((k) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(k) || k === currentDateKey) return false
+      const kMs = Date.parse(`${k}T00:00:00Z`)
+      return Number.isFinite(kMs) && currentMs - kMs > 2 * 24 * 60 * 60 * 1000
+    })
+    await Promise.allSettled(
+      staleKeys.slice(0, 10).map((k) =>
+        fetch(`${getRtdbBaseUrl()}/campusFiredClassAlarms/${encodeURIComponent(k)}.json`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(2500),
+        }),
+      ),
+    )
+  } catch {
+    // Non-fatal cleanup
+  }
+}
+
+function getFcmProjectId() {
+  const envProjectId = (process.env.FCM_PROJECT_ID || '').trim()
+  if (/^[a-z][a-z0-9-]{4,29}$/.test(envProjectId)) return envProjectId
+  return 'ics-academy-push'
+}
+
+async function getGoogleFcmMessagingAccessToken() {
+  const nowMs = Date.now()
+  if (cachedFcmAccessToken && nowMs < cachedFcmTokenExpiryMs - 60_000) {
+    return cachedFcmAccessToken
+  }
+
+  const creds = loadServiceAccountCredentials()
+  if (!creds) return null
+
+  const iat = Math.floor(nowMs / 1000)
+  const exp = iat + 3600
+  const header = toBase64Url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }))
+  const claimSet = toBase64Url(
+    JSON.stringify({
+      iss: creds.clientEmail,
+      scope: 'https://www.googleapis.com/auth/firebase.messaging',
+      aud: 'https://oauth2.googleapis.com/token',
+      iat,
+      exp,
+    }),
+  )
+  const unsignedJwt = `${header}.${claimSet}`
+  const signer = crypto.createSign('RSA-SHA256')
+  signer.update(unsignedJwt)
+  signer.end()
+  const signature = toBase64Url(signer.sign(creds.privateKey))
+  const assertion = `${unsignedJwt}.${signature}`
+
+  const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion,
+    }),
+  })
+  if (!tokenRes.ok) return null
+  const tokenData = await tokenRes.json()
+  if (!tokenData?.access_token) return null
+
+  cachedFcmAccessToken = tokenData.access_token
+  cachedFcmTokenExpiryMs = nowMs + (Number(tokenData.expires_in) || 3500) * 1000
+  return cachedFcmAccessToken
+}
+
+export async function dispatchFcmClassAlarm(targets, payload, ttlSeconds = 180) {
+  if (!Array.isArray(targets) || targets.length === 0) {
+    return { sent: 0, failed: 0 }
+  }
+  const accessToken = await getGoogleFcmMessagingAccessToken()
+  if (!accessToken) {
+    return { sent: 0, failed: targets.length }
+  }
+  const projectId = getFcmProjectId()
+  const endpoint = `https://fcm.googleapis.com/v1/projects/${projectId}/messages:send`
+
+  const results = await Promise.allSettled(
+    targets.map(async (target) => {
+      const fcmBody = {
+        message: {
+          ...target,
+          data: {
+            title: String(payload.title || 'ICS Academy Class Time'),
+            body: String(payload.body || ''),
+            href: String(payload.href || '#usthad-attendance'),
+            tag: String(payload.tag || ''),
+            notificationId: String(payload.notificationId || ''),
+            type: 'class-alarm',
+            senderId: '',
+            senderName: 'ICS Academy Alarm',
+            senderAvatarUrl: '',
+            recipientId: String(payload.recipientId || ''),
+            messageId: '',
+            callId: '',
+            callType: '',
+            callerName: '',
+            callerSubtitle: '',
+            roomId: '',
+            callAction: '',
+          },
+          android: {
+            priority: 'HIGH',
+            ttl: `${ttlSeconds}s`,
+          },
+        },
+      }
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json; charset=UTF-8',
+        },
+        body: JSON.stringify(fcmBody),
+      })
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '')
+        if (
+          target.token &&
+          (res.status === 404 ||
+            errText.includes('UNREGISTERED') ||
+            errText.includes('NOT_FOUND') ||
+            errText.includes('INVALID_ARGUMENT'))
+        ) {
+          await deleteFcmTokenByToken(target.token).catch(() => {})
+        }
+        throw new Error(`FCM v1 alarm error (${res.status})`)
+      }
+      return true
+    }),
+  )
+
+  const sent = results.filter((r) => r.status === 'fulfilled').length
+  return { sent, failed: results.length - sent }
+}
+
+

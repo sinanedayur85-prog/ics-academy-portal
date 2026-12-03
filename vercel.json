@@ -78,6 +78,14 @@
       "destination": "/api/push/web.js?action=fcm-register"
     },
     {
+      "source": "/api/push/sync-usthad-alarm-schedule",
+      "destination": "/api/push/web.js?action=sync-usthad-alarm-schedule"
+    },
+    {
+      "source": "/api/push/alarm-cron",
+      "destination": "/api/push/alarm-cron.js"
+    },
+    {
       "source": "/api/:path*",
       "destination": "https://ais-pre-rhfqjrwneaewkmnanoof2j-896319436298.asia-east1.run.app/api/:path*"
     },

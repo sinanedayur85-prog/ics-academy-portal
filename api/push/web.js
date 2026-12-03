@@ -6,8 +6,10 @@ import {
   isValidFcmToken,
   isValidPortalActorId,
   isValidPushEndpointUrl,
+  isValidUsthadOrPrincipalActorId,
   sendWebPushNotification,
   upsertFcmToken,
+  upsertUsthadAlarmSchedule,
   upsertWebPushSub,
 } from '../_push-web-store.js'
 
@@ -32,6 +34,7 @@ function resolveAction(req) {
   const qAction = typeof req.query?.action === 'string' ? req.query.action.trim().toLowerCase() : ''
   if (qAction) return qAction
   const rawUrl = String(req.url || '')
+  if (rawUrl.includes('sync-usthad-alarm-schedule')) return 'sync-usthad-alarm-schedule'
   if (rawUrl.includes('fcm/register') || rawUrl.includes('fcm-register')) return 'fcm-register'
   if (rawUrl.includes('vapid-public-key')) return 'vapid-public-key'
   if (rawUrl.includes('unsubscribe')) return 'unsubscribe'
@@ -254,6 +257,27 @@ export default async function handler(req, res) {
         ok: true,
         actorId: actorId.trim(),
         actorRole: safeRole,
+      })
+      return
+    }
+
+    if (action === 'sync-usthad-alarm-schedule') {
+      const { actorId, actorName, slots, holidays } = body
+      if (!isValidUsthadOrPrincipalActorId(actorId)) {
+        res.status(400).json({ error: 'Valid Usthad actorId is required.' })
+        return
+      }
+      const saved = await upsertUsthadAlarmSchedule({
+        actorId,
+        actorName,
+        slots,
+        holidays,
+      })
+      res.status(200).json({
+        ok: true,
+        actorId: saved.actorId,
+        slotCount: saved.slots.length,
+        persisted: 'firebase-rtdb',
       })
       return
     }

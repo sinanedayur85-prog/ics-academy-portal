@@ -1,0 +1,32 @@
+name: Class Alarm Push Scheduler
+
+on:
+  schedule:
+    # Runs every 5 minutes during ICS Academy teaching hours (5:30 AM - 5:25 PM IST = 00:00 - 11:55 UTC),
+    # Saturday through Thursday (automatically skipping Friday weekly holiday).
+    - cron: '*/5 0-11 * * 0-4,6'
+  workflow_dispatch:
+
+concurrency:
+  group: class-alarm-push-cron
+  cancel-in-progress: true
+
+jobs:
+  trigger-class-alarms:
+    name: Trigger Scheduled Class Alarms
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Invoke Vercel Alarm Cron Endpoint
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -n "${CRON_SECRET}" ]; then
+            curl -fsS --max-time 25 \
+              -H "Authorization: Bearer ${CRON_SECRET}" \
+              "https://ics-academy-manhappatta.vercel.app/api/push/alarm-cron"
+          else
+            curl -fsS --max-time 25 \
+              "https://ics-academy-manhappatta.vercel.app/api/push/alarm-cron"
+          fi
+          echo ""

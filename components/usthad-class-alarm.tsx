@@ -382,6 +382,7 @@ export function UsthadClassAlarmManager() {
           periodIndex: c.periodIndex,
           periodLabel: c.isSubstituteSlot ? `${c.periodLabel} · Substitute` : c.periodLabel,
           subject: c.subject,
+          ...(c.isSubstituteSlot ? { onlyForDateKey: todayKey } : {}),
         })),
       }),
     )
