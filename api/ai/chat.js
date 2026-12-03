@@ -576,9 +576,9 @@ export default async function handler(req, res) {
       let lastErr = null
       const startedAt = Date.now()
       const firstChunkTimeoutMs =
-        longFormInfo.isLongForm || validAttachments.length > 0 ? 18000 : 10000
+        longFormInfo.isLongForm || validAttachments.length > 0 ? 15000 : 7500
       const maxRetryBudgetMs =
-        longFormInfo.isLongForm || validAttachments.length > 0 ? 36000 : 20000
+        longFormInfo.isLongForm || validAttachments.length > 0 ? 28000 : 14000
 
       for (let pass = 0; pass < 2; pass++) {
         const passModels =
