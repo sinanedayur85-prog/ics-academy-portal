@@ -1,13 +1,87 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai'
 
-function getApiKey() {
-  return (
-    process.env.GEMINI_API_KEY ||
-    process.env.API_KEY ||
-    process.env.GOOGLE_API_KEY ||
-    process.env.VITE_GEMINI_API_KEY ||
-    ''
-  ).trim()
+export const config = {
+  maxDuration: 60,
+}
+
+function getGeminiApiKeys() {
+  const keys = []
+  const pushKey = (raw) => {
+    if (!raw || typeof raw !== 'string') return
+    for (const part of raw.split(',')) {
+      const cleaned = part.trim()
+      if (cleaned && !keys.includes(cleaned)) {
+        keys.push(cleaned)
+      }
+    }
+  }
+  pushKey(process.env.GEMINI_API_KEYS)
+  pushKey(process.env.GEMINI_API_KEY)
+  pushKey(process.env.GEMINI_API_KEY_2)
+  pushKey(process.env.GEMINI_API_KEY_3)
+  pushKey(process.env.API_KEY)
+  pushKey(process.env.GOOGLE_API_KEY)
+  pushKey(process.env.VITE_GEMINI_API_KEY)
+  return keys
+}
+
+function getBackupProviders(hasAttachments) {
+  const providers = []
+  const groqKey = (process.env.GROQ_API_KEY || '').trim()
+  if (groqKey) {
+    if (hasAttachments) {
+      providers.push({
+        name: 'groq',
+        url: 'https://api.groq.com/openai/v1/chat/completions',
+        apiKey: groqKey,
+        model: (process.env.GROQ_VISION_MODEL || 'meta-llama/llama-4-scout-17b-16e-instruct').trim(),
+        supportsVision: true,
+      })
+    } else {
+      providers.push({
+        name: 'groq',
+        url: 'https://api.groq.com/openai/v1/chat/completions',
+        apiKey: groqKey,
+        model: (process.env.GROQ_MODEL || 'llama-3.3-70b-versatile').trim(),
+        supportsVision: false,
+      })
+      providers.push({
+        name: 'groq-fast',
+        url: 'https://api.groq.com/openai/v1/chat/completions',
+        apiKey: groqKey,
+        model: 'llama-3.1-8b-instant',
+        supportsVision: false,
+      })
+    }
+  }
+
+  const openRouterKey = (process.env.OPENROUTER_API_KEY || '').trim()
+  if (openRouterKey) {
+    providers.push({
+      name: 'openrouter',
+      url: 'https://openrouter.ai/api/v1/chat/completions',
+      apiKey: openRouterKey,
+      model: (process.env.OPENROUTER_MODEL || 'google/gemini-2.5-flash').trim(),
+      supportsVision: true,
+      extraHeaders: {
+        'HTTP-Referer': process.env.APP_URL || 'https://ics-academy-manhappatta.vercel.app',
+        'X-Title': 'ICS Academy Manhappatta',
+      },
+    })
+  }
+
+  const openAiKey = (process.env.OPENAI_API_KEY || '').trim()
+  if (openAiKey) {
+    providers.push({
+      name: 'openai',
+      url: 'https://api.openai.com/v1/chat/completions',
+      apiKey: openAiKey,
+      model: (process.env.OPENAI_MODEL || 'gpt-4o-mini').trim(),
+      supportsVision: true,
+    })
+  }
+
+  return providers
 }
 
 function createAiClient(apiKey) {
@@ -28,6 +102,40 @@ const BUSY_MODEL_COOLDOWN_MS = 45 * 1000
 const unavailableModels = new Map()
 const busyModels = new Map()
 const preferredWorkingModelByTier = new Map()
+
+// Warm in-memory LRU cache for single-turn stateless text queries (0ms instant replies, saves quota)
+const RESPONSE_CACHE_TTL_MS = 30 * 60 * 1000
+const RESPONSE_CACHE_MAX_ENTRIES = 120
+const responseCache = new Map()
+
+function buildResponseCacheKey(role, language, promptText) {
+  const norm = String(promptText || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+  if (!norm || norm.length > 320) return ''
+  return `${role}::${language}::${norm}`
+}
+
+function getCachedReply(cacheKey) {
+  if (!cacheKey) return null
+  const entry = responseCache.get(cacheKey)
+  if (!entry) return null
+  if (Date.now() - entry.ts > RESPONSE_CACHE_TTL_MS) {
+    responseCache.delete(cacheKey)
+    return null
+  }
+  return entry
+}
+
+function setCachedReply(cacheKey, reply, modelUsed) {
+  if (!cacheKey || !reply || reply.length < 10) return
+  if (responseCache.size >= RESPONSE_CACHE_MAX_ENTRIES) {
+    const oldestKey = responseCache.keys().next().value
+    if (oldestKey) responseCache.delete(oldestKey)
+  }
+  responseCache.set(cacheKey, { reply, modelUsed, ts: Date.now() })
+}
 
 function isModelMarkedUnavailable(modelName) {
   const ts = unavailableModels.get(modelName)
@@ -175,23 +283,20 @@ function sleep(ms) {
 
 function getOrderedModels(modelTier, isLongForm) {
   const tierKey = modelTier === 'flash-lite' && !isLongForm ? 'fast' : 'deep'
+  // Prioritize rock-solid stable GA models first (no volatile preview models)
   const baseList =
     tierKey === 'fast'
       ? [
-          'gemini-3.1-flash-lite',
-          'gemini-4-hydrogen',
           'gemini-2.5-flash-lite',
           'gemini-2.5-flash',
-          'gemini-3.1-flash-lite-preview',
-          'gemini-3-flash-preview',
+          'gemini-3.1-flash-lite',
+          'gemini-4-hydrogen',
         ]
       : [
-          'gemini-4-hydrogen',
-          'gemini-3.1-flash-lite',
           'gemini-2.5-flash',
+          'gemini-4-hydrogen',
           'gemini-2.5-flash-lite',
-          'gemini-3.1-flash-lite-preview',
-          'gemini-3-flash-preview',
+          'gemini-3.1-flash-lite',
         ]
 
   const preferred = preferredWorkingModelByTier.get(tierKey)
@@ -437,6 +542,174 @@ function writeSseEvent(res, payload) {
   }
 }
 
+function buildOpenAiMessages(systemInstruction, sanitizedHistory, promptWithDirective, validAttachments) {
+  const messages = [{ role: 'system', content: systemInstruction }]
+  for (const turn of sanitizedHistory) {
+    const text = turn?.parts?.[0]?.text || ''
+    if (!text) continue
+    messages.push({
+      role: turn.role === 'model' ? 'assistant' : 'user',
+      content: text,
+    })
+  }
+  if (validAttachments.length > 0) {
+    const parts = validAttachments.slice(0, 3).map((att) => {
+      const mime = String(att.mimeType || 'image/jpeg').split(';')[0].trim() || 'image/jpeg'
+      const rawData = String(att.data).replace(/^data:[^;]+;base64,/, '').trim()
+      return {
+        type: 'image_url',
+        image_url: { url: `data:${mime};base64,${rawData}` },
+      }
+    })
+    parts.push({ type: 'text', text: promptWithDirective })
+    messages.push({ role: 'user', content: parts })
+  } else {
+    messages.push({ role: 'user', content: promptWithDirective })
+  }
+  return messages
+}
+
+async function tryBackupProviders({
+  providers,
+  messages,
+  wantsStream,
+  res,
+  role,
+  validLanguage,
+  isLongForm,
+  isClientClosed,
+}) {
+  let lastErr = null
+  for (const provider of providers) {
+    if (isClientClosed()) return { handled: true }
+    const controller = new AbortController()
+    const timeoutMs = isLongForm ? 45000 : 14000
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    try {
+      const upstream = await fetch(provider.url, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${provider.apiKey}`,
+          ...(provider.extraHeaders || {}),
+        },
+        body: JSON.stringify({
+          model: provider.model,
+          messages,
+          stream: wantsStream,
+          temperature: 0.4,
+        }),
+      })
+
+      if (!upstream.ok) {
+        const errBody = await upstream.text().catch(() => '')
+        throw new Error(`Backup ${provider.name} HTTP ${upstream.status}: ${errBody.slice(0, 180)}`)
+      }
+
+      if (!wantsStream) {
+        clearTimeout(timer)
+        const data = await upstream.json()
+        const rawReply = data?.choices?.[0]?.message?.content || ''
+        const replyText = redactPrivateIds(String(rawReply).trim())
+        if (!replyText) continue
+        return {
+          handled: true,
+          reply: replyText,
+          modelUsed: `${provider.name}:${provider.model}`,
+        }
+      }
+
+      if (!upstream.body) {
+        clearTimeout(timer)
+        continue
+      }
+
+      const reader = upstream.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      let headersOpened = false
+      let fullAccumulated = ''
+      const modelTag = `${provider.name}:${provider.model}`
+
+      try {
+        while (!isClientClosed()) {
+          const { value, done } = await withTimeout(reader.read(), 22000, `${provider.name} chunk`)
+          if (done) break
+          buffer += decoder.decode(value, { stream: true })
+          const lines = buffer.split('\n')
+          buffer = lines.pop() || ''
+
+          for (const line of lines) {
+            const trimmed = line.trim()
+            if (!trimmed.startsWith('data:')) continue
+            const payload = trimmed.slice(5).trim()
+            if (!payload || payload === '[DONE]') continue
+            try {
+              const parsed = JSON.parse(payload)
+              const delta = parsed?.choices?.[0]?.delta?.content
+              if (typeof delta === 'string' && delta.length > 0) {
+                const cleanDelta = redactPrivateIds(delta)
+                fullAccumulated += cleanDelta
+                if (!headersOpened) {
+                  clearTimeout(timer)
+                  headersOpened = true
+                  res.status(200)
+                  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+                  res.setHeader('Cache-Control', 'no-cache, no-transform')
+                  res.setHeader('Connection', 'keep-alive')
+                  res.setHeader('X-Accel-Buffering', 'no')
+                  if (typeof res.flushHeaders === 'function') res.flushHeaders()
+                  writeSseEvent(res, {
+                    type: 'meta',
+                    modelUsed: modelTag,
+                    role,
+                    language: validLanguage,
+                  })
+                }
+                writeSseEvent(res, { type: 'delta', text: cleanDelta })
+              }
+            } catch {
+              // Ignore partial JSON lines
+            }
+          }
+        }
+      } finally {
+        clearTimeout(timer)
+        try {
+          reader.releaseLock()
+        } catch {
+          // Ignore lock release error
+        }
+      }
+
+      if (headersOpened) {
+        if (!isClientClosed()) {
+          writeSseEvent(res, { type: 'done', modelUsed: modelTag })
+          res.end()
+        }
+        return { handled: true, reply: fullAccumulated, modelUsed: modelTag, streamed: true }
+      }
+    } catch (err) {
+      clearTimeout(timer)
+      lastErr = err
+      if (res.headersSent) {
+        if (!isClientClosed()) {
+          const formatted = formatFriendlyAiError(err)
+          writeSseEvent(res, {
+            type: 'error',
+            error: formatted.message,
+            retryable: formatted.retryable,
+          })
+          res.end()
+        }
+        return { handled: true, streamed: true }
+      }
+    }
+  }
+  return { handled: false, lastErr }
+}
+
 export default async function handler(req, res) {
   const origin = req.headers?.origin || '*'
   res.setHeader('Access-Control-Allow-Origin', origin)
@@ -453,12 +726,13 @@ export default async function handler(req, res) {
     return
   }
 
-  const apiKey = getApiKey()
+  const geminiKeys = getGeminiApiKeys()
+  const allBackupProviders = getBackupProviders(false)
 
-  if (!apiKey) {
+  if (geminiKeys.length === 0 && allBackupProviders.length === 0) {
     res.status(503).json({
       error:
-        'GEMINI_API_KEY ക്രമീകരിച്ചിട്ടില്ല. ദയവായി Vercel Settings → Environment Variables-ൽ GEMINI_API_KEY ചേർക്കുക.',
+        'AI API key ക്രമീകരിച്ചിട്ടില്ല. ദയവായി Vercel Settings → Environment Variables-ൽ GEMINI_API_KEY (അല്ലെങ്കിൽ GROQ_API_KEY) ചേർക്കുക.',
     })
     return
   }
@@ -509,8 +783,9 @@ export default async function handler(req, res) {
     )
 
     const longFormInfo = detectLongFormRequest(finalPrompt)
-    const maxHistoryTurns = longFormInfo.isLongForm ? 12 : 10
-    const maxTurnChars = longFormInfo.isLongForm ? 6000 : 3500
+    // Trim history to keep mobile latency low and avoid Vercel timeouts
+    const maxHistoryTurns = longFormInfo.isLongForm ? 8 : 6
+    const maxTurnChars = longFormInfo.isLongForm ? 4500 : 2200
 
     const sanitizedHistory = safeHistory
       .filter((t) => t && typeof t.text === 'string' && t.text.trim())
@@ -519,6 +794,41 @@ export default async function handler(req, res) {
         role: t.role === 'model' ? 'model' : 'user',
         parts: [{ text: t.text.trim().slice(0, maxTurnChars) }],
       }))
+
+    // Fast in-memory cache check for stateless single-turn text questions (0ms reply)
+    const isCacheableQuery =
+      sanitizedHistory.length === 0 && validAttachments.length === 0 && !longFormInfo.isLongForm
+    const cacheKey = isCacheableQuery
+      ? buildResponseCacheKey(role, validLanguage, finalPrompt)
+      : ''
+    const cachedHit = getCachedReply(cacheKey)
+    if (cachedHit) {
+      if (wantsStream) {
+        res.status(200)
+        res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+        res.setHeader('Cache-Control', 'no-cache, no-transform')
+        res.setHeader('Connection', 'keep-alive')
+        res.setHeader('X-Accel-Buffering', 'no')
+        if (typeof res.flushHeaders === 'function') res.flushHeaders()
+        writeSseEvent(res, {
+          type: 'meta',
+          modelUsed: cachedHit.modelUsed,
+          role,
+          language: validLanguage,
+        })
+        writeSseEvent(res, { type: 'delta', text: cachedHit.reply })
+        writeSseEvent(res, { type: 'done', modelUsed: cachedHit.modelUsed })
+        res.end()
+        return
+      }
+      res.status(200).json({
+        reply: cachedHit.reply,
+        modelUsed: cachedHit.modelUsed,
+        role,
+        language: validLanguage,
+      })
+      return
+    }
 
     const inlineParts = validAttachments.slice(0, 3).map((att) => ({
       inlineData: {
@@ -565,7 +875,7 @@ export default async function handler(req, res) {
     ]
 
     const { tierKey, models } = getOrderedModels(modelTier, longFormInfo.isLongForm)
-    const ai = createAiClient(apiKey)
+    const backupProviders = getBackupProviders(validAttachments.length > 0)
 
     if (wantsStream) {
       let clientClosed = false
@@ -576,126 +886,166 @@ export default async function handler(req, res) {
       let lastErr = null
       const startedAt = Date.now()
       const firstChunkTimeoutMs =
-        longFormInfo.isLongForm || validAttachments.length > 0 ? 15000 : 7500
+        longFormInfo.isLongForm || validAttachments.length > 0 ? 12000 : 5500
       const maxRetryBudgetMs =
-        longFormInfo.isLongForm || validAttachments.length > 0 ? 28000 : 14000
+        longFormInfo.isLongForm || validAttachments.length > 0 ? 24000 : 12000
 
-      for (let pass = 0; pass < 2; pass++) {
-        const passModels =
-          pass === 0
-            ? models
-            : models.filter((m) => !isModelMarkedUnavailable(m)).slice(0, 3)
+      for (let keyIdx = 0; keyIdx < geminiKeys.length; keyIdx++) {
+        const ai = createAiClient(geminiKeys[keyIdx])
+        const maxPasses = keyIdx === 0 && backupProviders.length === 0 ? 2 : 1
 
-        if (pass > 0) {
-          if (clientClosed || passModels.length === 0 || Date.now() - startedAt > maxRetryBudgetMs) {
-            break
+        for (let pass = 0; pass < maxPasses; pass++) {
+          const passModels =
+            pass === 0
+              ? models
+              : models.filter((m) => !isModelMarkedUnavailable(m)).slice(0, 2)
+
+          if (pass > 0) {
+            if (clientClosed || passModels.length === 0 || Date.now() - startedAt > maxRetryBudgetMs) {
+              break
+            }
+            await sleep(550 + Math.floor(Math.random() * 350))
           }
-          await sleep(700 + Math.floor(Math.random() * 450))
-        }
 
-        let stopRetries = false
+          let stopRetries = false
 
-        for (const modelName of passModels) {
-          if (clientClosed) return
-          try {
-            const config = buildModelConfig(modelName, systemInstruction, longFormInfo.isLongForm)
-            const attemptTimeoutMs = pass > 0 ? firstChunkTimeoutMs + 2000 : firstChunkTimeoutMs
-            const streamIterable = await withTimeout(
-              ai.models.generateContentStream({
-                model: modelName,
-                contents,
-                config,
-              }),
-              attemptTimeoutMs,
-              `${modelName} connect`,
-            )
-
-            const iterator = streamIterable[Symbol.asyncIterator]()
-            let firstText = ''
-
-            // Read until first non-empty text chunk BEFORE sending SSE headers so fallback stays clean
-            while (true) {
-              const step = await withTimeout(
-                iterator.next(),
-                attemptTimeoutMs,
-                `${modelName} first token`,
-              )
-              if (step.done) break
-              const chunkText = typeof step.value?.text === 'string' ? step.value.text : ''
-              if (chunkText) {
-                firstText = redactPrivateIds(chunkText)
-                break
-              }
-            }
-
-            if (!firstText) {
-              continue
-            }
-
-            preferredWorkingModelByTier.set(tierKey, modelName)
-            busyModels.delete(modelName)
-
+          for (const modelName of passModels) {
             if (clientClosed) return
+            try {
+              const config = buildModelConfig(modelName, systemInstruction, longFormInfo.isLongForm)
+              const attemptTimeoutMs = pass > 0 ? firstChunkTimeoutMs + 1500 : firstChunkTimeoutMs
+              const streamIterable = await withTimeout(
+                ai.models.generateContentStream({
+                  model: modelName,
+                  contents,
+                  config,
+                }),
+                attemptTimeoutMs,
+                `${modelName} connect`,
+              )
 
-            res.status(200)
-            res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
-            res.setHeader('Cache-Control', 'no-cache, no-transform')
-            res.setHeader('Connection', 'keep-alive')
-            res.setHeader('X-Accel-Buffering', 'no')
-            if (typeof res.flushHeaders === 'function') {
-              res.flushHeaders()
-            }
+              const iterator = streamIterable[Symbol.asyncIterator]()
+              let firstText = ''
 
-            writeSseEvent(res, {
-              type: 'meta',
-              modelUsed: modelName,
-              role,
-              language: validLanguage,
-            })
-            writeSseEvent(res, { type: 'delta', text: firstText })
-
-            while (!clientClosed) {
-              const nextStep = await withTimeout(iterator.next(), 25000, `${modelName} chunk`)
-              if (nextStep.done) break
-              const deltaText = typeof nextStep.value?.text === 'string' ? nextStep.value.text : ''
-              if (deltaText) {
-                writeSseEvent(res, { type: 'delta', text: redactPrivateIds(deltaText) })
+              while (true) {
+                const step = await withTimeout(
+                  iterator.next(),
+                  attemptTimeoutMs,
+                  `${modelName} first token`,
+                )
+                if (step.done) break
+                const chunkText = typeof step.value?.text === 'string' ? step.value.text : ''
+                if (chunkText) {
+                  firstText = redactPrivateIds(chunkText)
+                  break
+                }
               }
-            }
 
-            if (!clientClosed) {
-              writeSseEvent(res, { type: 'done', modelUsed: modelName })
-              res.end()
-            }
-            return
-          } catch (err) {
-            lastErr = err
-            if (isNotFoundModelError(err)) {
-              markModelUnavailable(modelName)
-            } else if (isTransientOrFallbackError(err)) {
-              markModelBusy(modelName)
-            }
-            if (res.headersSent) {
+              if (!firstText) {
+                continue
+              }
+
+              preferredWorkingModelByTier.set(tierKey, modelName)
+              busyModels.delete(modelName)
+
+              if (clientClosed) return
+
+              res.status(200)
+              res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+              res.setHeader('Cache-Control', 'no-cache, no-transform')
+              res.setHeader('Connection', 'keep-alive')
+              res.setHeader('X-Accel-Buffering', 'no')
+              if (typeof res.flushHeaders === 'function') {
+                res.flushHeaders()
+              }
+
+              writeSseEvent(res, {
+                type: 'meta',
+                modelUsed: modelName,
+                role,
+                language: validLanguage,
+              })
+              writeSseEvent(res, { type: 'delta', text: firstText })
+
+              let fullReply = firstText
+              while (!clientClosed) {
+                const nextStep = await withTimeout(iterator.next(), 25000, `${modelName} chunk`)
+                if (nextStep.done) break
+                const deltaText = typeof nextStep.value?.text === 'string' ? nextStep.value.text : ''
+                if (deltaText) {
+                  const cleanDelta = redactPrivateIds(deltaText)
+                  fullReply += cleanDelta
+                  writeSseEvent(res, { type: 'delta', text: cleanDelta })
+                }
+              }
+
+              if (isCacheableQuery && fullReply.trim()) {
+                setCachedReply(cacheKey, fullReply.trim(), modelName)
+              }
+
               if (!clientClosed) {
-                const formatted = formatFriendlyAiError(err)
-                writeSseEvent(res, {
-                  type: 'error',
-                  error: formatted.message,
-                  retryable: formatted.retryable,
-                })
+                writeSseEvent(res, { type: 'done', modelUsed: modelName })
                 res.end()
               }
               return
+            } catch (err) {
+              lastErr = err
+              if (isNotFoundModelError(err)) {
+                markModelUnavailable(modelName)
+              } else if (isTransientOrFallbackError(err)) {
+                markModelBusy(modelName)
+              }
+              if (res.headersSent) {
+                if (!clientClosed) {
+                  const formatted = formatFriendlyAiError(err)
+                  writeSseEvent(res, {
+                    type: 'error',
+                    error: formatted.message,
+                    retryable: formatted.retryable,
+                  })
+                  res.end()
+                }
+                return
+              }
+              if (isTransientOrFallbackError(err)) {
+                continue
+              }
+              stopRetries = true
+              break
             }
-            if (isTransientOrFallbackError(err)) {
-              continue
-            }
-            stopRetries = true
-            break
           }
-        }
 
-        if (stopRetries) break
+          if (stopRetries) break
+        }
+      }
+
+      // Automatic Multi-Provider Backup Fallback (Groq / OpenRouter / OpenAI) if Gemini is overloaded
+      if (!res.headersSent && !clientClosed && backupProviders.length > 0) {
+        const openAiMessages = buildOpenAiMessages(
+          systemInstruction,
+          sanitizedHistory,
+          promptWithDirective,
+          validAttachments,
+        )
+        const backupResult = await tryBackupProviders({
+          providers: backupProviders,
+          messages: openAiMessages,
+          wantsStream: true,
+          res,
+          role,
+          validLanguage,
+          isLongForm: longFormInfo.isLongForm,
+          isClientClosed: () => clientClosed,
+        })
+        if (backupResult.handled) {
+          if (isCacheableQuery && backupResult.reply) {
+            setCachedReply(cacheKey, backupResult.reply.trim(), backupResult.modelUsed)
+          }
+          return
+        }
+        if (backupResult.lastErr && !lastErr) {
+          lastErr = backupResult.lastErr
+        }
       }
 
       if (!res.headersSent) {
@@ -711,62 +1061,104 @@ export default async function handler(req, res) {
     // Standard non-streaming JSON response (100% backward compatible for older APKs)
     let lastErr = null
     const startedAt = Date.now()
-    const requestTimeoutMs = longFormInfo.isLongForm ? 45000 : validAttachments.length > 0 ? 28000 : 18000
-    const maxRetryBudgetMs = longFormInfo.isLongForm || validAttachments.length > 0 ? 36000 : 20000
+    const requestTimeoutMs = longFormInfo.isLongForm ? 45000 : validAttachments.length > 0 ? 24000 : 12000
+    const maxRetryBudgetMs = longFormInfo.isLongForm || validAttachments.length > 0 ? 32000 : 16000
 
-    for (let pass = 0; pass < 2; pass++) {
-      const passModels =
-        pass === 0
-          ? models
-          : models.filter((m) => !isModelMarkedUnavailable(m)).slice(0, 3)
+    for (let keyIdx = 0; keyIdx < geminiKeys.length; keyIdx++) {
+      const ai = createAiClient(geminiKeys[keyIdx])
+      const maxPasses = keyIdx === 0 && backupProviders.length === 0 ? 2 : 1
 
-      if (pass > 0) {
-        if (passModels.length === 0 || Date.now() - startedAt > maxRetryBudgetMs) break
-        await sleep(700 + Math.floor(Math.random() * 450))
-      }
+      for (let pass = 0; pass < maxPasses; pass++) {
+        const passModels =
+          pass === 0
+            ? models
+            : models.filter((m) => !isModelMarkedUnavailable(m)).slice(0, 2)
 
-      let stopRetries = false
-
-      for (const modelName of passModels) {
-        try {
-          const config = buildModelConfig(modelName, systemInstruction, longFormInfo.isLongForm)
-          const response = await withTimeout(
-            ai.models.generateContent({
-              model: modelName,
-              contents,
-              config,
-            }),
-            requestTimeoutMs,
-            modelName,
-          )
-          const replyText = redactPrivateIds(String(response.text || '').trim())
-          if (replyText) {
-            preferredWorkingModelByTier.set(tierKey, modelName)
-            busyModels.delete(modelName)
-            res.status(200).json({
-              reply: replyText,
-              modelUsed: modelName,
-              role,
-              language: validLanguage,
-            })
-            return
-          }
-        } catch (err) {
-          lastErr = err
-          if (isNotFoundModelError(err)) {
-            markModelUnavailable(modelName)
-          } else if (isTransientOrFallbackError(err)) {
-            markModelBusy(modelName)
-          }
-          if (isTransientOrFallbackError(err)) {
-            continue
-          }
-          stopRetries = true
-          break
+        if (pass > 0) {
+          if (passModels.length === 0 || Date.now() - startedAt > maxRetryBudgetMs) break
+          await sleep(550 + Math.floor(Math.random() * 350))
         }
-      }
 
-      if (stopRetries) break
+        let stopRetries = false
+
+        for (const modelName of passModels) {
+          try {
+            const config = buildModelConfig(modelName, systemInstruction, longFormInfo.isLongForm)
+            const response = await withTimeout(
+              ai.models.generateContent({
+                model: modelName,
+                contents,
+                config,
+              }),
+              requestTimeoutMs,
+              modelName,
+            )
+            const replyText = redactPrivateIds(String(response.text || '').trim())
+            if (replyText) {
+              preferredWorkingModelByTier.set(tierKey, modelName)
+              busyModels.delete(modelName)
+              if (isCacheableQuery) {
+                setCachedReply(cacheKey, replyText, modelName)
+              }
+              res.status(200).json({
+                reply: replyText,
+                modelUsed: modelName,
+                role,
+                language: validLanguage,
+              })
+              return
+            }
+          } catch (err) {
+            lastErr = err
+            if (isNotFoundModelError(err)) {
+              markModelUnavailable(modelName)
+            } else if (isTransientOrFallbackError(err)) {
+              markModelBusy(modelName)
+            }
+            if (isTransientOrFallbackError(err)) {
+              continue
+            }
+            stopRetries = true
+            break
+          }
+        }
+
+        if (stopRetries) break
+      }
+    }
+
+    if (backupProviders.length > 0) {
+      const openAiMessages = buildOpenAiMessages(
+        systemInstruction,
+        sanitizedHistory,
+        promptWithDirective,
+        validAttachments,
+      )
+      const backupResult = await tryBackupProviders({
+        providers: backupProviders,
+        messages: openAiMessages,
+        wantsStream: false,
+        res,
+        role,
+        validLanguage,
+        isLongForm: longFormInfo.isLongForm,
+        isClientClosed: () => false,
+      })
+      if (backupResult.handled && backupResult.reply) {
+        if (isCacheableQuery) {
+          setCachedReply(cacheKey, backupResult.reply, backupResult.modelUsed)
+        }
+        res.status(200).json({
+          reply: backupResult.reply,
+          modelUsed: backupResult.modelUsed,
+          role,
+          language: validLanguage,
+        })
+        return
+      }
+      if (backupResult.lastErr && !lastErr) {
+        lastErr = backupResult.lastErr
+      }
     }
 
     const formatted = formatFriendlyAiError(lastErr)

@@ -14,8 +14,31 @@ import fs from 'fs'
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 
-function getAiClient() {
-  const apiKey = process.env.GEMINI_API_KEY || process.env.API_KEY
+function getGeminiApiKeys(): string[] {
+  const keys: string[] = []
+  const multi = process.env.GEMINI_API_KEYS
+  if (typeof multi === 'string' && multi.trim()) {
+    for (const part of multi.split(/[\s,;\n]+/)) {
+      const k = part.trim()
+      if (k && !keys.includes(k)) keys.push(k)
+    }
+  }
+  const singleEnvVars = [
+    process.env.GEMINI_API_KEY,
+    process.env.GEMINI_API_KEY_2,
+    process.env.GEMINI_API_KEY_3,
+    process.env.API_KEY,
+    process.env.GOOGLE_API_KEY,
+    process.env.VITE_GEMINI_API_KEY,
+  ]
+  for (const raw of singleEnvVars) {
+    const k = typeof raw === 'string' ? raw.trim() : ''
+    if (k && !keys.includes(k)) keys.push(k)
+  }
+  return keys
+}
+
+function createAiClientForKey(apiKey?: string) {
   return new GoogleGenAI({
     ...(apiKey ? { apiKey } : {}),
     httpOptions: {
@@ -24,6 +47,11 @@ function getAiClient() {
       },
     },
   })
+}
+
+function getAiClient() {
+  const keys = getGeminiApiKeys()
+  return createAiClientForKey(keys[0])
 }
 
 type StudyMode = 'kitab' | 'qa' | 'translation' | 'dawa'
@@ -619,16 +647,12 @@ function getOrderedChatModels(
           'gemini-4-hydrogen',
           'gemini-2.5-flash-lite',
           'gemini-2.5-flash',
-          'gemini-3.1-flash-lite-preview',
-          'gemini-3-flash-preview',
         ]
       : [
           'gemini-4-hydrogen',
           'gemini-3.1-flash-lite',
           'gemini-2.5-flash',
           'gemini-2.5-flash-lite',
-          'gemini-3.1-flash-lite-preview',
-          'gemini-3-flash-preview',
         ]
 
   const preferred = preferredWorkingModelByTier.get(tierKey)
@@ -667,6 +691,277 @@ function buildGeminiThinkingConfig(modelName: string, isLongForm: boolean) {
     }
   }
   return {}
+}
+
+// Warm in-memory LRU cache for stateless single-turn text queries without attachments
+const RESPONSE_CACHE_TTL_MS = 30 * 60 * 1000
+const RESPONSE_CACHE_MAX_ENTRIES = 120
+const responseCache = new Map<string, { reply: string; modelUsed: string; cachedAt: number }>()
+
+function buildResponseCacheKey(
+  role: ChatRole,
+  language: OutputLanguage,
+  tier: ChatModelTier,
+  message: string,
+): string {
+  const normalized = message.trim().toLowerCase().replace(/\s+/g, ' ')
+  return `${role}|${language}|${tier}|${normalized}`
+}
+
+function getCachedReply(key: string | null | undefined): { reply: string; modelUsed: string } | null {
+  if (!key) return null
+  const entry = responseCache.get(key)
+  if (!entry) return null
+  if (Date.now() - entry.cachedAt > RESPONSE_CACHE_TTL_MS) {
+    responseCache.delete(key)
+    return null
+  }
+  responseCache.delete(key)
+  responseCache.set(key, entry)
+  return { reply: entry.reply, modelUsed: entry.modelUsed }
+}
+
+function setCachedReply(key: string | null | undefined, reply: string, modelUsed: string): void {
+  if (!key || !reply || reply.length < 4) return
+  if (responseCache.size >= RESPONSE_CACHE_MAX_ENTRIES) {
+    const oldestKey = responseCache.keys().next().value
+    if (oldestKey) responseCache.delete(oldestKey)
+  }
+  responseCache.set(key, { reply, modelUsed, cachedAt: Date.now() })
+}
+
+interface BackupProviderConfig {
+  id: string
+  endpoint: string
+  apiKey: string
+  models: string[]
+  extraHeaders?: Record<string, string>
+}
+
+function getBackupProviders(hasAttachments: boolean): BackupProviderConfig[] {
+  const providers: BackupProviderConfig[] = []
+  const groqKey = process.env.GROQ_API_KEY?.trim()
+  if (groqKey) {
+    providers.push({
+      id: 'groq',
+      endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+      apiKey: groqKey,
+      models: hasAttachments
+        ? ['meta-llama/llama-4-scout-17b-16e-instruct']
+        : ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'],
+    })
+  }
+  const openRouterKey = process.env.OPENROUTER_API_KEY?.trim()
+  if (openRouterKey) {
+    providers.push({
+      id: 'openrouter',
+      endpoint: 'https://openrouter.ai/api/v1/chat/completions',
+      apiKey: openRouterKey,
+      models: ['google/gemini-2.5-flash', 'meta-llama/llama-3.3-70b-instruct'],
+      extraHeaders: {
+        'HTTP-Referer': 'https://ics-academy.local',
+        'X-Title': 'ICS Academy Student AI',
+      },
+    })
+  }
+  const openAiKey = process.env.OPENAI_API_KEY?.trim()
+  if (openAiKey) {
+    providers.push({
+      id: 'openai',
+      endpoint: 'https://api.openai.com/v1/chat/completions',
+      apiKey: openAiKey,
+      models: ['gpt-4o-mini'],
+    })
+  }
+  return providers
+}
+
+function buildOpenAiMessages(
+  systemInstruction: string,
+  sanitizedHistory: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>,
+  enforcedMessage: string,
+  validAttachments: Array<{ inlineData: { mimeType: string; data: string } }>,
+) {
+  const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: unknown }> = [
+    { role: 'system', content: systemInstruction },
+  ]
+  for (const turn of sanitizedHistory) {
+    const text = turn.parts?.[0]?.text || ''
+    if (!text) continue
+    messages.push({
+      role: turn.role === 'model' ? 'assistant' : 'user',
+      content: text,
+    })
+  }
+
+  const imageAttachments = validAttachments.filter((att) =>
+    att.inlineData?.mimeType?.startsWith('image/'),
+  )
+  if (imageAttachments.length > 0) {
+    messages.push({
+      role: 'user',
+      content: [
+        { type: 'text', text: enforcedMessage },
+        ...imageAttachments.map((att) => ({
+          type: 'image_url',
+          image_url: {
+            url: `data:${att.inlineData.mimeType};base64,${att.inlineData.data}`,
+          },
+        })),
+      ],
+    })
+  } else {
+    messages.push({ role: 'user', content: enforcedMessage })
+  }
+  return messages
+}
+
+async function tryBackupProviders(options: {
+  systemInstruction: string
+  sanitizedHistory: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>
+  enforcedMessage: string
+  validAttachments: Array<{ inlineData: { mimeType: string; data: string } }>
+  wantsStream: boolean
+  res?: express.Response
+  validRole?: ChatRole
+  validLanguage?: OutputLanguage
+  isClientClosed?: () => boolean
+}): Promise<{ reply: string; modelUsed: string; streamed?: boolean } | null> {
+  const {
+    systemInstruction,
+    sanitizedHistory,
+    enforcedMessage,
+    validAttachments,
+    wantsStream,
+    res,
+    validRole,
+    validLanguage,
+    isClientClosed,
+  } = options
+
+  const providers = getBackupProviders(validAttachments.length > 0)
+  if (providers.length === 0) return null
+
+  const messages = buildOpenAiMessages(
+    systemInstruction,
+    sanitizedHistory,
+    enforcedMessage,
+    validAttachments,
+  )
+
+  for (const provider of providers) {
+    for (const modelName of provider.models) {
+      if (isClientClosed?.()) return null
+      const controller = new AbortController()
+      const timeoutId = setTimeout(() => controller.abort(), wantsStream ? 18000 : 24000)
+
+      try {
+        const upstream = await fetch(provider.endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${provider.apiKey}`,
+            ...(provider.extraHeaders || {}),
+          },
+          body: JSON.stringify({
+            model: modelName,
+            messages,
+            stream: Boolean(wantsStream && res),
+            temperature: 0.6,
+          }),
+          signal: controller.signal,
+        })
+        clearTimeout(timeoutId)
+
+        if (!upstream.ok) {
+          console.warn(`Backup provider ${provider.id}/${modelName} failed with HTTP ${upstream.status}`)
+          continue
+        }
+
+        const label = `${provider.id}:${modelName}`
+
+        if (wantsStream && res && upstream.body) {
+          const reader = upstream.body.getReader()
+          const decoder = new TextDecoder()
+          let buffer = ''
+          let headersStarted = false
+          let fullReply = ''
+
+          while (!isClientClosed?.()) {
+            const { value, done } = await reader.read()
+            if (done) break
+            buffer += decoder.decode(value, { stream: true })
+            const lines = buffer.split('\n')
+            buffer = lines.pop() ?? ''
+
+            for (const rawLine of lines) {
+              const line = rawLine.trim()
+              if (!line.startsWith('data:')) continue
+              const payload = line.slice(5).trim()
+              if (!payload || payload === '[DONE]') continue
+              try {
+                const parsed = JSON.parse(payload)
+                const delta = parsed?.choices?.[0]?.delta?.content
+                if (typeof delta === 'string' && delta.length > 0) {
+                  const safeDelta = redactPrivateIdsFromBotReply(delta)
+                  if (!headersStarted) {
+                    res.status(200)
+                    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+                    res.setHeader('Cache-Control', 'no-cache, no-transform')
+                    res.setHeader('Connection', 'keep-alive')
+                    res.setHeader('X-Accel-Buffering', 'no')
+                    res.flushHeaders()
+                    res.write(
+                      `data: ${JSON.stringify({
+                        type: 'meta',
+                        modelUsed: label,
+                        role: validRole,
+                        language: validLanguage,
+                      })}\n\n`,
+                    )
+                    headersStarted = true
+                  }
+                  fullReply += safeDelta
+                  res.write(`data: ${JSON.stringify({ type: 'delta', text: safeDelta })}\n\n`)
+                }
+              } catch {
+                // Ignore partial SSE JSON fragments
+              }
+            }
+          }
+
+          if (headersStarted) {
+            if (!isClientClosed?.()) {
+              res.write(`data: ${JSON.stringify({ type: 'done', modelUsed: label })}\n\n`)
+              res.end()
+            }
+            return { reply: fullReply, modelUsed: label, streamed: true }
+          }
+          continue
+        }
+
+        const data = (await upstream.json()) as {
+          choices?: Array<{ message?: { content?: string } }>
+        }
+        const rawText = data?.choices?.[0]?.message?.content
+        if (typeof rawText === 'string' && rawText.trim()) {
+          return {
+            reply: redactPrivateIdsFromBotReply(rawText.trim()),
+            modelUsed: label,
+            streamed: false,
+          }
+        }
+      } catch (err) {
+        clearTimeout(timeoutId)
+        console.warn(
+          `Backup provider ${provider.id}/${modelName} error:`,
+          err instanceof Error ? err.message : String(err),
+        )
+      }
+    }
+  }
+
+  return null
 }
 
 async function generateWithFallback(
@@ -747,8 +1042,8 @@ function prepareMultiTurnChatPayload(
   attachments: ClientChatAttachment[] = [],
 ) {
   const longFormInfo = detectLongFormRequest(message)
-  const maxHistoryTurns = longFormInfo.isLongForm ? 12 : 10
-  const maxTurnChars = longFormInfo.isLongForm ? 6000 : 3500
+  const maxHistoryTurns = longFormInfo.isLongForm ? 8 : 6
+  const maxTurnChars = longFormInfo.isLongForm ? 4500 : 2200
 
   const sanitizedHistory = history
     .filter((turn) => Boolean(turn && typeof turn.text === 'string' && turn.text.trim()))
@@ -794,7 +1089,7 @@ function prepareMultiTurnChatPayload(
     },
   ]
 
-  return { longFormInfo, validAttachments, contents }
+  return { longFormInfo, validAttachments, contents, sanitizedHistory, enforcedMessage }
 }
 
 async function sendMultiTurnChatWithFallback(
@@ -805,15 +1100,18 @@ async function sendMultiTurnChatWithFallback(
   language: OutputLanguage,
   isExplicitLanguage = false,
   attachments: ClientChatAttachment[] = [],
+  cacheKey: string | null = null,
 ): Promise<{ reply: string; modelUsed: string }> {
-  const { longFormInfo, validAttachments, contents } = prepareMultiTurnChatPayload(
-    message,
-    history,
-    language,
-    isExplicitLanguage,
-    attachments,
-  )
+  const cached = getCachedReply(cacheKey)
+  if (cached) {
+    return cached
+  }
+
+  const { longFormInfo, validAttachments, contents, sanitizedHistory, enforcedMessage } =
+    prepareMultiTurnChatPayload(message, history, language, isExplicitLanguage, attachments)
   const { tierKey, models } = getOrderedChatModels(preferredTier, longFormInfo.isLongForm)
+  const geminiKeys = getGeminiApiKeys()
+  const keyPool: Array<string | undefined> = geminiKeys.length > 0 ? geminiKeys : [undefined]
 
   let lastError: unknown = null
   const startedAt = Date.now()
@@ -830,58 +1128,77 @@ async function sendMultiTurnChatWithFallback(
       await sleep(700 + Math.floor(Math.random() * 450))
     }
 
-    for (const modelName of passModels) {
-      try {
-        const ai = getAiClient()
-        const requestTimeoutMs = longFormInfo.isLongForm
-          ? 110000
-          : validAttachments.length > 0
-            ? 32000
-            : modelName.includes('lite')
-              ? 18000
-              : 24000
+    for (const apiKey of keyPool) {
+      for (const modelName of passModels) {
+        try {
+          const ai = createAiClientForKey(apiKey)
+          const requestTimeoutMs = longFormInfo.isLongForm
+            ? 110000
+            : validAttachments.length > 0
+              ? 32000
+              : modelName.includes('lite')
+                ? 16000
+                : 22000
 
-        const response = await withTimeout(
-          ai.models.generateContent({
-            model: modelName,
-            contents,
-            config: {
-              systemInstruction,
-              ...buildGeminiThinkingConfig(modelName, longFormInfo.isLongForm),
-            },
-          }),
-          requestTimeoutMs,
-          modelName,
-        )
-        const responseText = response.text
+          const response = await withTimeout(
+            ai.models.generateContent({
+              model: modelName,
+              contents,
+              config: {
+                systemInstruction,
+                ...buildGeminiThinkingConfig(modelName, longFormInfo.isLongForm),
+              },
+            }),
+            requestTimeoutMs,
+            modelName,
+          )
+          const responseText = response.text
 
-        if (responseText) {
-          if (!isResponseValidForLanguage(responseText, language)) {
-            console.warn(
-              `Chat model ${modelName} returned mismatched language script for '${language}', trying next model...`,
-            )
+          if (responseText) {
+            if (!isResponseValidForLanguage(responseText, language)) {
+              console.warn(
+                `Chat model ${modelName} returned mismatched language script for '${language}', trying next model...`,
+              )
+              continue
+            }
+            preferredWorkingModelByTier.set(tierKey, modelName)
+            busyAiModels.delete(modelName)
+            const safeReply = redactPrivateIdsFromBotReply(responseText)
+            setCachedReply(cacheKey, safeReply, modelName)
+            return {
+              reply: safeReply,
+              modelUsed: modelName,
+            }
+          }
+        } catch (err) {
+          lastError = err
+          if (isNotFoundModelError(err)) {
+            markAiModelUnavailable(modelName)
+          } else if (isTransientOrTimeoutError(err)) {
+            markAiModelBusy(modelName)
+          }
+          if (isTransientOrTimeoutError(err)) {
+            console.warn(`Chat model ${modelName} slow/busy, falling back immediately...`)
             continue
           }
-          preferredWorkingModelByTier.set(tierKey, modelName)
-          busyAiModels.delete(modelName)
-          return {
-            reply: redactPrivateIdsFromBotReply(responseText),
-            modelUsed: modelName,
-          }
+          throw err
         }
-      } catch (err) {
-        lastError = err
-        if (isNotFoundModelError(err)) {
-          markAiModelUnavailable(modelName)
-        } else if (isTransientOrTimeoutError(err)) {
-          markAiModelBusy(modelName)
-        }
-        if (isTransientOrTimeoutError(err)) {
-          console.warn(`Chat model ${modelName} slow/busy, falling back immediately...`)
-          continue
-        }
-        throw err
       }
+    }
+  }
+
+  const backup = await tryBackupProviders({
+    systemInstruction,
+    sanitizedHistory,
+    enforcedMessage,
+    validAttachments,
+    wantsStream: false,
+  })
+  if (backup && backup.reply) {
+    setCachedReply(cacheKey, backup.reply, backup.modelUsed)
+    return {
+      reply: backup.reply,
+      modelUsed: backup.modelUsed,
     }
   }
 
@@ -1026,19 +1343,52 @@ async function startServer() {
         studentClass,
       )
 
+      const isStatelessCacheable =
+        safeHistory.length === 0 && !hasAttachments && cleanMessage.length <= 600
+      const cacheKey = isStatelessCacheable
+        ? buildResponseCacheKey(validRole, validLanguage, validTier, cleanMessage)
+        : null
+
       if (wantsStream) {
-        const { longFormInfo, validAttachments, contents } = prepareMultiTurnChatPayload(
-          cleanMessage,
-          safeHistory,
-          validLanguage,
-          isExplicitLanguage,
-          attachments,
-        )
+        const cached = getCachedReply(cacheKey)
+        if (cached) {
+          res.status(200)
+          res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+          res.setHeader('Cache-Control', 'no-cache, no-transform')
+          res.setHeader('Connection', 'keep-alive')
+          res.setHeader('X-Accel-Buffering', 'no')
+          res.flushHeaders()
+          res.write(
+            `data: ${JSON.stringify({
+              type: 'meta',
+              modelUsed: `${cached.modelUsed} (cached)`,
+              role: validRole,
+              language: validLanguage,
+            })}\n\n`,
+          )
+          res.write(`data: ${JSON.stringify({ type: 'delta', text: cached.reply })}\n\n`)
+          res.write(
+            `data: ${JSON.stringify({ type: 'done', modelUsed: `${cached.modelUsed} (cached)` })}\n\n`,
+          )
+          res.end()
+          return
+        }
+
+        const { longFormInfo, validAttachments, contents, sanitizedHistory, enforcedMessage } =
+          prepareMultiTurnChatPayload(
+            cleanMessage,
+            safeHistory,
+            validLanguage,
+            isExplicitLanguage,
+            attachments,
+          )
         const { tierKey, models } = getOrderedChatModels(validTier, longFormInfo.isLongForm)
+        const geminiKeys = getGeminiApiKeys()
+        const keyPool: Array<string | undefined> = geminiKeys.length > 0 ? geminiKeys : [undefined]
         const firstChunkTimeoutMs =
-          longFormInfo.isLongForm || validAttachments.length > 0 ? 18000 : 10000
+          longFormInfo.isLongForm || validAttachments.length > 0 ? 16000 : 6500
         const maxRetryBudgetMs =
-          longFormInfo.isLongForm || validAttachments.length > 0 ? 36000 : 20000
+          longFormInfo.isLongForm || validAttachments.length > 0 ? 34000 : 18000
         const startedAt = Date.now()
 
         let clientClosed = false
@@ -1061,110 +1411,134 @@ async function startServer() {
             await sleep(700 + Math.floor(Math.random() * 450))
           }
 
-          for (const modelName of passModels) {
-            if (clientClosed) return
-            try {
-              const ai = getAiClient()
-              const attemptTimeoutMs = pass > 0 ? firstChunkTimeoutMs + 2000 : firstChunkTimeoutMs
-              const streamIterable = await withTimeout(
-                ai.models.generateContentStream({
-                  model: modelName,
-                  contents,
-                  config: {
-                    systemInstruction,
-                    ...buildGeminiThinkingConfig(modelName, longFormInfo.isLongForm),
-                  },
-                }),
-                attemptTimeoutMs,
-                `${modelName} connect`,
-              )
-
-              const iterator = streamIterable[Symbol.asyncIterator]()
-              let firstText = ''
-
-              while (true) {
-                const step = await withTimeout(
-                  iterator.next(),
-                  attemptTimeoutMs,
-                  `${modelName} first token`,
-                )
-                if (step.done) break
-                const chunkText = typeof step.value?.text === 'string' ? step.value.text : ''
-                if (chunkText) {
-                  firstText = redactPrivateIdsFromBotReply(chunkText)
-                  break
-                }
-              }
-
-              if (!firstText) continue
-
-              preferredWorkingModelByTier.set(tierKey, modelName)
-              busyAiModels.delete(modelName)
+          for (const apiKey of keyPool) {
+            for (const modelName of passModels) {
               if (clientClosed) return
+              try {
+                const ai = createAiClientForKey(apiKey)
+                const attemptTimeoutMs = pass > 0 ? firstChunkTimeoutMs + 2000 : firstChunkTimeoutMs
+                const streamIterable = await withTimeout(
+                  ai.models.generateContentStream({
+                    model: modelName,
+                    contents,
+                    config: {
+                      systemInstruction,
+                      ...buildGeminiThinkingConfig(modelName, longFormInfo.isLongForm),
+                    },
+                  }),
+                  attemptTimeoutMs,
+                  `${modelName} connect`,
+                )
 
-              res.status(200)
-              res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
-              res.setHeader('Cache-Control', 'no-cache, no-transform')
-              res.setHeader('Connection', 'keep-alive')
-              res.setHeader('X-Accel-Buffering', 'no')
-              res.flushHeaders()
+                const iterator = streamIterable[Symbol.asyncIterator]()
+                let firstText = ''
 
-              res.write(
-                `data: ${JSON.stringify({
-                  type: 'meta',
-                  modelUsed: modelName,
-                  role: validRole,
-                  language: validLanguage,
-                })}\n\n`,
-              )
-              res.write(`data: ${JSON.stringify({ type: 'delta', text: firstText })}\n\n`)
-
-              while (!clientClosed) {
-                const nextStep = await withTimeout(iterator.next(), 25000, `${modelName} chunk`)
-                if (nextStep.done) break
-                const deltaText = typeof nextStep.value?.text === 'string' ? nextStep.value.text : ''
-                if (deltaText) {
-                  res.write(
-                    `data: ${JSON.stringify({
-                      type: 'delta',
-                      text: redactPrivateIdsFromBotReply(deltaText),
-                    })}\n\n`,
+                while (true) {
+                  const step = await withTimeout(
+                    iterator.next(),
+                    attemptTimeoutMs,
+                    `${modelName} first token`,
                   )
+                  if (step.done) break
+                  const chunkText = typeof step.value?.text === 'string' ? step.value.text : ''
+                  if (chunkText) {
+                    firstText = redactPrivateIdsFromBotReply(chunkText)
+                    break
+                  }
                 }
-              }
 
-              if (!clientClosed) {
-                res.write(`data: ${JSON.stringify({ type: 'done', modelUsed: modelName })}\n\n`)
-                res.end()
-              }
-              return
-            } catch (err) {
-              lastError = err
-              if (isNotFoundModelError(err)) {
-                markAiModelUnavailable(modelName)
-              } else if (isTransientOrTimeoutError(err)) {
-                markAiModelBusy(modelName)
-              }
-              if (res.headersSent) {
+                if (!firstText) continue
+
+                preferredWorkingModelByTier.set(tierKey, modelName)
+                busyAiModels.delete(modelName)
+                if (clientClosed) return
+
+                res.status(200)
+                res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+                res.setHeader('Cache-Control', 'no-cache, no-transform')
+                res.setHeader('Connection', 'keep-alive')
+                res.setHeader('X-Accel-Buffering', 'no')
+                res.flushHeaders()
+
+                res.write(
+                  `data: ${JSON.stringify({
+                    type: 'meta',
+                    modelUsed: modelName,
+                    role: validRole,
+                    language: validLanguage,
+                  })}\n\n`,
+                )
+                res.write(`data: ${JSON.stringify({ type: 'delta', text: firstText })}\n\n`)
+                let fullStreamedReply = firstText
+
+                while (!clientClosed) {
+                  const nextStep = await withTimeout(iterator.next(), 25000, `${modelName} chunk`)
+                  if (nextStep.done) break
+                  const deltaText = typeof nextStep.value?.text === 'string' ? nextStep.value.text : ''
+                  if (deltaText) {
+                    const safeDelta = redactPrivateIdsFromBotReply(deltaText)
+                    fullStreamedReply += safeDelta
+                    res.write(
+                      `data: ${JSON.stringify({
+                        type: 'delta',
+                        text: safeDelta,
+                      })}\n\n`,
+                    )
+                  }
+                }
+
                 if (!clientClosed) {
-                  const formatted = formatFriendlyAiError(err)
-                  res.write(
-                    `data: ${JSON.stringify({
-                      type: 'error',
-                      error: formatted.message,
-                      retryable: formatted.retryable,
-                    })}\n\n`,
-                  )
+                  setCachedReply(cacheKey, fullStreamedReply, modelName)
+                  res.write(`data: ${JSON.stringify({ type: 'done', modelUsed: modelName })}\n\n`)
                   res.end()
                 }
                 return
+              } catch (err) {
+                lastError = err
+                if (isNotFoundModelError(err)) {
+                  markAiModelUnavailable(modelName)
+                } else if (isTransientOrTimeoutError(err)) {
+                  markAiModelBusy(modelName)
+                }
+                if (res.headersSent) {
+                  if (!clientClosed) {
+                    const formatted = formatFriendlyAiError(err)
+                    res.write(
+                      `data: ${JSON.stringify({
+                        type: 'error',
+                        error: formatted.message,
+                        retryable: formatted.retryable,
+                      })}\n\n`,
+                    )
+                    res.end()
+                  }
+                  return
+                }
+                if (isTransientOrTimeoutError(err)) {
+                  console.warn(`Chat stream model ${modelName} slow/busy, falling back immediately...`)
+                  continue
+                }
+                throw err
               }
-              if (isTransientOrTimeoutError(err)) {
-                console.warn(`Chat stream model ${modelName} slow/busy, falling back immediately...`)
-                continue
-              }
-              throw err
             }
+          }
+        }
+
+        if (!res.headersSent && !clientClosed) {
+          const backup = await tryBackupProviders({
+            systemInstruction,
+            sanitizedHistory,
+            enforcedMessage,
+            validAttachments,
+            wantsStream: true,
+            res,
+            validRole,
+            validLanguage,
+            isClientClosed: () => clientClosed,
+          })
+          if (backup && backup.streamed) {
+            setCachedReply(cacheKey, backup.reply, backup.modelUsed)
+            return
           }
         }
 
@@ -1180,6 +1554,7 @@ async function startServer() {
         validLanguage,
         isExplicitLanguage,
         attachments,
+        cacheKey,
       )
 
       res.json({

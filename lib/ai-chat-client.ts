@@ -156,7 +156,21 @@ export async function streamAiChatReply(
   const fallbackModelLabel =
     payload.modelTier === 'flash-lite' ? 'gemini-3.1-flash-lite' : 'gemini-4-hydrogen'
 
-  const MAX_CLIENT_ATTEMPTS = 2
+  const trimmedHistory = Array.isArray(payload.history)
+    ? payload.history
+        .filter((t) => Boolean(t && typeof t.text === 'string' && t.text.trim()))
+        .slice(-8)
+        .map((t) => ({
+          role: t.role,
+          text: t.text.trim().slice(0, isLongForm ? 4500 : 2400),
+        }))
+    : []
+  const compactPayload: AiChatRequestPayload = {
+    ...payload,
+    history: trimmedHistory,
+  }
+
+  const MAX_CLIENT_ATTEMPTS = 3
   let lastErrorMsg = ''
   let lastHttpStatus: number | undefined
 
@@ -167,7 +181,8 @@ export async function streamAiChatReply(
 
     if (attempt > 0) {
       options?.onStatusChange?.('retrying')
-      await sleepWithAbort(1100 + Math.floor(Math.random() * 450), options?.signal)
+      const baseDelay = attempt === 1 ? 750 : 1600
+      await sleepWithAbort(baseDelay + Math.floor(Math.random() * 450), options?.signal)
     } else {
       options?.onStatusChange?.('connecting')
     }
@@ -208,7 +223,7 @@ export async function streamAiChatReply(
             Accept: 'text/event-stream, application/json',
           },
           signal: controller.signal,
-          body: JSON.stringify({ ...payload, stream: true }),
+          body: JSON.stringify({ ...compactPayload, stream: true }),
         })
 
         lastHttpStatus = res.status
