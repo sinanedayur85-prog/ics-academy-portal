@@ -660,6 +660,7 @@ export type OfficialHolidayMeta = {
     | 'monthly-second-saturday'
     | 'festival-celebration'
     | 'festival-holiday'
+    | 'class-leave'
     | 'custom-holiday'
   monthId: string // e.g. '2026-11'
   departureDate: string // e.g. 'Friday, 13 Nov 2026'
@@ -1795,56 +1796,67 @@ export function isUsthadAssignedClassUsthadOfBatch(
 }
 
 /**
- * Swadr (Usthad Hafiz Fazlul Abid Naeemi, UST-05) and Usthad Musthafa Saqafi (UST-11)
- * hold extended leave/return registration & student permission authority across EVERY class they teach.
+ * Principal, Swadr (Usthad Hafiz Fazlul Abid Naeemi, UST-05), and the Manager-appointed
+ * Staff Secretary hold institution-wide leave/return direct registration & student permission
+ * authority across ALL 11 classes. All other Class Usthads can manage leaves only for their
+ * own assigned Class Usthad class(es).
  */
-export function hasExtendedTeachingClassLeaveAuthority(
-  usthad?: Pick<ClassUsthad, 'id' | 'staffId' | 'name' | 'institutionalRole'> | null,
+export function hasInstitutionWideLeaveAuthority(
+  usthad?: Pick<
+    ClassUsthad,
+    'id' | 'staffId' | 'name' | 'institutionalRole' | 'isPrincipalRole'
+  > | null,
 ): boolean {
   if (!usthad) return false
-  if (usthad.institutionalRole === 'Swadr') return true
+  if (usthad.isPrincipalRole || usthad.institutionalRole === 'Principal') return true
   const canonicalId = getCanonicalUsthadId(usthad.id)
-  if (canonicalId === 'usthad-05' || canonicalId === 'usthad-11') return true
-  const staffKey = normalizeAdmissionKey(usthad.staffId)
-  if (staffKey === 'UST05' || staffKey === 'UST11') return true
-  const lowerName = String(usthad.name || '').toLowerCase()
-  if (
-    (lowerName.includes('fazl') && lowerName.includes('naeemi')) ||
-    (lowerName.includes('musthafa') && lowerName.includes('saqafi'))
-  ) {
+  if (canonicalId && canonicalId === getCanonicalUsthadId(ACADEMY_PRINCIPAL.usthadId)) {
     return true
   }
+  if (usthad.institutionalRole === 'Swadr') return true
+  if (canonicalId === 'usthad-05') return true
+  const staffKey = normalizeAdmissionKey(usthad.staffId)
+  if (staffKey === 'UST05') return true
+  const lowerName = String(usthad.name || '').toLowerCase()
+  if (lowerName.includes('fazl') && lowerName.includes('naeemi')) {
+    return true
+  }
+  if (isUsthadStaffSecretary(usthad)) return true
   return false
+}
+
+/**
+ * Compatibility alias delegating to institution-wide leave authority
+ * (Principal, Swadr, and Staff Secretary).
+ */
+export function hasExtendedTeachingClassLeaveAuthority(
+  usthad?: Pick<
+    ClassUsthad,
+    'id' | 'staffId' | 'name' | 'institutionalRole' | 'isPrincipalRole'
+  > | null,
+): boolean {
+  return hasInstitutionWideLeaveAuthority(usthad)
 }
 
 export function getUsthadLeaveAuthorizedClasses(
   usthad: ClassUsthad | null | undefined,
-  semester: 1 | 2 = CURRENT_SEMESTER,
+  _semester: 1 | 2 = CURRENT_SEMESTER,
 ): string[] {
   if (!usthad) return []
-  const assigned = getAssignedClassesForUsthad(usthad)
-  if (!hasExtendedTeachingClassLeaveAuthority(usthad)) {
-    return assigned
+  if (hasInstitutionWideLeaveAuthority(usthad)) {
+    return [...ALL_ACADEMY_CLASS_NAMES]
   }
-  const merged = new Set<string>(assigned)
-  for (const cls of getUsthadTeachingClasses(usthad, semester)) {
-    merged.add(normalizeClassName(cls))
-  }
-  return ALL_ACADEMY_CLASS_NAMES.filter((cls) => merged.has(cls))
+  return getAssignedClassesForUsthad(usthad)
 }
 
 export function canUsthadManageLeaveForClass(
   usthad: ClassUsthad | null | undefined,
   className: string,
-  semester: 1 | 2 = CURRENT_SEMESTER,
+  _semester: 1 | 2 = CURRENT_SEMESTER,
 ): boolean {
   if (!usthad || !className) return false
-  if (isUsthadAssignedClassUsthadOfBatch(usthad, className)) return true
-  if (hasExtendedTeachingClassLeaveAuthority(usthad)) {
-    const norm = normalizeClassName(className)
-    return getUsthadTeachingClasses(usthad, semester).includes(norm)
-  }
-  return false
+  if (hasInstitutionWideLeaveAuthority(usthad)) return true
+  return isUsthadAssignedClassUsthadOfBatch(usthad, className)
 }
 
 export function findUsthadByStaffId(identifier: string): ClassUsthad | undefined {
@@ -2329,6 +2341,174 @@ export function getActiveAcademyClosure(
     affectedClasses: isAllClasses ? ALL_ACADEMY_CLASS_NAMES : Array.from(classSet),
     isAllClasses,
     returnLabel,
+  }
+}
+
+export type AttendanceDayHolidayStatus = {
+  isHoliday: boolean
+  kind: 'none' | 'friday' | 'class-leave' | 'official-holiday'
+  title: string
+  subtitle: string
+  dateFormatted: string
+  scheduleLabel: string
+  notice: Notice | null
+}
+
+function formatDateIsoReadable(dateIso: string): string {
+  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec((dateIso || '').trim())
+  if (!m) return dateIso
+  const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])))
+  if (Number.isNaN(dt.getTime())) return dateIso
+  return dt.toLocaleDateString('en-IN', {
+    weekday: 'long',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  })
+}
+
+export function isDateIsoFriday(dateIso: string): boolean {
+  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec((dateIso || '').trim())
+  if (!m) return false
+  const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])))
+  return !Number.isNaN(dt.getTime()) && dt.getUTCDay() === 5
+}
+
+function doesNoticeCoverAttendanceDate(nt: Notice, dateIso: string): 'class-leave' | 'official-holiday' | null {
+  if (!dateIso) return null
+  const meta = nt.holidayMeta
+  if (meta?.isOfficialHoliday) {
+    const dep = parseHolidayDateString(meta.departureDate)
+    const ret = parseHolidayDateString(meta.returnDate)
+    const depKey = dep ? formatDateKey(dep.year, dep.month, dep.day) : ''
+    const retKey = ret ? formatDateKey(ret.year, ret.month, ret.day) : ''
+    const isClassLeave = meta.holidayType === 'class-leave'
+
+    if (isClassLeave) {
+      if (depKey && retKey) {
+        if (dateIso >= depKey && dateIso <= retKey) return 'class-leave'
+      } else if (depKey && dateIso === depKey) {
+        return 'class-leave'
+      } else if (retKey && dateIso === retKey) {
+        return 'class-leave'
+      } else if (nt.date === dateIso) {
+        return 'class-leave'
+      }
+      return null
+    }
+
+    if (depKey && retKey) {
+      if (depKey === retKey && dateIso === depKey) {
+        return 'official-holiday'
+      }
+      if (dateIso > depKey && dateIso < retKey) {
+        return 'official-holiday'
+      }
+      if (dateIso === depKey) {
+        const depMins = parseHolidayTimeToMinutes(meta.departureTime, 12 * 60)
+        if (depMins <= 10 * 60 + 30) return 'official-holiday'
+      }
+      if (dateIso === retKey) {
+        const retMins = parseHolidayTimeToMinutes(meta.returnTime, 18 * 60)
+        if (retMins >= 13 * 60) return 'official-holiday'
+      }
+    } else if (depKey && dateIso === depKey) {
+      return 'official-holiday'
+    } else if (!depKey && !retKey && nt.date === dateIso) {
+      return 'official-holiday'
+    }
+    return null
+  }
+
+  // Plain notices without holidayMeta that explicitly announce a Class Leave or Official Leave on dateIso
+  if (nt.date === dateIso) {
+    const titleLower = (nt.title || '').toLowerCase()
+    if (
+      /\b(class\s+leave|no\s+class(es)?|classes?\s+(closed|cancelled|suspended))\b/.test(titleLower)
+    ) {
+      return 'class-leave'
+    }
+    if (
+      /\b(official\s+academy\s+leave|academy\s+leave|official\s+holiday|college\s+holiday)\b/.test(
+        titleLower,
+      )
+    ) {
+      return 'official-holiday'
+    }
+  }
+  return null
+}
+
+/**
+ * Checks whether a given date (YYYY-MM-DD) is a Friday, Class Leave Notice day,
+ * or Official Academy Leave day for the specified class (or academy-wide when className is omitted).
+ */
+export function getAttendanceDayHolidayStatus(
+  dateIso: string,
+  className?: string,
+  customNoticesList?: Notice[],
+): AttendanceDayHolidayStatus {
+  const dateFormatted = formatDateIsoReadable(dateIso)
+  if (isDateIsoFriday(dateIso)) {
+    return {
+      isHoliday: true,
+      kind: 'friday',
+      title: 'Friday — Weekly Holiday',
+      subtitle:
+        'Regular academy classes are closed on Fridays. Attendance marking is not required for this day.',
+      dateFormatted,
+      scheduleLabel: 'Weekly Holiday (Jumu’ah)',
+      notice: null,
+    }
+  }
+
+  const noticesSource = customNoticesList ?? loadCustomNotices()
+  for (const nt of noticesSource) {
+    if (className) {
+      if (!isNoticeVisibleForClass(nt, className)) continue
+    } else {
+      // Academy-wide check: only match notices targeting ALL classes
+      const targets = getNoticeTargetClasses(nt)
+      if (targets.length > 0) continue
+    }
+
+    const matchKind = doesNoticeCoverAttendanceDate(nt, dateIso)
+    if (!matchKind) continue
+
+    const meta = nt.holidayMeta
+    const scheduleLabel =
+      meta?.departureDate && meta?.returnDate
+        ? meta.departureDate === meta.returnDate
+          ? `${meta.departureDate}${meta.departureTime ? ` (${meta.departureTime})` : ''}`
+          : `${meta.departureDate} ${meta.departureTime ? `(${meta.departureTime})` : ''} → ${meta.returnDate} ${meta.returnTime ? `(${meta.returnTime})` : ''}`
+        : nt.date || dateFormatted
+
+    return {
+      isHoliday: true,
+      kind: matchKind,
+      title:
+        nt.title ||
+        (matchKind === 'class-leave' ? 'Class Leave Notice' : 'Official Academy Leave'),
+      subtitle:
+        nt.body ||
+        (matchKind === 'class-leave'
+          ? 'Classes are suspended for this date per the Class Leave Notice.'
+          : 'The academy is on official leave for this date.'),
+      dateFormatted,
+      scheduleLabel,
+      notice: nt,
+    }
+  }
+
+  return {
+    isHoliday: false,
+    kind: 'none',
+    title: '',
+    subtitle: '',
+    dateFormatted,
+    scheduleLabel: '',
+    notice: null,
   }
 }
 
@@ -6258,10 +6438,173 @@ export function subscribeRealtimeCampusNotificationsAndDelivery(
   }
 }
 
+// ── Cross-device Student Leave Register sync (localStorage + Firebase RTDB) ──
+export const LEAVE_RECORDS_UPDATED_EVENT = 'ics-leave-records-updated'
+const RTDB_STUDENT_LEAVES_PATH = 'campusChatMeta/__studentLeaves'
+
+export type StudentLeaveRecordLite = {
+  id: string
+  recordType?: 'application' | 'return'
+  type?: 'leave' | 'return'
+  dateString?: string
+  timeString?: string
+  date?: string
+  time?: string
+  reason?: string
+  createdAtMs?: number
+  createdAt?: number
+  [key: string]: unknown
+}
+
+let studentLeavesRtdbSyncStarted = false
+
+export function sanitizeLeaveStudentId(studentId: string): string {
+  return String(studentId || '').replace(/[^a-zA-Z0-9_-]/g, '')
+}
+
+export function loadStudentLeaveRecordsLocal<T = StudentLeaveRecordLite>(studentId: string): T[] {
+  if (typeof window === 'undefined') return []
+  const safeId = sanitizeLeaveStudentId(studentId)
+  if (!safeId) return []
+  try {
+    const raw = window.localStorage.getItem(`ics_leave_records_v2_${safeId}`)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? (parsed as T[]) : []
+  } catch {
+    return []
+  }
+}
+
+export function saveStudentLeaveRecordsLocalAndSync(
+  studentId: string,
+  entries: unknown[],
+): void {
+  if (typeof window === 'undefined') return
+  const safeId = sanitizeLeaveStudentId(studentId)
+  if (!safeId) return
+  const list = Array.isArray(entries) ? entries.slice(0, 50) : []
+  try {
+    window.localStorage.setItem(`ics_leave_records_v2_${safeId}`, JSON.stringify(list))
+  } catch {
+    // Ignore storage quota errors
+  }
+  window.dispatchEvent(
+    new CustomEvent(LEAVE_RECORDS_UPDATED_EVENT, { detail: { studentId: safeId } }),
+  )
+
+  try {
+    const cleanEntries = JSON.parse(JSON.stringify(list))
+    void rtdbSet(
+      rtdbRef(rtdb, `${RTDB_STUDENT_LEAVES_PATH}/${sanitizeRtdbKey(safeId)}`),
+      {
+        studentId: safeId,
+        updatedAtMs: Date.now(),
+        entries: cleanEntries,
+      },
+    ).catch(() => {})
+  } catch {
+    // Ignore RTDB write errors when offline
+  }
+}
+
+export function ensureStudentLeavesRtdbSync(): void {
+  if (typeof window === 'undefined' || studentLeavesRtdbSyncStarted) return
+  studentLeavesRtdbSyncStarted = true
+  try {
+    onValue(
+      rtdbRef(rtdb, RTDB_STUDENT_LEAVES_PATH),
+      (snapshot) => {
+        const raw = snapshot.val() as Record<
+          string,
+          { studentId?: string; updatedAtMs?: number; entries?: unknown[] }
+        > | null
+        if (!raw || typeof raw !== 'object') return
+        let anyChanged = false
+        for (const [key, payload] of Object.entries(raw)) {
+          if (!payload || typeof payload !== 'object') continue
+          const safeId = sanitizeLeaveStudentId(payload.studentId || key)
+          if (!safeId) continue
+          const remoteEntries = Array.isArray(payload.entries) ? payload.entries : []
+          const storageKey = `ics_leave_records_v2_${safeId}`
+          const serialized = JSON.stringify(remoteEntries)
+          try {
+            const prev = window.localStorage.getItem(storageKey)
+            if (prev !== serialized) {
+              window.localStorage.setItem(storageKey, serialized)
+              anyChanged = true
+            }
+          } catch {
+            // Ignore storage errors
+          }
+        }
+        if (anyChanged) {
+          window.dispatchEvent(new CustomEvent(LEAVE_RECORDS_UPDATED_EVENT))
+        }
+      },
+      () => {},
+    )
+  } catch {
+    studentLeavesRtdbSyncStarted = false
+  }
+}
+
+export function loadActiveOnLeaveStudentsForClass(
+  className: string,
+  targetDateIso?: string,
+): Record<string, { reason: string; sinceDate: string; sinceTime: string }> {
+  const result: Record<string, { reason: string; sinceDate: string; sinceTime: string }> = {}
+  if (typeof window === 'undefined' || !className) return result
+  const targetNorm = normalizeClassName(className)
+  const roster = students.filter((s) => normalizeClassName(s.className) === targetNorm)
+  for (const stu of roster) {
+    const entries = loadStudentLeaveRecordsLocal<StudentLeaveRecordLite>(stu.id)
+    if (entries.length === 0) continue
+    const sorted = [...entries].sort(
+      (a, b) =>
+        (Number(b.createdAtMs ?? b.createdAt ?? 0) || 0) -
+        (Number(a.createdAtMs ?? a.createdAt ?? 0) || 0),
+    )
+    const latest = sorted[0]
+    if (!latest) continue
+    const isCurrentlyOnLeave =
+      latest.recordType === 'application' ||
+      (!latest.recordType && latest.type === 'leave')
+    if (!isCurrentlyOnLeave) continue
+
+    const rawDate = String(latest.dateString ?? latest.date ?? '').trim()
+    let leaveDateIso = ''
+    if (/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
+      leaveDateIso = rawDate
+    } else if (rawDate) {
+      const parsed = parseHolidayDateString(rawDate)
+      if (parsed) {
+        leaveDateIso = formatDateKey(parsed.year, parsed.month, parsed.day)
+      }
+    }
+
+    // If checking a historical date strictly before the current leave began, do not mark On Leave for that earlier date
+    if (targetDateIso && leaveDateIso && targetDateIso < leaveDateIso) {
+      continue
+    }
+
+    result[stu.id] = {
+      reason:
+        typeof latest.reason === 'string' && latest.reason.trim()
+          ? latest.reason.trim()
+          : 'On Leave',
+      sinceDate: rawDate || leaveDateIso,
+      sinceTime: String(latest.timeString ?? latest.time ?? ''),
+    }
+  }
+  return result
+}
+
 // Start real-time Firebase Firestore campus config & period attendance listeners on browser boot
 if (typeof window !== 'undefined') {
   try {
     ensureLiveCampusFirestoreSync()
+    ensureStudentLeavesRtdbSync()
   } catch {
     // Ignore init errors
   }

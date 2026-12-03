@@ -71,15 +71,18 @@ import {
   BS_DEGREE_CLASS_NAMES,
   CLASS_USTHADS,
   HIGH_SCHOOL_CLASS_NAMES,
+  LEAVE_RECORDS_UPDATED_EVENT,
   OFFICIAL_CLASS_USTHADS,
   canUsthadManageLeaveForClass,
   deletePeriodAttendanceSubmission,
   doesUsthadMatchTeacherName,
   ensureCleanLaunchStorage,
+  ensureStudentLeavesRtdbSync,
   formatTargetClassesBadge,
   getActiveAcademyClosure,
   getActiveSemester,
   getAssignedClassesForUsthad,
+  getAttendanceDayHolidayStatus,
   getCanonicalUsthadId,
   getClassSemesterTimetableByClassName,
   getEffectiveStudentAttendance,
@@ -88,6 +91,7 @@ import {
   getUsthadLeaveAuthorizedClasses,
   getUsthadScheduledPeriodsAcrossClasses,
   getUsthadTeachingClasses,
+  hasInstitutionWideLeaveAuthority,
   isHsMergedSchoolClass,
   isNonTeachingTimetableSlot,
   isUsthadAssignedClassUsthadOfBatch,
@@ -104,6 +108,7 @@ import {
   saveAttendanceOverrides,
   saveCustomNotices,
   savePeriodAttendanceSubmissions,
+  saveStudentLeaveRecordsLocalAndSync,
   students,
   syncExistingLocalCampusDataToFirestore,
   toMonthId,
@@ -227,8 +232,7 @@ function saveStudentLeaveEntriesToStorage(studentId: string, entries: SavedLeave
   if (typeof window === 'undefined') return
   try {
     ensureCleanLaunchStorage()
-    const safeId = sanitizeId(studentId)
-    window.localStorage.setItem(`ics_leave_records_v2_${safeId}`, JSON.stringify(entries))
+    saveStudentLeaveRecordsLocalAndSync(studentId, entries)
   } catch {
     // Ignore storage quota errors
   }
@@ -296,10 +300,15 @@ export function UsthadDashboard() {
     [liveBaseUsthad, configVersion],
   )
 
-  // Leave Register, Return Entry & Student Leave Permission are available for:
-  // 1) Assigned Class Usthads on their starred (★) class(es), AND
-  // 2) Swadr (Usthad Hafiz Fazlul Abid Naeemi) & Usthad Musthafa Saqafi across every class they teach.
-  // All other Subject Usthads remain restricted on non-starred classes.
+  // Leave Register, Return Entry & Student Leave Permission authority:
+  // 1) Principal, Swadr (Usthad Hafiz Fazlul Abid Naeemi), & Manager-appointed Staff Secretary
+  //    can directly register Leave/Return & approve requests for ANY student in the entire institution.
+  // 2) Other Class Usthads can directly register Leave/Return & approve requests ONLY for their own Class Usthad class(es).
+  const hasInstitutionWideLeave = useMemo(() => {
+    void configVersion
+    return hasInstitutionWideLeaveAuthority(liveBaseUsthad)
+  }, [liveBaseUsthad, configVersion])
+
   const canManageLeaveForActiveClass = useMemo(
     () => canUsthadManageLeaveForClass(liveBaseUsthad, activeClassName, activeSemester),
     [liveBaseUsthad, activeClassName, activeSemester, configVersion],
@@ -642,6 +651,7 @@ export function UsthadDashboard() {
 
   // Class Leave Entries Map (studentId -> entries[])
   const [classLeaveMap, setClassLeaveMap] = useState<Record<string, SavedLeaveEntry[]>>({})
+  const [leaveClassFilter, setLeaveClassFilter] = useState<string>('ALL')
   const [leaveStudentId, setLeaveStudentId] = useState<string>(
     () => classStudents[0]?.id ?? students[0].id,
   )
@@ -652,6 +662,33 @@ export function UsthadDashboard() {
   const [leaveReason, setLeaveReason] = useState<string>(leaveReasons[0])
   const [leaveDetails, setLeaveDetails] = useState<string>('')
   const [leaveSavedToast, setLeaveSavedToast] = useState<string | null>(null)
+
+  // Students eligible for direct Leave / Return registration in the Leave tab:
+  // Principal / Swadr / Staff Secretary -> ALL academy students (filterable by class)
+  // Regular Class Usthad -> students of their active assigned class
+  const leaveAuthorizedStudents = useMemo(() => {
+    void configVersion
+    if (hasInstitutionWideLeave) {
+      return students
+    }
+    return classStudents
+  }, [hasInstitutionWideLeave, classStudents, configVersion])
+
+  const filteredLeaveScopeStudents = useMemo(() => {
+    if (!hasInstitutionWideLeave || leaveClassFilter === 'ALL') {
+      return leaveAuthorizedStudents
+    }
+    return leaveAuthorizedStudents.filter((s) => s.className === leaveClassFilter)
+  }, [hasInstitutionWideLeave, leaveClassFilter, leaveAuthorizedStudents])
+
+  useEffect(() => {
+    if (
+      filteredLeaveScopeStudents.length > 0 &&
+      !filteredLeaveScopeStudents.some((s) => s.id === leaveStudentId)
+    ) {
+      setLeaveStudentId(filteredLeaveScopeStudents[0].id)
+    }
+  }, [filteredLeaveScopeStudents, leaveStudentId])
 
   const syncUsthadLeaveDateTime = useCallback(() => {
     const { date, time } = getCurrentDateTime()
@@ -766,15 +803,19 @@ export function UsthadDashboard() {
 
   const refreshClassLeaves = useCallback(() => {
     const nextMap: Record<string, SavedLeaveEntry[]> = {}
-    for (const st of classStudents) {
+    const targets = hasInstitutionWideLeave ? students : classStudents
+    for (const st of targets) {
       const entries = loadStudentLeaveEntriesFromStorage(st.id)
       nextMap[st.id] = entries.sort((a, b) => b.createdAtMs - a.createdAtMs)
     }
     setClassLeaveMap(nextMap)
-  }, [classStudents])
+  }, [classStudents, hasInstitutionWideLeave])
 
   useEffect(() => {
+    ensureStudentLeavesRtdbSync()
     refreshClassLeaves()
+    window.addEventListener(LEAVE_RECORDS_UPDATED_EVENT, refreshClassLeaves)
+    window.addEventListener('storage', refreshClassLeaves)
     try {
       const savedKitabs = window.localStorage.getItem(LOCAL_UPLOADS_STORAGE_KEY)
       if (savedKitabs) {
@@ -783,6 +824,10 @@ export function UsthadDashboard() {
       }
     } catch {
       // Ignore storage errors
+    }
+    return () => {
+      window.removeEventListener(LEAVE_RECORDS_UPDATED_EVENT, refreshClassLeaves)
+      window.removeEventListener('storage', refreshClassLeaves)
     }
   }, [refreshClassLeaves])
 
@@ -873,14 +918,29 @@ export function UsthadDashboard() {
     })
   }, [enrichedClassStudents, rosterFilter, rosterSearch])
 
+  const leaveScopeOnLeave = useMemo(() => {
+    return filteredLeaveScopeStudents
+      .map((st) => {
+        const leaveEntries = classLeaveMap[st.id] ?? []
+        const latestEntry = leaveEntries[0] ?? null
+        const isOnLeave = latestEntry?.recordType === 'application'
+        return {
+          student: st,
+          isOnLeave,
+          activeLeaveEntry: isOnLeave ? latestEntry : null,
+        }
+      })
+      .filter((item) => item.isOnLeave)
+  }, [filteredLeaveScopeStudents, classLeaveMap])
+
   const allClassLeaveLogs = useMemo(() => {
     const all: SavedLeaveEntry[] = []
-    for (const st of classStudents) {
+    for (const st of filteredLeaveScopeStudents) {
       const entries = classLeaveMap[st.id] ?? []
       all.push(...entries)
     }
     return all.sort((a, b) => b.createdAtMs - a.createdAtMs)
-  }, [classStudents, classLeaveMap])
+  }, [filteredLeaveScopeStudents, classLeaveMap])
 
   const isUsthadMonthAttendanceDirty = useMemo(() => {
     if (!selectedStudent || !selectedMonthRecord) return false
@@ -913,23 +973,24 @@ export function UsthadDashboard() {
   }, [selectedStudent, selectedMonthRecord, attendanceOverrides])
 
   const isUsthadLeaveActionDuplicate = useMemo(() => {
-    const targetItem = enrichedClassStudents.find(
-      (item) => item.student.id === leaveStudentId,
-    )
-    if (!targetItem) return true
+    const targetStudent = leaveAuthorizedStudents.find((s) => s.id === leaveStudentId)
+    if (!targetStudent) return true
+    const leaveEntries = classLeaveMap[targetStudent.id] ?? []
+    const latestEntry = leaveEntries[0] ?? null
+    const targetIsOnLeave = latestEntry?.recordType === 'application'
     if (leaveActionType === 'return') {
-      return !targetItem.isOnLeave
+      return !targetIsOnLeave
     }
-    if (targetItem.isOnLeave && targetItem.activeLeaveEntry) {
+    if (targetIsOnLeave && latestEntry) {
       if (
-        targetItem.activeLeaveEntry.reason === leaveReason &&
-        (targetItem.activeLeaveEntry.details || '') === leaveDetails.trim()
+        latestEntry.reason === leaveReason &&
+        (latestEntry.details || '') === leaveDetails.trim()
       ) {
         return true
       }
     }
     return false
-  }, [enrichedClassStudents, leaveStudentId, leaveActionType, leaveReason, leaveDetails])
+  }, [leaveAuthorizedStudents, classLeaveMap, leaveStudentId, leaveActionType, leaveReason, leaveDetails])
 
   function handleSaveMonthAttendance(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -1068,7 +1129,10 @@ export function UsthadDashboard() {
   function handleSubmitLeaveForm(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!canManageLeaveForActiveClass || isUsthadLeaveActionDuplicate) return
-    const st = classStudents.find((s) => s.id === leaveStudentId) ?? classStudents[0]
+    const st =
+      filteredLeaveScopeStudents.find((s) => s.id === leaveStudentId) ??
+      leaveAuthorizedStudents.find((s) => s.id === leaveStudentId) ??
+      filteredLeaveScopeStudents[0]
     if (!st) return
     const dateString = `${leaveDate.day} ${leaveDate.month} ${leaveDate.year}`
     const timeString = `${leaveTime.hour}:${leaveTime.minute} ${leaveTime.period}`
@@ -1950,9 +2014,95 @@ export function UsthadDashboard() {
                 </div>
               )}
 
+              {(() => {
+                const academyWideDayHoliday = getAttendanceDayHolidayStatus(
+                  periodAttendanceDate,
+                  undefined,
+                  customNotices,
+                )
+                const slotHolidays = effectivePeriodsForDate.map((slot) => ({
+                  slot,
+                  holiday: getAttendanceDayHolidayStatus(
+                    periodAttendanceDate,
+                    slot.className,
+                    customNotices,
+                  ),
+                }))
+                const allSlotsOnHoliday =
+                  slotHolidays.length > 0 && slotHolidays.every((item) => item.holiday.isHoliday)
+                const wholeDayHoliday = academyWideDayHoliday.isHoliday
+                  ? academyWideDayHoliday
+                  : allSlotsOnHoliday
+                    ? slotHolidays[0].holiday
+                    : null
+
+                if (wholeDayHoliday) {
+                  return (
+                    <div className="mt-4 flex flex-col gap-3 rounded-2xl border border-amber-500/30 bg-card p-5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/20 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                          <Coffee className="size-3.5" aria-hidden="true" />
+                          {wholeDayHoliday.kind === 'friday'
+                            ? 'Friday Weekly Holiday'
+                            : wholeDayHoliday.kind === 'class-leave'
+                              ? 'Class Leave Notice'
+                              : 'Official Academy Leave'}
+                        </span>
+                        <span className="text-xs font-medium text-muted-foreground tabular-nums">
+                          {wholeDayHoliday.dateFormatted}
+                        </span>
+                      </div>
+                      <div className="space-y-1">
+                        <h4 className="font-display text-base font-bold text-foreground sm:text-lg">
+                          {wholeDayHoliday.title}
+                        </h4>
+                        <p className="text-xs leading-relaxed text-muted-foreground">
+                          {wholeDayHoliday.subtitle}
+                        </p>
+                      </div>
+                      {wholeDayHoliday.scheduleLabel ? (
+                        <p className="rounded-xl bg-amber-500/10 px-3 py-2 text-xs font-medium text-foreground">
+                          Schedule: <span className="font-semibold">{wholeDayHoliday.scheduleLabel}</span>
+                          {wholeDayHoliday.notice?.holidayMeta?.announcedBy
+                            ? ` · ${wholeDayHoliday.notice.holidayMeta.announcedBy}`
+                            : ''}
+                        </p>
+                      ) : null}
+                      <p className="text-[11px] font-medium text-amber-800/90 dark:text-amber-300/90">
+                        Attendance marking is closed for this day. Select another date above to mark attendance.
+                      </p>
+                    </div>
+                  )
+                }
+
+                return (
               <div className="mt-3.5 flex flex-col gap-2.5">
-                {effectivePeriodsForDate.map((slot) => {
+                {slotHolidays.map(({ slot, holiday: slotHoliday }) => {
                   const slotKey = `${slot.className}_p${slot.periodIndex}`
+                  if (slotHoliday.isHoliday) {
+                    return (
+                      <div
+                        key={slotKey}
+                        className="flex flex-col gap-1.5 rounded-2xl border border-amber-500/25 bg-amber-500/10 px-4 py-3.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-mono text-xs font-bold uppercase text-amber-900 dark:text-amber-200">
+                            Class {slot.className} · {slot.periodLabel} · {slot.time}
+                          </span>
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[10px] font-bold uppercase text-amber-800 dark:text-amber-300">
+                            <Coffee className="size-3" aria-hidden="true" />
+                            {slotHoliday.kind === 'class-leave'
+                              ? 'Class Leave'
+                              : 'Official Leave'}
+                          </span>
+                        </div>
+                        <p className="text-xs font-semibold text-foreground">{slotHoliday.title}</p>
+                        {slotHoliday.scheduleLabel ? (
+                          <p className="text-[11px] text-muted-foreground">{slotHoliday.scheduleLabel}</p>
+                        ) : null}
+                      </div>
+                    )
+                  }
                   const isExpanded = expandedPeriodKey === slotKey
                   const submissionKey = `${periodAttendanceDate}__${slot.className}__${slot.periodIndex}`
                   const slotSub = periodSubmissionsMap[submissionKey]
@@ -2201,6 +2351,8 @@ export function UsthadDashboard() {
                   )
                 })}
               </div>
+                )
+              })()}
             </div>
           ) : classStudents[0] ? (
             <ClassLeaderAttendanceCard
@@ -2643,37 +2795,61 @@ export function UsthadDashboard() {
         )}
         </div>
 
-        {/* 3. LEAVE REGISTER & LIVE ON-LEAVE MONITOR (Strictly Starred Class Usthad Classes Only) */}
+        {/* 3. LEAVE REGISTER & LIVE ON-LEAVE MONITOR (Institution-Wide for Principal/Swadr/Staff Secretary; Own Class for Class Usthads) */}
         {canManageLeaveForActiveClass ? (
         <div className={cn(mobileTab === 'leave' ? 'block' : 'hidden lg:block')}>
         <Panel
           id="usthad-leave"
-          eyebrow={usthad.fullClassLabel}
+          eyebrow={
+            hasInstitutionWideLeave
+              ? leaveClassFilter === 'ALL'
+                ? 'All Classes · Institution-Wide'
+                : `Class ${leaveClassFilter} · Institution-Wide`
+              : usthad.fullClassLabel
+          }
           title="Leave"
           icon={ClipboardList}
           action={
-            <span className="text-xs font-semibold tabular-nums text-muted-foreground">
-              {studentsCurrentlyOnLeave.length} on leave
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {hasInstitutionWideLeave ? (
+                <ThemeSelect
+                  aria-label="Filter Leave Class"
+                  value={leaveClassFilter}
+                  onChange={(e) => setLeaveClassFilter(e.target.value)}
+                  className="h-8 rounded-full bg-muted px-3 text-xs font-semibold text-foreground outline-none"
+                >
+                  <option value="ALL">All Classes ({students.length})</option>
+                  {ALL_ACADEMY_CLASS_NAMES.map((cls) => (
+                    <option key={cls} value={cls}>
+                      Class {cls}
+                    </option>
+                  ))}
+                </ThemeSelect>
+              ) : null}
+              <span className="text-xs font-semibold tabular-nums text-muted-foreground">
+                {leaveScopeOnLeave.length} on leave
+              </span>
+            </div>
           }
         >
           {canManageLeaveForActiveClass ? (
             <LeavePermissionControls
-              eligibleStudents={classStudents}
+              eligibleStudents={leaveAuthorizedStudents}
               actorId={baseUsthad.staffId}
               actorName={baseUsthad.name}
               actorRole={liveBaseUsthad.isPrincipalRole ? 'principal' : 'usthad'}
+              classFilterOptions={hasInstitutionWideLeave ? ALL_ACADEMY_CLASS_NAMES : undefined}
             />
           ) : (
             <div className="mb-5 rounded-2xl bg-muted/40 px-4 py-3 text-xs text-muted-foreground">
               Leave registration, campus return entry, and student leave permission for{' '}
               <strong className="text-foreground">Class {activeClassName}</strong> are restricted to
-              its assigned Class Usthad and the Principal.
+              its assigned Class Usthad, Staff Secretary, Swadr, and Principal.
             </div>
           )}
 
           <div className="grid gap-6 xl:grid-cols-12">
-            {/* Live List of Students Currently On Leave + Recent Class Logs */}
+            {/* Live List of Students Currently On Leave + Recent Logs */}
             <div
               className={cn(
                 'flex flex-col gap-5',
@@ -2682,18 +2858,24 @@ export function UsthadDashboard() {
             >
               <div>
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  On Leave ({studentsCurrentlyOnLeave.length})
+                  On Leave ({leaveScopeOnLeave.length})
                 </h3>
-                {studentsCurrentlyOnLeave.length === 0 ? (
+                {leaveScopeOnLeave.length === 0 ? (
                   <div className="mt-2.5 flex items-center gap-2.5 rounded-2xl bg-emerald-500/12 p-4 text-xs text-emerald-700 dark:text-emerald-400">
                     <UserCheck className="size-4 shrink-0" aria-hidden="true" />
                     <span>
-                      All {classStudents.length} students of {usthad.fullClassLabel} are currently present at the academy.
+                      All {filteredLeaveScopeStudents.length} students
+                      {hasInstitutionWideLeave
+                        ? leaveClassFilter === 'ALL'
+                          ? ' across ICS Academy'
+                          : ` of Class ${leaveClassFilter}`
+                        : ` of ${usthad.fullClassLabel}`}{' '}
+                      are currently present at the academy.
                     </span>
                   </div>
                 ) : (
                   <ul className="mt-2.5 flex flex-col gap-2">
-                    {studentsCurrentlyOnLeave.map(({ student: st, activeLeaveEntry }) => (
+                    {leaveScopeOnLeave.map(({ student: st, activeLeaveEntry }) => (
                       <li
                         key={st.id}
                         className="flex flex-col justify-between gap-3 rounded-2xl bg-red-500/10 p-3.5 sm:flex-row sm:items-center"
@@ -2702,7 +2884,8 @@ export function UsthadDashboard() {
                           <p className="text-sm font-semibold text-foreground">
                             {st.name}{' '}
                             <span className="font-mono text-xs font-normal text-muted-foreground">
-                              ({st.admissionNo})
+                              ({st.admissionNo}
+                              {hasInstitutionWideLeave ? ` · ${st.className}` : ''})
                             </span>
                           </p>
                           {activeLeaveEntry ? (
@@ -2720,7 +2903,7 @@ export function UsthadDashboard() {
                                 st,
                                 'return',
                                 'Campus Return',
-                                'Marked returned by Class Usthad',
+                                `Marked returned by ${liveBaseUsthad.shortName}`,
                               )
                             }
                             className="inline-flex h-8 items-center justify-center gap-1.5 rounded-full bg-[#0095F6] px-3.5 text-xs font-semibold text-white transition-all hover:bg-[#0077CC] active:scale-[0.98] whitespace-nowrap shrink-0"
@@ -2735,11 +2918,13 @@ export function UsthadDashboard() {
                 )}
               </div>
 
-              {/* Recent Leave & Return Logs Across Class */}
+              {/* Recent Leave & Return Logs */}
               <div className="border-t border-border/40 pt-4">
                 <div className="mb-2.5 flex items-center justify-between">
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    Class Leave & Return Log
+                    {hasInstitutionWideLeave && leaveClassFilter === 'ALL'
+                      ? 'Academy Leave & Return Log'
+                      : 'Class Leave & Return Log'}
                   </h3>
                   <span className="font-mono text-xs tabular-nums text-muted-foreground">
                     {allClassLeaveLogs.length} entries
@@ -2748,7 +2933,7 @@ export function UsthadDashboard() {
 
                 {allClassLeaveLogs.length === 0 ? (
                   <p className="rounded-2xl bg-muted/40 p-4 text-center text-xs text-muted-foreground">
-                    No leave or return entries logged for {usthad.fullClassLabel} yet.
+                    No leave or return entries logged yet.
                   </p>
                 ) : (
                   <ul className="flex max-h-56 flex-col gap-2 overflow-y-auto pr-1">
@@ -2792,7 +2977,7 @@ export function UsthadDashboard() {
               </div>
             </div>
 
-            {/* Record Leave or Return Form for a Class Student (Strictly Class Usthad / Principal) */}
+            {/* Direct Leave / Return Registration Form */}
             {canManageLeaveForActiveClass ? (
             <form
               onSubmit={handleSubmitLeaveForm}
@@ -2804,7 +2989,11 @@ export function UsthadDashboard() {
 
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="usthad-leave-student" className="text-xs">
-                  Student ({usthad.className})
+                  {hasInstitutionWideLeave
+                    ? leaveClassFilter === 'ALL'
+                      ? 'Student (All Academy Classes)'
+                      : `Student (Class ${leaveClassFilter})`
+                    : `Student (${usthad.className})`}
                 </Label>
                 <ThemeSelect
                   id="usthad-leave-student"
@@ -2812,9 +3001,10 @@ export function UsthadDashboard() {
                   onChange={(e) => setLeaveStudentId(e.target.value)}
                   className={fieldClassName}
                 >
-                  {classStudents.map((st) => (
+                  {filteredLeaveScopeStudents.map((st) => (
                     <option key={st.id} value={st.id}>
-                      {st.name} ({st.admissionNo})
+                      {st.name} ({st.admissionNo}
+                      {hasInstitutionWideLeave ? ` · ${st.className}` : ''})
                     </option>
                   ))}
                 </ThemeSelect>
@@ -3185,6 +3375,8 @@ export function UsthadDashboard() {
                           setHolidayType(val)
                           if (val === 'festival-celebration') {
                             setHolidayDaysDeducted('8')
+                          } else if (val === 'class-leave') {
+                            setHolidayDaysDeducted('1')
                           } else {
                             setHolidayDaysDeducted('3')
                           }
@@ -3193,6 +3385,9 @@ export function UsthadDashboard() {
                       >
                         <option value="monthly-second-saturday">
                           Monthly 2nd Saturday Leave (Thu/Fri → Sun/Mon)
+                        </option>
+                        <option value="class-leave">
+                          Class Leave Notice (No Classes for Selected Day)
                         </option>
                         <option value="festival-celebration">
                           Festival / Celebration Leave (Eid / Perunnal 7–10d)
@@ -4048,7 +4243,7 @@ export function UsthadDashboard() {
                       id: 'leave' as const,
                       label: 'Leave',
                       icon: ClipboardList,
-                      badge: studentsCurrentlyOnLeave.length,
+                      badge: leaveScopeOnLeave.length,
                     },
                   ]
                 : []),

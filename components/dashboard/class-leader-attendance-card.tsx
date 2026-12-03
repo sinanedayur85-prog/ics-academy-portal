@@ -30,20 +30,26 @@ import {
   ABSENT_REASONS,
   ATTENDANCE_LEAVE_REASONS,
   CLASS_USTHADS,
+  LEAVE_RECORDS_UPDATED_EVENT,
   NOT_HELD_REASONS,
   OFFICIAL_CLASS_USTHADS,
   deletePeriodAttendanceSubmission,
   doesUsthadMatchTeacherName,
+  ensureStudentLeavesRtdbSync,
   getActiveSemester,
+  getAttendanceDayHolidayStatus,
   getCanonicalUsthadId,
   getClassLeadersForClass,
   getClassSemesterTimetable,
   isNonTeachingTimetableSlot,
+  loadActiveOnLeaveStudentsForClass,
+  loadCustomNotices,
   loadPeriodAttendanceSubmissions,
   normalizeArabicTimetableText,
   savePeriodAttendanceSubmissions,
   students,
   type ClassUsthad,
+  type Notice,
   type PeriodAttendanceStatus,
   type PeriodAttendanceSubmission,
   type PeriodSessionStatus,
@@ -53,16 +59,28 @@ import { Panel } from '@/components/dashboard/panel'
 import { ParentReportModal } from '@/components/dashboard/parent-report-modal'
 import { cn } from '@/lib/utils'
 
-const LEAVE_STORAGE_KEY = 'ics_leave_register_v2'
+const STAFF_ATTENDANCE_ROLES = new Set<string>([
+  'Usthad',
+  'Substitute Usthad',
+  'Class Usthad',
+  'Principal',
+])
 
-type StoredLeaveRecord = {
-  id: string
-  studentId: string
-  studentName: string
-  admissionNo: string
-  className: string
-  type: 'leave' | 'return'
-  timestamp: string
+function isStaffActorId(id?: string): boolean {
+  const upper = String(id || '').trim().toUpperCase()
+  return (
+    upper.startsWith('UST') ||
+    upper.startsWith('ADM') ||
+    upper.startsWith('PRINCIPAL')
+  )
+}
+
+function isSubmissionRecordedByStaff(sub?: PeriodAttendanceSubmission): boolean {
+  if (!sub) return false
+  if (sub.submittedByRole && STAFF_ATTENDANCE_ROLES.has(sub.submittedByRole)) return true
+  if (sub.lastEditedByRole && STAFF_ATTENDANCE_ROLES.has(sub.lastEditedByRole)) return true
+  if (isStaffActorId(sub.submittedByLeaderId) || isStaffActorId(sub.lastEditedById)) return true
+  return false
 }
 
 function getTodayDateString(): string {
@@ -71,36 +89,6 @@ function getTodayDateString(): string {
   const month = String(now.getMonth() + 1).padStart(2, '0')
   const day = String(now.getDate()).padStart(2, '0')
   return `${year}-${month}-${day}`
-}
-
-function loadOnLeaveStudentIdsForClass(className: string): Set<string> {
-  if (typeof window === 'undefined') return new Set()
-  try {
-    const raw = window.localStorage.getItem(LEAVE_STORAGE_KEY)
-    if (!raw) return new Set()
-    const parsed = JSON.parse(raw) as StoredLeaveRecord[]
-    if (!Array.isArray(parsed)) return new Set()
-
-    const latestByStudent = new Map<string, 'leave' | 'return'>()
-    const sorted = [...parsed].sort(
-      (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime(),
-    )
-    for (const rec of sorted) {
-      if (rec.className === className && !latestByStudent.has(rec.studentId)) {
-        latestByStudent.set(rec.studentId, rec.type)
-      }
-    }
-
-    const onLeaveIds = new Set<string>()
-    for (const [studentId, status] of latestByStudent.entries()) {
-      if (status === 'leave') {
-        onLeaveIds.add(studentId)
-      }
-    }
-    return onLeaveIds
-  } catch {
-    return new Set()
-  }
 }
 
 type ClassLeaderAttendanceCardProps = {
@@ -158,7 +146,14 @@ export function ClassLeaderAttendanceCard({
   const [draftSubstituteUsthadId, setDraftSubstituteUsthadId] = useState<string>(
     () => CLASS_USTHADS[0]?.id ?? 'usthad-14',
   )
-  const [onLeaveStudentIds, setOnLeaveStudentIds] = useState<Set<string>>(new Set())
+  const [onLeaveStudentsMap, setOnLeaveStudentsMap] = useState<
+    Record<string, { reason: string; sinceDate: string; sinceTime: string }>
+  >({})
+  const onLeaveStudentIds = useMemo(
+    () => new Set<string>(Object.keys(onLeaveStudentsMap)),
+    [onLeaveStudentsMap],
+  )
+  const [customNotices, setCustomNotices] = useState<Notice[]>(() => loadCustomNotices())
   const [justSubmittedMessage, setJustSubmittedMessage] = useState<string | null>(null)
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState<boolean>(false)
   const [confirmResetOpen, setConfirmResetOpen] = useState<boolean>(false)
@@ -288,22 +283,41 @@ export function ClassLeaderAttendanceCard({
     activePeriod.teacher,
   ])
 
+  const dayHolidayStatus = useMemo(
+    () => getAttendanceDayHolidayStatus(selectedDate, leader.className, customNotices),
+    [selectedDate, leader.className, customNotices],
+  )
+
+  const isLockedByUsthadForLeader = useMemo(
+    () => !isStaffViewer && isSubmissionRecordedByStaff(existingSubmission),
+    [isStaffViewer, existingSubmission],
+  )
+
+  const isEditingLocked =
+    isPeriodLockedForUsthad || isLockedByUsthadForLeader || dayHolidayStatus.isHoliday
+
   useEffect(() => {
+    ensureStudentLeavesRtdbSync()
     function syncAll() {
       setSubmissions(loadPeriodAttendanceSubmissions())
-      setOnLeaveStudentIds(loadOnLeaveStudentIdsForClass(leader.className))
+      setOnLeaveStudentsMap(loadActiveOnLeaveStudentsForClass(leader.className, selectedDate))
+      setCustomNotices(loadCustomNotices())
       setConfigVersion((v) => v + 1)
     }
     syncAll()
     window.addEventListener('ics-period-attendance-updated', syncAll)
     window.addEventListener('ics-academy-config-updated', syncAll)
+    window.addEventListener(LEAVE_RECORDS_UPDATED_EVENT, syncAll)
+    window.addEventListener('ics-notices-updated', syncAll)
     window.addEventListener('storage', syncAll)
     return () => {
       window.removeEventListener('ics-period-attendance-updated', syncAll)
       window.removeEventListener('ics-academy-config-updated', syncAll)
+      window.removeEventListener(LEAVE_RECORDS_UPDATED_EVENT, syncAll)
+      window.removeEventListener('ics-notices-updated', syncAll)
       window.removeEventListener('storage', syncAll)
     }
-  }, [leader.className])
+  }, [leader.className, selectedDate])
 
   useEffect(() => {
     const saved = submissions[currentSubmissionKey]
@@ -322,6 +336,14 @@ export function ClassLeaderAttendanceCard({
       const nextDraft: Record<string, PeriodAttendanceStatus> = {}
       const nextReasons: Record<string, string> = {}
       for (const student of classStudents) {
+        if (onLeaveStudentIds.has(student.id)) {
+          nextDraft[student.id] = 'leave'
+          nextReasons[student.id] =
+            onLeaveStudentsMap[student.id]?.reason ||
+            saved.reasons?.[student.id] ||
+            ATTENDANCE_LEAVE_REASONS[0]
+          continue
+        }
         const stStatus = saved.records[student.id] ?? 'present'
         nextDraft[student.id] = stStatus
         if (stStatus === 'absent') {
@@ -339,7 +361,8 @@ export function ClassLeaderAttendanceCard({
         const isLeave = onLeaveStudentIds.has(student.id)
         nextDraft[student.id] = isLeave ? 'leave' : 'present'
         if (isLeave) {
-          nextReasons[student.id] = ATTENDANCE_LEAVE_REASONS[0]
+          nextReasons[student.id] =
+            onLeaveStudentsMap[student.id]?.reason || ATTENDANCE_LEAVE_REASONS[0]
         }
       }
       setDraftRecords(nextDraft)
@@ -347,7 +370,14 @@ export function ClassLeaderAttendanceCard({
     }
     setJustSubmittedMessage(null)
     setConfirmDeleteOpen(false)
-  }, [currentSubmissionKey, submissions, classStudents, onLeaveStudentIds, leader.className])
+  }, [
+    currentSubmissionKey,
+    submissions,
+    classStudents,
+    onLeaveStudentIds,
+    onLeaveStudentsMap,
+    leader.className,
+  ])
 
   const isSessionNotHeld = draftSessionStatus === 'not-held'
   const isSessionSubstituted = draftSessionStatus === 'substituted'
@@ -473,7 +503,7 @@ export function ClassLeaderAttendanceCard({
   }, [periods, submissions, selectedDate, leader.className])
 
   function handleStatusChange(studentId: string, status: PeriodAttendanceStatus) {
-    if (isSessionNotHeld || isPeriodLockedForUsthad) return
+    if (isSessionNotHeld || isEditingLocked || onLeaveStudentIds.has(studentId)) return
     setDraftRecords((prev) => ({
       ...prev,
       [studentId]: status,
@@ -507,7 +537,7 @@ export function ClassLeaderAttendanceCard({
   }
 
   function handleReasonChange(studentId: string, reason: string) {
-    if (isSessionNotHeld || isPeriodLockedForUsthad) return
+    if (isSessionNotHeld || isEditingLocked || onLeaveStudentIds.has(studentId)) return
     setDraftReasons((prev) => ({
       ...prev,
       [studentId]: reason,
@@ -516,14 +546,15 @@ export function ClassLeaderAttendanceCard({
   }
 
   function handleMarkAllPresent() {
-    if (isSessionNotHeld || isPeriodLockedForUsthad) return
+    if (isSessionNotHeld || isEditingLocked) return
     const next: Record<string, PeriodAttendanceStatus> = {}
     const nextReasons: Record<string, string> = {}
     for (const student of classStudents) {
       const isLeave = onLeaveStudentIds.has(student.id)
       next[student.id] = isLeave ? 'leave' : 'present'
       if (isLeave) {
-        nextReasons[student.id] = ATTENDANCE_LEAVE_REASONS[0]
+        nextReasons[student.id] =
+          onLeaveStudentsMap[student.id]?.reason || ATTENDANCE_LEAVE_REASONS[0]
       }
     }
     setDraftRecords(next)
@@ -532,10 +563,19 @@ export function ClassLeaderAttendanceCard({
   }
 
   function handleResetPeriod() {
-    if (isPeriodLockedForUsthad) return
+    if (isEditingLocked) return
     if (existingSubmission && Object.keys(existingSubmission.records ?? {}).length > 0) {
-      setDraftRecords({ ...existingSubmission.records })
-      setDraftReasons({ ...(existingSubmission.reasons ?? {}) })
+      const next: Record<string, PeriodAttendanceStatus> = { ...existingSubmission.records }
+      const nextReasons: Record<string, string> = { ...(existingSubmission.reasons ?? {}) }
+      for (const student of classStudents) {
+        if (onLeaveStudentIds.has(student.id)) {
+          next[student.id] = 'leave'
+          nextReasons[student.id] =
+            onLeaveStudentsMap[student.id]?.reason || ATTENDANCE_LEAVE_REASONS[0]
+        }
+      }
+      setDraftRecords(next)
+      setDraftReasons(nextReasons)
       setDraftSessionStatus(existingSubmission.sessionStatus ?? 'conducted')
       setDraftNotHeldReason(existingSubmission.notHeldReason ?? NOT_HELD_REASONS[0])
     } else {
@@ -546,7 +586,8 @@ export function ClassLeaderAttendanceCard({
         const isLeave = onLeaveStudentIds.has(student.id)
         next[student.id] = isLeave ? 'leave' : 'present'
         if (isLeave) {
-          nextReasons[student.id] = ATTENDANCE_LEAVE_REASONS[0]
+          nextReasons[student.id] =
+            onLeaveStudentsMap[student.id]?.reason || ATTENDANCE_LEAVE_REASONS[0]
         }
       }
       setDraftRecords(next)
@@ -556,7 +597,7 @@ export function ClassLeaderAttendanceCard({
   }
 
   function handleSaveClassNotHeld() {
-    if (isPeriodLockedForUsthad) return
+    if (isEditingLocked) return
     if (existingSubmission && !hasUnsavedChanges) return
     const nowIso = new Date().toISOString()
     const actorName = submittedByNameOverride ?? leader.name
@@ -613,7 +654,7 @@ export function ClassLeaderAttendanceCard({
   }
 
   function handleSubmitPeriodAttendance() {
-    if (isPeriodLockedForUsthad) return
+    if (isEditingLocked) return
     if (existingSubmission && !hasUnsavedChanges) return
     if (isSessionNotHeld) {
       handleSaveClassNotHeld()
@@ -626,9 +667,17 @@ export function ClassLeaderAttendanceCard({
     const persistedRole: 'Class Leader' | 'Substitute Usthad' | 'Class Usthad' | 'Principal' =
       effectiveRoleLabel === 'Usthad' ? 'Class Usthad' : effectiveRoleLabel
 
+    const cleanRecords: Record<string, PeriodAttendanceStatus> = {}
     const cleanReasons: Record<string, string> = {}
     for (const student of classStudents) {
+      if (onLeaveStudentIds.has(student.id)) {
+        cleanRecords[student.id] = 'leave'
+        cleanReasons[student.id] =
+          onLeaveStudentsMap[student.id]?.reason || ATTENDANCE_LEAVE_REASONS[0]
+        continue
+      }
       const stStatus = draftRecords[student.id] ?? 'present'
+      cleanRecords[student.id] = stStatus
       if (stStatus === 'absent') {
         cleanReasons[student.id] = draftReasons[student.id] ?? ABSENT_REASONS[0]
       } else if (stStatus === 'leave') {
@@ -662,7 +711,7 @@ export function ClassLeaderAttendanceCard({
             editCount: (existingSubmission?.editCount ?? 0) + 1,
           }
         : { editCount: 0 }),
-      records: { ...draftRecords },
+      records: cleanRecords,
       reasons: cleanReasons,
       sessionStatus: keepSubstituteMeta ? 'substituted' : 'conducted',
       ...(keepSubstituteMeta && existingSubmission?.substituteUsthad
@@ -694,7 +743,7 @@ export function ClassLeaderAttendanceCard({
   }
 
   function handleDeletePeriodSubmission() {
-    if (isPeriodLockedForUsthad) return
+    if (isEditingLocked) return
     const actorName = submittedByNameOverride ?? leader.name
     const nextMap = deletePeriodAttendanceSubmission(currentSubmissionKey, {
       name: actorName,
@@ -708,7 +757,8 @@ export function ClassLeaderAttendanceCard({
       const isLeave = onLeaveStudentIds.has(student.id)
       nextDraft[student.id] = isLeave ? 'leave' : 'present'
       if (isLeave) {
-        nextReasons[student.id] = ATTENDANCE_LEAVE_REASONS[0]
+        nextReasons[student.id] =
+          onLeaveStudentsMap[student.id]?.reason || ATTENDANCE_LEAVE_REASONS[0]
       }
     }
     setDraftRecords(nextDraft)
@@ -819,6 +869,31 @@ export function ClassLeaderAttendanceCard({
           </div>
         )}
 
+        {/* Usthad-Recorded Attendance Lock Notice for Class Leaders */}
+        {isLockedByUsthadForLeader && existingSubmission && (
+          <div className="flex items-start gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/12 p-4">
+            <Lock
+              className="mt-0.5 size-5 shrink-0 text-amber-700 dark:text-amber-400"
+              aria-hidden="true"
+            />
+            <div className="space-y-1">
+              <p className="text-xs font-bold text-amber-900 dark:text-amber-200">
+                Attendance Locked by Usthad — Read-Only for Class Leader
+              </p>
+              <p className="text-xs text-amber-800/90 dark:text-amber-300/90">
+                This period&apos;s attendance was recorded by{' '}
+                <strong className="font-semibold">
+                  {existingSubmission.lastEditedByRole &&
+                  STAFF_ATTENDANCE_ROLES.has(existingSubmission.lastEditedByRole)
+                    ? existingSubmission.lastEditedByName
+                    : existingSubmission.submittedByName}
+                </strong>
+                . Once an Usthad marks attendance, Class Leaders cannot modify or delete it.
+              </p>
+            </div>
+          </div>
+        )}
+
         {/* Period Session Status Control Bar (Conducted vs Class Not Held) */}
         <div
           className={cn(
@@ -827,7 +902,7 @@ export function ClassLeaderAttendanceCard({
             isSessionNotHeld
               ? 'bg-red-500/10'
               : 'bg-muted/45',
-            isPeriodLockedForUsthad && 'opacity-65',
+            isEditingLocked && 'opacity-65',
           )}
         >
           <div className="flex flex-col justify-between gap-2.5 sm:flex-row sm:items-center">
@@ -862,10 +937,10 @@ export function ClassLeaderAttendanceCard({
               <button
                 type="button"
                 role="radio"
-                disabled={isPeriodLockedForUsthad}
+                disabled={isEditingLocked}
                 aria-checked={draftSessionStatus === 'conducted'}
                 onClick={() => {
-                  if (isPeriodLockedForUsthad) return
+                  if (isEditingLocked) return
                   setDraftSessionStatus('conducted')
                   setNotHeldReasonOpen(false)
                   setJustSubmittedMessage(null)
@@ -884,10 +959,10 @@ export function ClassLeaderAttendanceCard({
               <button
                 type="button"
                 role="radio"
-                disabled={isPeriodLockedForUsthad}
+                disabled={isEditingLocked}
                 aria-checked={draftSessionStatus === 'not-held'}
                 onClick={() => {
-                  if (isPeriodLockedForUsthad) return
+                  if (isEditingLocked) return
                   setDraftSessionStatus('not-held')
                   setNotHeldReasonOpen(true)
                   setJustSubmittedMessage(null)
@@ -915,7 +990,7 @@ export function ClassLeaderAttendanceCard({
                   </span>
                   <button
                     type="button"
-                    disabled={isPeriodLockedForUsthad}
+                    disabled={isEditingLocked}
                     onClick={() => setNotHeldReasonOpen((prev) => !prev)}
                     className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-red-500/15 px-3 py-1.5 text-xs font-semibold text-red-700 transition-colors hover:bg-red-500/22 disabled:opacity-60 dark:text-red-300"
                   >
@@ -938,9 +1013,9 @@ export function ClassLeaderAttendanceCard({
                         <button
                           key={reason}
                           type="button"
-                          disabled={isPeriodLockedForUsthad}
+                          disabled={isEditingLocked}
                           onClick={() => {
-                            if (isPeriodLockedForUsthad) return
+                            if (isEditingLocked) return
                             setDraftNotHeldReason(reason)
                             setNotHeldReasonOpen(false)
                             setJustSubmittedMessage(null)
@@ -981,7 +1056,7 @@ export function ClassLeaderAttendanceCard({
                   <Button
                     type="button"
                     disabled={
-                      isPeriodLockedForUsthad || Boolean(existingSubmission && !hasUnsavedChanges)
+                      isEditingLocked || Boolean(existingSubmission && !hasUnsavedChanges)
                     }
                     onClick={handleSaveClassNotHeld}
                     className="h-10 rounded-full bg-red-600 px-4 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50 whitespace-nowrap shrink-0"
@@ -1070,6 +1145,12 @@ export function ClassLeaderAttendanceCard({
                 <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-bold text-amber-700 dark:text-amber-300">
                   <Lock className="size-3" aria-hidden="true" />
                   Read-Only ({activePeriod.teacher})
+                </span>
+              )}
+              {isLockedByUsthadForLeader && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-bold text-amber-700 dark:text-amber-300">
+                  <Lock className="size-3" aria-hidden="true" />
+                  Locked by Usthad
                 </span>
               )}
             </div>
@@ -1183,7 +1264,7 @@ export function ClassLeaderAttendanceCard({
               type="button"
               variant="secondary"
               size="sm"
-              disabled={isSessionNotHeld || isPeriodLockedForUsthad || isAllDefaultPresent}
+              disabled={isSessionNotHeld || isEditingLocked || isAllDefaultPresent}
               onClick={handleMarkAllPresent}
               className="rounded-full text-xs font-semibold"
             >
@@ -1195,7 +1276,7 @@ export function ClassLeaderAttendanceCard({
               variant="ghost"
               size="sm"
               disabled={
-                isPeriodLockedForUsthad ||
+                isEditingLocked ||
                 (existingSubmission
                   ? !hasUnsavedChanges
                   : draftSessionStatus === 'conducted' && isAllDefaultPresent)
@@ -1232,16 +1313,18 @@ export function ClassLeaderAttendanceCard({
           <div
             className={cn(
               'divide-y divide-border/35',
-              (isSessionNotHeld || isPeriodLockedForUsthad) && 'opacity-70',
+              (isSessionNotHeld || isEditingLocked) && 'opacity-70',
             )}
           >
             {filteredStudents.map((student, index) => {
-              const status = draftRecords[student.id] ?? 'present'
               const isLiveOnLeave = onLeaveStudentIds.has(student.id)
+              const status: PeriodAttendanceStatus = isLiveOnLeave
+                ? 'leave'
+                : draftRecords[student.id] ?? 'present'
               const reasonOptions =
-                !isSessionNotHeld && !isPeriodLockedForUsthad && status === 'absent'
+                !isSessionNotHeld && !isEditingLocked && !isLiveOnLeave && status === 'absent'
                   ? ABSENT_REASONS
-                  : !isSessionNotHeld && !isPeriodLockedForUsthad && status === 'leave'
+                  : !isSessionNotHeld && !isEditingLocked && !isLiveOnLeave && status === 'leave'
                     ? ATTENDANCE_LEAVE_REASONS
                     : null
               const selectedReason =
@@ -1256,9 +1339,12 @@ export function ClassLeaderAttendanceCard({
                 <div
                   key={student.id}
                   className={cn(
-                    'flex flex-col gap-2.5 px-4 py-3 transition-colors hover:bg-muted/35',
-                    !isSessionNotHeld && status === 'absent' && 'bg-red-500/[0.05]',
-                    !isSessionNotHeld && status === 'leave' && 'bg-amber-500/[0.05]',
+                    'flex flex-col gap-2.5 px-4 py-3 transition-colors',
+                    isLiveOnLeave && !isSessionNotHeld
+                      ? 'bg-muted/25 opacity-55'
+                      : 'hover:bg-muted/35',
+                    !isSessionNotHeld && !isLiveOnLeave && status === 'absent' && 'bg-red-500/[0.05]',
+                    !isSessionNotHeld && !isLiveOnLeave && status === 'leave' && 'bg-amber-500/[0.05]',
                   )}
                 >
                   <div className="flex flex-col justify-between gap-3 sm:grid sm:grid-cols-[2.5rem_1.5fr_1fr_1.4fr] sm:items-center sm:gap-4">
@@ -1268,7 +1354,14 @@ export function ClassLeaderAttendanceCard({
 
                     <div className="flex flex-col">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-medium whitespace-nowrap text-foreground">{student.name}</span>
+                        <span
+                          className={cn(
+                            'font-medium whitespace-nowrap',
+                            isLiveOnLeave ? 'text-muted-foreground' : 'text-foreground',
+                          )}
+                        >
+                          {student.name}
+                        </span>
                         {(() => {
                           const clMatch = classLeaders.find((c) => c.studentId === student.id)
                           if (!clMatch) return null
@@ -1280,11 +1373,6 @@ export function ClassLeaderAttendanceCard({
                             </span>
                           )
                         })()}
-                        {isLiveOnLeave && (
-                          <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
-                            • On Leave in Register
-                          </span>
-                        )}
                       </div>
                       {(isStaffViewer || student.id === leader.id) && (
                         <span className="text-xs text-muted-foreground tabular-nums sm:hidden">
@@ -1309,7 +1397,14 @@ export function ClassLeaderAttendanceCard({
                           <Lock className="size-3.5" aria-hidden="true" />
                           Class Not Held (Locked)
                         </span>
-                      ) : isPeriodLockedForUsthad ? (
+                      ) : isLiveOnLeave ? (
+                        <span
+                          aria-disabled="true"
+                          className="inline-flex cursor-not-allowed select-none items-center gap-1.5 rounded-full bg-muted/80 px-3.5 py-1.5 text-xs font-semibold text-muted-foreground"
+                        >
+                          On Leave
+                        </span>
+                      ) : isEditingLocked ? (
                         <span
                           className={cn(
                             'inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold uppercase',
@@ -1375,7 +1470,7 @@ export function ClassLeaderAttendanceCard({
                         </>
                       )}
 
-                      {(isStaffViewer || student.id === leader.id) && (
+                      {!isLiveOnLeave && (isStaffViewer || student.id === leader.id) && (
                         <button
                           type="button"
                           onClick={() => setReportStudent(student)}
@@ -1595,6 +1690,10 @@ export function ClassLeaderAttendanceCard({
                 <Check className="size-4 shrink-0" aria-hidden="true" />
                 {justSubmittedMessage}
               </p>
+            ) : isLockedByUsthadForLeader ? (
+              <p className="text-xs font-medium text-amber-700 dark:text-amber-400">
+                Locked: Attendance for {activePeriod.label} was already marked by an Usthad and cannot be changed by Class Leaders.
+              </p>
             ) : isPeriodLockedForUsthad ? (
               <p className="text-xs font-medium text-amber-700 dark:text-amber-400">
                 Locked: Only {activePeriod.teacher} or the Class Leader can record/edit attendance for {activePeriod.label}.
@@ -1611,7 +1710,7 @@ export function ClassLeaderAttendanceCard({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 sm:justify-end">
-            {existingSubmission && !isPeriodLockedForUsthad ? (
+            {existingSubmission && !isEditingLocked ? (
               <Button
                 type="button"
                 variant="ghost"
@@ -1628,7 +1727,7 @@ export function ClassLeaderAttendanceCard({
 
             <Button
               type="button"
-              disabled={isPeriodLockedForUsthad || Boolean(existingSubmission && !hasUnsavedChanges)}
+              disabled={isEditingLocked || Boolean(existingSubmission && !hasUnsavedChanges)}
               onClick={handleSubmitPeriodAttendance}
               className={cn(
                 'h-11 rounded-full px-6 text-sm font-semibold whitespace-nowrap shrink-0 disabled:opacity-55',
@@ -1637,7 +1736,12 @@ export function ClassLeaderAttendanceCard({
                   : 'bg-[#0095F6] text-white hover:bg-[#0077CC]',
               )}
             >
-              {isPeriodLockedForUsthad ? (
+              {isLockedByUsthadForLeader ? (
+                <>
+                  <Lock className="mr-2 size-4" aria-hidden="true" />
+                  Locked by Usthad
+                </>
+              ) : isPeriodLockedForUsthad ? (
                 <>
                   <Lock className="mr-2 size-4" aria-hidden="true" />
                   {activePeriod.teacher} Only
@@ -1668,10 +1772,47 @@ export function ClassLeaderAttendanceCard({
     </div>
   )
 
+  const dayHolidayCard = dayHolidayStatus.isHoliday ? (
+    <div className="flex flex-col gap-3 rounded-2xl border border-amber-500/30 bg-card p-5">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/20 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+          <Coffee className="size-3.5" aria-hidden="true" />
+          {dayHolidayStatus.kind === 'friday'
+            ? 'Friday Weekly Holiday'
+            : dayHolidayStatus.kind === 'class-leave'
+              ? 'Class Leave Notice'
+              : 'Official Academy Leave'}
+        </span>
+        <span className="text-xs font-medium text-muted-foreground tabular-nums">
+          {dayHolidayStatus.dateFormatted}
+        </span>
+      </div>
+      <div className="space-y-1">
+        <h4 className="font-display text-base font-bold text-foreground sm:text-lg">
+          {dayHolidayStatus.title}
+        </h4>
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          {dayHolidayStatus.subtitle}
+        </p>
+      </div>
+      {dayHolidayStatus.scheduleLabel ? (
+        <p className="rounded-xl bg-amber-500/10 px-3 py-2 text-xs font-medium text-foreground">
+          Schedule: <span className="font-semibold">{dayHolidayStatus.scheduleLabel}</span>
+          {dayHolidayStatus.notice?.holidayMeta?.announcedBy
+            ? ` · ${dayHolidayStatus.notice.holidayMeta.announcedBy}`
+            : ''}
+        </p>
+      ) : null}
+      <p className="text-[11px] font-medium text-amber-800/90 dark:text-amber-300/90">
+        Attendance marking is closed for this day. Select another date above to view or mark attendance.
+      </p>
+    </div>
+  ) : null
+
   const contentBody = (
     <div className={cn('flex min-w-0 flex-col', inlineFocusedMode ? 'gap-3.5' : 'gap-4')}>
       {inlineFocusedMode ? (
-        activePeriodEditor
+        dayHolidayStatus.isHoliday ? dayHolidayCard : activePeriodEditor
       ) : (
         <>
           {/* Compact Date Picker & Leader Bar */}
@@ -1711,6 +1852,10 @@ export function ClassLeaderAttendanceCard({
             </div>
           </div>
 
+          {dayHolidayStatus.isHoliday ? (
+            dayHolidayCard
+          ) : (
+            <>
           {/* Instant confirmation banner shown when period auto-collapses after Save */}
           {justSubmittedMessage && expandedPeriodIndex === null && (
             <div className="flex items-center justify-between gap-2 rounded-2xl bg-emerald-500/12 px-3.5 py-2.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
@@ -1743,6 +1888,7 @@ export function ClassLeaderAttendanceCard({
               const isOwnedByRestrictedUsthad = restrictedUsthad
                 ? doesUsthadMatchTeacherName(restrictedUsthad, period.teacher)
                 : true
+              const isPeriodLockedByUsthad = !isStaffViewer && isSubmissionRecordedByStaff(sub)
 
               return (
                 <div key={period.index} className="min-w-0 flex flex-col">
@@ -1822,6 +1968,19 @@ export function ClassLeaderAttendanceCard({
                             Pending
                           </span>
                         )}
+                        {isPeriodLockedByUsthad && (
+                          <span
+                            className={cn(
+                              'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold',
+                              isExpanded
+                                ? 'bg-white/20 text-white'
+                                : 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+                            )}
+                          >
+                            <Lock className="size-2.5" aria-hidden="true" />
+                            Locked by Usthad
+                          </span>
+                        )}
                       </div>
 
                       <div
@@ -1870,6 +2029,8 @@ export function ClassLeaderAttendanceCard({
               )
             })}
           </div>
+            </>
+          )}
         </>
       )}
 
@@ -1930,18 +2091,29 @@ export function ClassLeaderAttendanceCard({
       title="Period Attendance"
       icon={UserCheck}
       action={
-        <div className="flex flex-wrap items-center gap-2">
-          {periodStatusCountsForDate.notHeld > 0 && (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-red-500/15 px-3 py-1 text-xs font-semibold text-red-600 dark:text-red-400 tabular-nums">
-              <Ban className="size-3.5" aria-hidden="true" />
-              {periodStatusCountsForDate.notHeld} Not Held
-            </span>
-          )}
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#0095F6]/15 px-3 py-1 text-xs font-semibold text-[#0077CC] dark:text-[#0095F6] tabular-nums">
-            <UserCheck className="size-3.5" aria-hidden="true" />
-            {periodStatusCountsForDate.totalSubmitted}/{teachingPeriodsCount} Periods
+        dayHolidayStatus.isHoliday ? (
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/18 px-3 py-1 text-xs font-semibold text-amber-800 dark:text-amber-300">
+            <Coffee className="size-3.5" aria-hidden="true" />
+            {dayHolidayStatus.kind === 'friday'
+              ? 'Friday Holiday'
+              : dayHolidayStatus.kind === 'class-leave'
+                ? 'Class Leave'
+                : 'Official Leave'}
           </span>
-        </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            {periodStatusCountsForDate.notHeld > 0 && (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-red-500/15 px-3 py-1 text-xs font-semibold text-red-600 dark:text-red-400 tabular-nums">
+                <Ban className="size-3.5" aria-hidden="true" />
+                {periodStatusCountsForDate.notHeld} Not Held
+              </span>
+            )}
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#0095F6]/15 px-3 py-1 text-xs font-semibold text-[#0077CC] dark:text-[#0095F6] tabular-nums">
+              <UserCheck className="size-3.5" aria-hidden="true" />
+              {periodStatusCountsForDate.totalSubmitted}/{teachingPeriodsCount} Periods
+            </span>
+          </div>
+        )
       }
     >
       {contentBody}

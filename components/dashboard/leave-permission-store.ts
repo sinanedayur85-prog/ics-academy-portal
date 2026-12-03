@@ -137,7 +137,31 @@ function normalizeDocData(
   }
 }
 
+function isBrowserOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false
+}
+
+function isOfflineOrTransientFirestoreError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code ?? '').toLowerCase()
+      : ''
+  const msg = (error instanceof Error ? error.message : String(error)).toLowerCase()
+  return (
+    code === 'unavailable' ||
+    code === 'failed-precondition' ||
+    code === 'deadline-exceeded' ||
+    code === 'aborted' ||
+    msg.includes('client is offline') ||
+    msg.includes('offline') ||
+    msg.includes('unavailable') ||
+    msg.includes('network') ||
+    msg.includes('failed to fetch')
+  )
+}
+
 async function persistPermissionToFirestore(perm: StudentLeavePermission): Promise<void> {
+  if (isBrowserOffline()) return
   const docRef = doc(db, COLLECTION_NAME, perm.studentId)
   const path = `${COLLECTION_NAME}/${perm.studentId}`
   try {
@@ -169,10 +193,16 @@ async function persistPermissionToFirestore(perm: StudentLeavePermission): Promi
       })
     }
   } catch (error) {
-    try {
-      handleFirestoreError(error, OperationType.WRITE, path)
-    } catch {
-      // Logged safely; local state already updated optimistically
+    if (isOfflineOrTransientFirestoreError(error)) {
+      return
+    }
+    const msg = error instanceof Error ? error.message : String(error)
+    if (msg.includes('permission') || msg.includes('insufficient')) {
+      try {
+        handleFirestoreError(error, OperationType.WRITE, path)
+      } catch {
+        // Logged safely; local state already updated optimistically
+      }
     }
   }
 }

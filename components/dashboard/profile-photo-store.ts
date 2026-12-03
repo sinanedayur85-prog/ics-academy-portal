@@ -100,10 +100,36 @@ function applyRecordsToApp(records: Record<string, SyncedProfilePhotoRecord>): v
   }
 }
 
-async function persistPhotoDocToFirestore(record: SyncedProfilePhotoRecord): Promise<void> {
+function isBrowserOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false
+}
+
+function isOfflineOrTransientFirestoreError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code ?? '').toLowerCase()
+      : ''
+  const msg = (error instanceof Error ? error.message : String(error)).toLowerCase()
+  return (
+    code === 'unavailable' ||
+    code === 'failed-precondition' ||
+    code === 'deadline-exceeded' ||
+    code === 'aborted' ||
+    msg.includes('client is offline') ||
+    msg.includes('offline') ||
+    msg.includes('unavailable') ||
+    msg.includes('network') ||
+    msg.includes('failed to fetch')
+  )
+}
+
+async function persistPhotoDocToFirestore(record: SyncedProfilePhotoRecord): Promise<boolean> {
   const canonicalId = getCanonicalProfilePhotoActorId(record.actorId)
   if (!isValidPortalActorId(canonicalId) || !isValidAvatarUrl(record.avatarUrl)) {
-    return
+    return false
+  }
+  if (isBrowserOffline()) {
+    return false
   }
   const docRef = doc(db, COLLECTION_NAME, canonicalId)
   const path = `${COLLECTION_NAME}/${canonicalId}`
@@ -132,20 +158,27 @@ async function persistPhotoDocToFirestore(record: SyncedProfilePhotoRecord): Pro
         updatedAtMs: safeUpdatedAtMs,
       })
     }
+    return true
   } catch (error) {
-    try {
-      handleFirestoreError(error, OperationType.WRITE, path)
-    } catch {
-      // Logged with structured FirestoreErrorInfo
+    if (isOfflineOrTransientFirestoreError(error)) {
+      return false
     }
-    throw error
+    const msg = error instanceof Error ? error.message : String(error)
+    if (msg.includes('permission') || msg.includes('insufficient')) {
+      try {
+        handleFirestoreError(error, OperationType.WRITE, path)
+      } catch {
+        // Logged with structured FirestoreErrorInfo
+      }
+    }
+    return false
   }
 }
 
 async function migrateExistingLocalPhotosToFirestore(
   remoteRecords: Record<string, SyncedProfilePhotoRecord>,
 ): Promise<void> {
-  if (hasMigratedLocalPhotos || typeof window === 'undefined') return
+  if (hasMigratedLocalPhotos || typeof window === 'undefined' || isBrowserOffline()) return
   hasMigratedLocalPhotos = true
 
   const config = loadAcademyAdminConfig()
@@ -185,10 +218,14 @@ async function migrateExistingLocalPhotosToFirestore(
   }
 
   for (const rec of toUpload) {
-    try {
-      await persistPhotoDocToFirestore(rec)
-    } catch {
-      // Ignore individual migration error; user can re-upload anytime
+    if (isBrowserOffline()) {
+      hasMigratedLocalPhotos = false
+      break
+    }
+    const ok = await persistPhotoDocToFirestore(rec)
+    if (!ok) {
+      hasMigratedLocalPhotos = false
+      break
     }
   }
 }
@@ -228,10 +265,7 @@ export async function saveProfilePhotoToFirestore(input: {
 
   // 2. Persist to Firestore so EVERY student, Usthad, and Principal sees it immediately in Chats & dashboards
   try {
-    await persistPhotoDocToFirestore(record)
-    return true
-  } catch {
-    return false
+    return await persistPhotoDocToFirestore(record)
   } finally {
     const latest = inFlightOptimisticUpdates.get(canonicalId)
     if (latest && latest.updatedAtMs === record.updatedAtMs) {
@@ -241,7 +275,7 @@ export async function saveProfilePhotoToFirestore(input: {
 }
 
 async function fetchProfilePhotosFromFirestore(force = false): Promise<void> {
-  if (typeof window === 'undefined') return
+  if (typeof window === 'undefined' || isBrowserOffline()) return
   if (!force) {
     try {
       const lastSync = Number(window.localStorage.getItem(LAST_SYNC_MS_KEY) || '0')

@@ -31,8 +31,10 @@ import { ThemeSelect } from '@/components/ui/theme-select'
 import {
   ABSENT_REASONS,
   ATTENDANCE_LEAVE_REASONS,
+  LEAVE_RECORDS_UPDATED_EVENT,
   OFFICIAL_LAUNCH_TIMESTAMP_MS,
   ensureCleanLaunchStorage,
+  ensureStudentLeavesRtdbSync,
   getActiveAcademyClosure,
   getAvailableYears,
   getEffectiveStudentAttendance,
@@ -41,6 +43,7 @@ import {
   loadCustomNotices,
   loadPeriodAttendanceSubmissions,
   publishCampusNotification,
+  saveStudentLeaveRecordsLocalAndSync,
   type AttendanceOverrideMap,
   type Notice,
   type PeriodAttendanceSubmission,
@@ -282,29 +285,31 @@ export function LeaveRegister({
   }, [])
 
   useEffect(() => {
-    try {
-      ensureCleanLaunchStorage()
-      const saved = window.localStorage.getItem(storageKey)
-      if (saved) {
-        const parsed = JSON.parse(saved) as SavedLeaveEntry[]
-        if (Array.isArray(parsed)) {
-          setLocalEntries(parsed)
+    ensureStudentLeavesRtdbSync()
+    const syncLocalLeaves = () => {
+      try {
+        ensureCleanLaunchStorage()
+        const saved = window.localStorage.getItem(storageKey)
+        if (saved) {
+          const parsed = JSON.parse(saved) as SavedLeaveEntry[]
+          if (Array.isArray(parsed)) {
+            setLocalEntries(parsed)
+            return
+          }
         }
-      } else {
         setLocalEntries([])
+      } catch {
+        // Ignore storage read errors
       }
-    } catch {
-      // Ignore storage read errors
+    }
+    syncLocalLeaves()
+    window.addEventListener(LEAVE_RECORDS_UPDATED_EVENT, syncLocalLeaves)
+    window.addEventListener('storage', syncLocalLeaves)
+    return () => {
+      window.removeEventListener(LEAVE_RECORDS_UPDATED_EVENT, syncLocalLeaves)
+      window.removeEventListener('storage', syncLocalLeaves)
     }
   }, [storageKey])
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(storageKey, JSON.stringify(localEntries))
-    } catch {
-      // Ignore storage write errors
-    }
-  }, [localEntries, storageKey])
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
@@ -377,7 +382,11 @@ export function LeaveRegister({
       syncedToCloud: Boolean(firebaseUser),
     }
 
-    setLocalEntries((prev) => [nextItem, ...prev])
+    setLocalEntries((prev) => {
+      const updated = [nextItem, ...prev]
+      saveStudentLeaveRecordsLocalAndSync(student.id, updated)
+      return updated
+    })
 
     publishCampusNotification({
       type: 'leave',
@@ -816,8 +825,8 @@ export function LeaveRegister({
                 </div>
                 <p className="text-xs leading-relaxed text-muted-foreground">
                   {permission.status === 'requested'
-                    ? 'Request sent to your Class Usthad and Principal. Registration will unlock once approved.'
-                    : 'Meet or call your Class Usthad or Principal before registering leave or return.'}
+                    ? 'Request sent to your Class Usthad, Staff Secretary, Swadr & Principal. Registration will unlock as soon as approved.'
+                    : 'Ask your Usthad first, then send a request. Once your Class Usthad, Staff Secretary, Swadr, or Principal allows it, you can register Leave or Return immediately.'}
                 </p>
               </div>
             </div>
@@ -1410,21 +1419,7 @@ function LeaveApplicationForm({
   }, [isManualDateTime])
 
   const selectedDateString = `${departureDate.day} ${departureDate.month} ${departureDate.year}`
-  const selectedDayStartMs = parseDateOnlyToDayStartMs(selectedDateString, Date.now())
-
-  const lastLeaveDayStartMs = latestApplicationEntry
-    ? parseDateOnlyToDayStartMs(latestApplicationEntry.dateString, latestApplicationEntry.createdAtMs)
-    : null
-
-  const nextAllowedDayStartMs =
-    lastLeaveDayStartMs !== null ? getNextCalendarDayStartMs(lastLeaveDayStartMs) : null
-  const nextAllowedDateFormatted =
-    nextAllowedDayStartMs !== null ? formatTimestampToParts(nextAllowedDayStartMs).dateString : null
-
-  const isSameOrEarlierDay =
-    nextAllowedDayStartMs !== null && selectedDayStartMs < nextAllowedDayStartMs
-
-  const isLeaveBlocked = !isReRegister && (isOnLeave || isSameOrEarlierDay)
+  const isLeaveBlocked = !isReRegister && isOnLeave
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -1458,17 +1453,13 @@ function LeaveApplicationForm({
           <AlertCircle className="mt-0.5 size-4 shrink-0 text-red-500 dark:text-red-400" aria-hidden="true" />
           <div className="space-y-1">
             <p className="font-semibold text-red-800 dark:text-red-200">
-              {isOnLeave
-                ? 'Currently On Leave — Next Leave Registration Locked'
-                : 'One Leave Registration Per Day Limit'}
+              Currently On Leave — Register Return First
             </p>
             <p>
-              Last leave registered for{' '}
+              Active leave registered for{' '}
               <span className="font-semibold">{latestApplicationEntry.dateString}</span> at{' '}
-              <span className="font-semibold">{latestApplicationEntry.timeString}</span>. A student can
-              register leave only once per day; the next leave registration is permitted only from the
-              next day (<span className="font-semibold">{nextAllowedDateFormatted}</span>)
-              {isOnLeave ? ' after registering your return to the academy.' : '.'}
+              <span className="font-semibold">{latestApplicationEntry.timeString}</span>. Register your
+              return to the academy before submitting a new leave.
             </p>
           </div>
         </div>
@@ -1626,18 +1617,11 @@ function ReturnRegistryForm({
       )
     : null
 
-  const minReturnMs = departureMs !== null ? departureMs + MIN_RETURN_DELAY_MS : null
-  const minReturnFormatted = minReturnMs !== null ? formatTimestampToParts(minReturnMs) : null
+  const isReturnAfterDeparture =
+    activeLeaveEntry !== null &&
+    (departureMs === null || selectedReturnMs >= departureMs - 60_000)
 
-  const isTwelveHoursMet =
-    activeLeaveEntry !== null && minReturnMs !== null && selectedReturnMs >= minReturnMs
-
-  const remainingHours =
-    minReturnMs !== null && selectedReturnMs < minReturnMs
-      ? Math.max(1, Math.ceil((minReturnMs - selectedReturnMs) / (1000 * 60 * 60)))
-      : 0
-
-  const canSubmitReturn = isReRegister || (Boolean(activeLeaveEntry) && isTwelveHoursMet)
+  const canSubmitReturn = isReRegister || (Boolean(activeLeaveEntry) && isReturnAfterDeparture)
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -1679,7 +1663,7 @@ function ReturnRegistryForm({
           role="status"
           className={cn(
             'flex items-start gap-3 rounded-2xl p-3.5 text-xs leading-relaxed',
-            isTwelveHoursMet
+            isReturnAfterDeparture
               ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-400'
               : 'bg-amber-500/12 text-amber-800 dark:text-amber-300',
           )}
@@ -1687,20 +1671,16 @@ function ReturnRegistryForm({
           <Clock className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
           <div className="space-y-1">
             <p className="font-semibold">
-              {isTwelveHoursMet
-                ? '12-Hour Minimum Leave Period Completed — Eligible to Return'
-                : `Minimum 1 Day (12 Hours) Required Before Return (${remainingHours}h remaining)`}
+              {isReturnAfterDeparture
+                ? 'Ready to Register Campus Return'
+                : 'Return Time Must Be After Departure Time'}
             </p>
             <p className="text-muted-foreground">
               Leave started on{' '}
               <span className="font-semibold text-foreground">
                 {activeLeaveEntry.dateString} at {activeLeaveEntry.timeString}
               </span>
-              . Return can only be registered from{' '}
-              <span className="font-semibold text-foreground">
-                {minReturnFormatted?.dateString} at {minReturnFormatted?.timeString}
-              </span>{' '}
-              onwards (minimum 12 hours after departure).
+              . Select your return date and time to mark yourself back at the academy.
             </p>
           </div>
         </div>

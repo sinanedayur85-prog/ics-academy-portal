@@ -88,6 +88,7 @@ import {
   CLASS_LEADERS,
   CLASS_USTHADS,
   HIGH_SCHOOL_CLASS_NAMES,
+  LEAVE_RECORDS_UPDATED_EVENT,
   NOT_HELD_REASONS,
   OFFICIAL_CLASS_USTHADS,
   SHAIKHUNA_HAMZA_USTHAD,
@@ -97,6 +98,7 @@ import {
   assignClassUsthadByPrincipal,
   compareAcademyClassOrder,
   ensureCleanLaunchStorage,
+  ensureStudentLeavesRtdbSync,
   formatTargetClassesBadge,
   getActiveAcademyClosure,
   getActiveSemester,
@@ -126,6 +128,7 @@ import {
   saveClassTimetableByPrincipal,
   saveCustomNotices,
   savePeriodAttendanceSubmissions,
+  saveStudentLeaveRecordsLocalAndSync,
   saveUsthadProfileByPrincipal,
   sanitizeTimetableTeacher,
   setActiveSemesterByPrincipal,
@@ -234,10 +237,7 @@ function saveStudentLeaveEntriesToStorage(studentId: string, entries: SavedLeave
   if (typeof window === 'undefined') return
   try {
     ensureCleanLaunchStorage()
-    window.localStorage.setItem(
-      `ics_leave_records_v2_${sanitizeId(studentId)}`,
-      JSON.stringify(entries.slice(0, 50)),
-    )
+    saveStudentLeaveRecordsLocalAndSync(studentId, entries.slice(0, 50))
   } catch {
     // Ignore storage quota errors
   }
@@ -579,18 +579,21 @@ export function PrincipalDashboard() {
   }, [])
 
   useEffect(() => {
+    ensureStudentLeavesRtdbSync()
     refreshAllCampusData()
     syncExistingLocalCampusDataToFirestore()
     window.addEventListener('ics-period-attendance-updated', refreshAllCampusData)
     window.addEventListener('ics-attendance-updated', refreshAllCampusData)
     window.addEventListener('ics-notices-updated', refreshAllCampusData)
     window.addEventListener('ics-academy-config-updated', refreshAllCampusData)
+    window.addEventListener(LEAVE_RECORDS_UPDATED_EVENT, refreshAllCampusData)
     window.addEventListener('storage', refreshAllCampusData)
     return () => {
       window.removeEventListener('ics-period-attendance-updated', refreshAllCampusData)
       window.removeEventListener('ics-attendance-updated', refreshAllCampusData)
       window.removeEventListener('ics-notices-updated', refreshAllCampusData)
       window.removeEventListener('ics-academy-config-updated', refreshAllCampusData)
+      window.removeEventListener(LEAVE_RECORDS_UPDATED_EVENT, refreshAllCampusData)
       window.removeEventListener('storage', refreshAllCampusData)
     }
   }, [refreshAllCampusData])
@@ -5075,6 +5078,7 @@ export function PrincipalDashboard() {
                         <option value="monthly-second-saturday">
                           Monthly 2nd Saturday Leave
                         </option>
+                        <option value="class-leave">Class Leave Notice</option>
                         <option value="festival-holiday">Festival / Special Holiday</option>
                         <option value="custom-holiday">Custom Official Holiday</option>
                       </ThemeSelect>
