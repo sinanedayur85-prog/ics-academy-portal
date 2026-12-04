@@ -6788,7 +6788,7 @@ export function loadActiveOnLeaveUsthads(
 
 export function resolveUsthadProfileByTeacherName(
   teacherName: string,
-): ClassUsthadProfile | undefined {
+): ClassUsthad | undefined {
   const clean = teacherName.trim()
   if (!clean) return undefined
   const byId = OFFICIAL_CLASS_USTHADS.find(
@@ -6797,11 +6797,11 @@ export function resolveUsthadProfileByTeacherName(
       u.staffId.toLowerCase() === clean.toLowerCase(),
   )
   if (byId) return byId
-  return OFFICIAL_CLASS_USTHADS.find((u) => doesPeriodTeacherMatchUsthad(clean, u))
+  return OFFICIAL_CLASS_USTHADS.find((u) => doesUsthadMatchTeacherName(u, clean))
 }
 
 export function getUsthadActiveLeaveForDate(
-  usthadOrName: ClassUsthadProfile | string | null | undefined,
+  usthadOrName: ClassUsthad | string | null | undefined,
   targetDateIso?: string,
 ): ActiveUsthadLeaveInfo | null {
   if (!usthadOrName) return null
@@ -6824,7 +6824,7 @@ export function getUsthadActiveLeaveForDate(
 }
 
 export function getUsthadWeekendExemptionStatus(
-  usthad: Pick<ClassUsthadProfile, 'id' | 'isPrincipalRole'>,
+  usthad: Pick<ClassUsthad, 'id' | 'isPrincipalRole'>,
   nowInput?: Date,
 ): {
   isPrincipal: boolean

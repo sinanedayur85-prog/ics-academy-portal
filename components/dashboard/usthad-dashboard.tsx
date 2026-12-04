@@ -171,6 +171,7 @@ import {
   exportUsthadPersonalTimetablePdf,
 } from '@/components/dashboard/timetable-pdf'
 import { ThemeToggle } from '@/components/theme-toggle'
+import { UsthadAlarmSettingsButton } from '@/components/usthad-class-alarm'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -1661,6 +1662,11 @@ export function UsthadDashboard() {
             <AppUpdateButton />
             <CampusNotificationBell
               classNameFilter={usthad.className}
+              className="text-foreground/85 hover:text-foreground dark:text-white/90 dark:hover:text-white"
+            />
+            <UsthadAlarmSettingsButton
+              usthadId={usthad.id}
+              usthadName={usthad.name}
               className="text-foreground/85 hover:text-foreground dark:text-white/90 dark:hover:text-white"
             />
             <ThemeToggle className="text-foreground/85 hover:text-foreground dark:text-white/90 dark:hover:text-white" />

@@ -2,24 +2,37 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { AlarmClock, BellOff, ClipboardCheck, Clock } from 'lucide-react'
+import {
+  AlarmClock,
+  BellOff,
+  Check,
+  ClipboardCheck,
+  Clock,
+  Settings,
+  Volume2,
+  X,
+} from 'lucide-react'
 import {
   ACADEMY_MANAGER,
   ACADEMY_PRINCIPAL,
   CLASS_USTHADS,
   CURRENT_SEMESTER,
   OFFICIAL_CLASS_USTHADS,
+  USTHAD_LEAVE_RECORDS_UPDATED_EVENT,
   getActiveAcademyClosure,
   getCanonicalUsthadId,
   getCurrentSessionIdentity,
   getNoticeTargetClasses,
+  getUsthadActiveLeaveForDate,
   getUsthadEffectivePeriodsForDate,
   loadCustomNotices,
+  loadPeriodAttendanceSubmissions,
   parseOfficialHolidayWindow,
   parseTimetableStartMinutes,
   type ClassUsthad,
   type UsthadEffectivePeriodSlot,
 } from '@/components/dashboard/data'
+import { fetchTtsSpeechAudio } from '@/lib/ai-chat-client'
 import {
   dispatchNotificationNavigation,
   setPendingClassAttendanceTarget,
@@ -32,11 +45,93 @@ import {
 } from '@/lib/web-push-client'
 import { cn } from '@/lib/utils'
 
-const ALARM_DURATION_SECONDS = 30
+const DEFAULT_ALARM_DURATION_SECONDS = 30
 const ALARM_FIRED_STORAGE_KEY = 'ics_usthad_alarm_fired_v1'
+const ALARM_SETTINGS_STORAGE_KEY = 'ics_usthad_alarm_settings_v1'
+export const USTHAD_ALARM_SETTINGS_EVENT = 'ics-usthad-alarm-settings-updated'
 const ALARM_GRACE_WINDOW_SECONDS = 45
+const TEN_MIN_VOICE_GRACE_SECONDS = 120
+
+export type UsthadAlarmRingtone = 'chime' | 'classic' | 'gentle'
+
+export interface UsthadAlarmSettings {
+  classAlarmEnabled: boolean
+  tenMinOrbitVoiceEnabled: boolean
+  fivePmArabicCheckEnabled: boolean
+  soundEnabled: boolean
+  vibrationEnabled: boolean
+  ringtone: UsthadAlarmRingtone
+  durationSeconds: 15 | 30 | 45
+}
+
+export const DEFAULT_USTHAD_ALARM_SETTINGS: UsthadAlarmSettings = {
+  classAlarmEnabled: true,
+  tenMinOrbitVoiceEnabled: true,
+  fivePmArabicCheckEnabled: true,
+  soundEnabled: true,
+  vibrationEnabled: true,
+  ringtone: 'chime',
+  durationSeconds: 30,
+}
+
+export function loadUsthadAlarmSettings(usthadId?: string): UsthadAlarmSettings {
+  if (typeof window === 'undefined') return { ...DEFAULT_USTHAD_ALARM_SETTINGS }
+  try {
+    const raw = window.localStorage.getItem(ALARM_SETTINGS_STORAGE_KEY)
+    if (!raw) return { ...DEFAULT_USTHAD_ALARM_SETTINGS }
+    const parsed = JSON.parse(raw) as Record<string, Partial<UsthadAlarmSettings>>
+    const key = usthadId ? getCanonicalUsthadId(usthadId) : '__default__'
+    const saved = parsed[key] ?? parsed.__default__
+    if (!saved || typeof saved !== 'object') return { ...DEFAULT_USTHAD_ALARM_SETTINGS }
+    const dur =
+      saved.durationSeconds === 15 || saved.durationSeconds === 45
+        ? saved.durationSeconds
+        : 30
+    const tone: UsthadAlarmRingtone =
+      saved.ringtone === 'classic' || saved.ringtone === 'gentle' ? saved.ringtone : 'chime'
+    return {
+      classAlarmEnabled:
+        typeof saved.classAlarmEnabled === 'boolean' ? saved.classAlarmEnabled : true,
+      tenMinOrbitVoiceEnabled:
+        typeof saved.tenMinOrbitVoiceEnabled === 'boolean'
+          ? saved.tenMinOrbitVoiceEnabled
+          : true,
+      fivePmArabicCheckEnabled:
+        typeof saved.fivePmArabicCheckEnabled === 'boolean'
+          ? saved.fivePmArabicCheckEnabled
+          : true,
+      soundEnabled: typeof saved.soundEnabled === 'boolean' ? saved.soundEnabled : true,
+      vibrationEnabled:
+        typeof saved.vibrationEnabled === 'boolean' ? saved.vibrationEnabled : true,
+      ringtone: tone,
+      durationSeconds: dur,
+    }
+  } catch {
+    return { ...DEFAULT_USTHAD_ALARM_SETTINGS }
+  }
+}
+
+export function saveUsthadAlarmSettings(
+  usthadId: string,
+  next: UsthadAlarmSettings,
+): UsthadAlarmSettings {
+  if (typeof window === 'undefined') return next
+  try {
+    const raw = window.localStorage.getItem(ALARM_SETTINGS_STORAGE_KEY)
+    const parsed: Record<string, UsthadAlarmSettings> = raw ? JSON.parse(raw) : {}
+    const key = getCanonicalUsthadId(usthadId)
+    parsed[key] = next
+    parsed.__default__ = next
+    window.localStorage.setItem(ALARM_SETTINGS_STORAGE_KEY, JSON.stringify(parsed))
+    window.dispatchEvent(new CustomEvent(USTHAD_ALARM_SETTINGS_EVENT, { detail: { key, next } }))
+  } catch {
+    // Ignore storage quota errors
+  }
+  return next
+}
 
 interface ActiveClassAlarm {
+  kind: 'class-start' | 'five-pm-arabic'
   slotKey: string
   usthadId: string
   usthadStaffId: string
@@ -46,6 +141,18 @@ interface ActiveClassAlarm {
   timeRange: string
   classes: UsthadEffectivePeriodSlot[]
   startedAtMs: number
+  durationSeconds: number
+}
+
+interface ActiveTenMinArabicNotice {
+  slotKey: string
+  usthadId: string
+  usthadStaffId: string
+  usthadName: string
+  roleHint: 'usthad' | 'principal'
+  slot: UsthadEffectivePeriodSlot
+  arabicMessage: string
+  isSpeaking: boolean
 }
 
 function getLocalDateKey(d: Date): string {
@@ -69,7 +176,6 @@ function parseExactPeriodStartMinutes(timeRange: string): number {
   const endMerMatch = endPart.match(/(am|pm)/i)
   const endMer = endMerMatch ? endMerMatch[1].toLowerCase() : ''
   if (endMer === 'pm' && hour >= 1 && hour <= 11) {
-    // Handle ranges like "1:15 – 2:00 pm" vs "11:15 – 12:00 pm"
     const endHourMatch = endPart.match(/^(\d{1,2}):/)
     const endHour = endHourMatch ? Number.parseInt(endHourMatch[1], 10) : 0
     if (!(hour >= 10 && endHour === 12)) {
@@ -87,7 +193,6 @@ function resolveEligibleUsthadForCurrentDevice(): {
 } | null {
   const session = getCurrentSessionIdentity()
   if (!session.hasDeviceIdentity || !session.actorId) return null
-  // Strictly Usthads & Principal (who teaches classes) — never Students, Class Leaders, or non-teaching Institution Manager
   if (session.role !== 'usthad' && session.role !== 'principal') return null
   if (session.actorId === ACADEMY_MANAGER.id) return null
 
@@ -159,7 +264,7 @@ function markFiredKeyForDate(dateKey: string, slotKey: string): void {
     keys.add(slotKey)
     window.localStorage.setItem(
       ALARM_FIRED_STORAGE_KEY,
-      JSON.stringify({ dateKey, keys: Array.from(keys).slice(-40) }),
+      JSON.stringify({ dateKey, keys: Array.from(keys).slice(-60) }),
     )
   } catch {
     // Ignore storage quota errors
@@ -188,22 +293,38 @@ function getOrCreateAudioContext(): AudioContext | null {
   }
 }
 
-function playSingleAcademyBellBurst(ctx: AudioContext): void {
+export function playSingleAcademyBellBurst(
+  ctx: AudioContext,
+  ringtone: UsthadAlarmRingtone = 'chime',
+): void {
   try {
     const now = ctx.currentTime
-    // Crisp, pleasant 3-note academy chime cadence (C6 -> E6 -> G6) with soft bell overtone
-    const notes = [
-      { freq: 1046.5, start: 0, dur: 0.34, gain: 0.24 },
-      { freq: 1318.51, start: 0.22, dur: 0.36, gain: 0.24 },
-      { freq: 1567.98, start: 0.44, dur: 0.52, gain: 0.26 },
-    ]
+    const notes =
+      ringtone === 'classic'
+        ? [
+            { freq: 880, start: 0, dur: 0.22, gain: 0.28 },
+            { freq: 1174.66, start: 0.24, dur: 0.22, gain: 0.28 },
+            { freq: 880, start: 0.5, dur: 0.22, gain: 0.28 },
+            { freq: 1174.66, start: 0.74, dur: 0.34, gain: 0.28 },
+          ]
+        : ringtone === 'gentle'
+          ? [
+              { freq: 523.25, start: 0, dur: 0.48, gain: 0.18 },
+              { freq: 659.25, start: 0.32, dur: 0.55, gain: 0.18 },
+            ]
+          : [
+              { freq: 1046.5, start: 0, dur: 0.34, gain: 0.24 },
+              { freq: 1318.51, start: 0.22, dur: 0.36, gain: 0.24 },
+              { freq: 1567.98, start: 0.44, dur: 0.52, gain: 0.26 },
+            ]
+
     for (const note of notes) {
       const osc = ctx.createOscillator()
       const harmonic = ctx.createOscillator()
       const gainNode = ctx.createGain()
       const harmonicGain = ctx.createGain()
 
-      osc.type = 'sine'
+      osc.type = ringtone === 'classic' ? 'triangle' : 'sine'
       osc.frequency.setValueAtTime(note.freq, now + note.start)
       harmonic.type = 'triangle'
       harmonic.frequency.setValueAtTime(note.freq * 2, now + note.start)
@@ -231,20 +352,503 @@ function playSingleAcademyBellBurst(ctx: AudioContext): void {
   }
 }
 
+function base64ToUint8Array(base64: string): Uint8Array {
+  const binaryString = window.atob(base64)
+  const len = binaryString.length
+  const bytes = new Uint8Array(len)
+  for (let i = 0; i < len; i += 1) {
+    bytes[i] = binaryString.charCodeAt(i)
+  }
+  return bytes
+}
+
+export function buildArabicTenMinAttendancePhrase(slot: Pick<UsthadEffectivePeriodSlot, 'subject' | 'className'>): string {
+  const cleanSubject = String(slot.subject || '').trim()
+  const label = cleanSubject || `الصف ${slot.className}`
+  return `يا مدرس، يرجى تسجيل حضور طلاب فصل ${label} اليوم.`
+}
+
+async function speakArabicOrbitVoice(
+  text: string,
+  activeAudioRef: { current: HTMLAudioElement | null },
+  onDone?: () => void,
+): Promise<void> {
+  if (typeof window === 'undefined') {
+    onDone?.()
+    return
+  }
+
+  try {
+    if (activeAudioRef.current) {
+      activeAudioRef.current.pause()
+      activeAudioRef.current = null
+    }
+  } catch {
+    // Ignore pause errors
+  }
+
+  try {
+    const ttsData = await fetchTtsSpeechAudio({
+      text,
+      language: 'ar',
+      voiceName: 'Orbit',
+    })
+    if (ttsData?.audioBase64) {
+      const bytes = base64ToUint8Array(ttsData.audioBase64)
+      const blob = new Blob([bytes.buffer as ArrayBuffer], {
+        type: ttsData.mimeType || 'audio/mpeg',
+      })
+      const blobUrl = URL.createObjectURL(blob)
+      const audio = new Audio()
+      audio.setAttribute('playsinline', 'true')
+      audio.volume = 1
+      audio.src = blobUrl
+      activeAudioRef.current = audio
+
+      const cleanup = () => {
+        URL.revokeObjectURL(blobUrl)
+        if (activeAudioRef.current === audio) {
+          activeAudioRef.current = null
+        }
+        onDone?.()
+      }
+      audio.onended = cleanup
+      audio.onerror = cleanup
+      await audio.play()
+      return
+    }
+  } catch {
+    // Fall through to browser speechSynthesis
+  }
+
+  try {
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel()
+      const utterance = new SpeechSynthesisUtterance(text)
+      utterance.lang = 'ar-SA'
+      utterance.rate = 0.95
+      const voices = window.speechSynthesis.getVoices()
+      const arVoice = voices.find((v) => v.lang.toLowerCase().startsWith('ar'))
+      if (arVoice) utterance.voice = arVoice
+      utterance.onend = () => onDone?.()
+      utterance.onerror = () => onDone?.()
+      window.speechSynthesis.speak(utterance)
+      return
+    }
+  } catch {
+    // Ignore speech synthesis fallback errors
+  }
+  onDone?.()
+}
+
+async function dispatchFivePmSwNotification(params: {
+  title: string
+  body: string
+  hrefYes: string
+  hrefNo: string
+  tag: string
+}): Promise<void> {
+  if (typeof window === 'undefined' || !('Notification' in window)) return
+  if (Notification.permission !== 'granted') return
+  try {
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.ready
+      if (reg && typeof reg.showNotification === 'function') {
+        await reg.showNotification(params.title, {
+          body: params.body,
+          icon: '/icons/icon-192.png',
+          badge: '/images/ics-mark-transparent.png',
+          tag: params.tag,
+          requireInteraction: true,
+          dir: 'rtl',
+          lang: 'ar',
+          actions: [
+            { action: 'yes', title: 'نعم' },
+            { action: 'no', title: 'لا' },
+          ],
+          data: {
+            href: params.hrefYes,
+            hrefYes: params.hrefYes,
+            hrefNo: params.hrefNo,
+            type: 'five-pm-check',
+          },
+        } as NotificationOptions)
+        return
+      }
+    }
+  } catch {
+    // Fall back to standard notification helper
+  }
+  triggerSystemNotification(params.title, params.body, params.hrefYes)
+}
+
+function navigateToUsthadPeriodAttendance(params: {
+  slot: UsthadEffectivePeriodSlot
+  timeRange: string
+  usthadId: string
+  usthadStaffId: string
+  roleHint: 'usthad' | 'principal'
+  action: 'mark' | 'not_held'
+}) {
+  const { slot, timeRange, usthadId, usthadStaffId, roleHint, action } = params
+  setPendingClassAttendanceTarget({
+    className: slot.className,
+    periodIndex: slot.periodIndex,
+    subject: slot.subject,
+    timeRange,
+    usthadStaffId,
+    roleHint,
+    attendanceAction: action,
+  })
+
+  const isAuthenticated = window.localStorage.getItem('isAuthenticated') === 'true'
+  const currentAuthRole = window.localStorage.getItem('authRole') || ''
+  const targetHref = `#usthad-attendance?class=${encodeURIComponent(slot.className)}&period=${slot.periodIndex}&action=${action}`
+
+  if (isAuthenticated) {
+    if (currentAuthRole === 'principal') {
+      window.dispatchEvent(
+        new CustomEvent('ics-switch-role', {
+          detail: { role: 'usthad', usthadId },
+        }),
+      )
+      window.setTimeout(() => {
+        dispatchNotificationNavigation(targetHref)
+      }, 220)
+    } else {
+      dispatchNotificationNavigation(targetHref)
+    }
+    return
+  }
+
+  window.dispatchEvent(
+    new CustomEvent('ics-open-usthad-login-for-attendance', {
+      detail: {
+        className: slot.className,
+        periodIndex: slot.periodIndex,
+        subject: slot.subject,
+        timeRange,
+        usthadStaffId,
+        roleHint,
+        attendanceAction: action,
+      },
+    }),
+  )
+}
+
+export function UsthadAlarmSettingsButton({
+  usthadId,
+  usthadName,
+  className,
+}: {
+  usthadId: string
+  usthadName?: string
+  className?: string
+}) {
+  const [open, setOpen] = useState(false)
+  const [settings, setSettings] = useState<UsthadAlarmSettings>(() =>
+    loadUsthadAlarmSettings(usthadId),
+  )
+
+  useEffect(() => {
+    setSettings(loadUsthadAlarmSettings(usthadId))
+  }, [usthadId, open])
+
+  const updateSetting = <K extends keyof UsthadAlarmSettings>(
+    key: K,
+    value: UsthadAlarmSettings[K],
+  ) => {
+    setSettings((prev) => {
+      const next = { ...prev, [key]: value }
+      saveUsthadAlarmSettings(usthadId, next)
+      return next
+    })
+  }
+
+  const handleTestAlarmSound = () => {
+    const ctx = getOrCreateAudioContext()
+    if (ctx && settings.soundEnabled) {
+      playSingleAcademyBellBurst(ctx, settings.ringtone)
+    }
+    if (settings.vibrationEnabled) {
+      try {
+        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+          navigator.vibrate([320, 150, 320])
+        }
+      } catch {
+        // Ignore vibrate errors
+      }
+    }
+  }
+
+  const handlePreviewFivePm = () => {
+    setOpen(false)
+    window.dispatchEvent(
+      new CustomEvent('ics-preview-five-pm-arabic', {
+        detail: { usthadId },
+      }),
+    )
+  }
+
+  const handlePreviewTenMinVoice = () => {
+    setOpen(false)
+    window.dispatchEvent(
+      new CustomEvent('ics-preview-ten-min-orbit-voice', {
+        detail: { usthadId },
+      }),
+    )
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        aria-label="Alarm & Notification Settings"
+        title="Alarm & Notification Settings"
+        className={cn(
+          'inline-flex size-9 items-center justify-center rounded-full transition-colors hover:bg-muted/70 active:scale-95',
+          className,
+        )}
+      >
+        <Settings className="size-[18px]" aria-hidden="true" />
+      </button>
+
+      {open &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="usthad-alarm-settings-title"
+            className="fixed inset-0 z-[190] flex items-end justify-center bg-slate-950/70 p-3 backdrop-blur-sm sm:items-center sm:p-4"
+            onClick={() => setOpen(false)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="flex max-h-[88vh] w-full max-w-md flex-col overflow-hidden rounded-[26px] border border-border/70 bg-card text-foreground shadow-2xl"
+            >
+              <div className="flex items-center justify-between border-b border-border/50 px-5 py-4">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-2xl bg-[#0095F6]/15 text-[#0077CC] dark:text-[#0095F6]">
+                    <AlarmClock className="size-5" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <h2
+                      id="usthad-alarm-settings-title"
+                      className="truncate font-display text-sm font-bold text-foreground"
+                    >
+                      Alarm &amp; Reminder Settings
+                    </h2>
+                    {usthadName && (
+                      <p className="truncate text-[11px] text-muted-foreground">{usthadName}</p>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setOpen(false)}
+                  aria-label="Close settings"
+                  className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground hover:text-foreground"
+                >
+                  <X className="size-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="flex flex-col gap-3.5 overflow-y-auto px-5 py-4">
+                {/* Toggle Rows */}
+                {(
+                  [
+                    {
+                      key: 'classAlarmEnabled' as const,
+                      title: 'Class Start Alarm',
+                      desc: 'Ring automatically when your scheduled period starts',
+                    },
+                    {
+                      key: 'tenMinOrbitVoiceEnabled' as const,
+                      title: '10-Min Arabic Voice Reminder (Orbit)',
+                      desc: 'Arabic voice alert 10 minutes after class starts if attendance is pending',
+                    },
+                    {
+                      key: 'fivePmArabicCheckEnabled' as const,
+                      title: '5:00 PM Daily Arabic Check (نعم / لا)',
+                      desc: '30-second alarm at 5:00 PM for any unmarked classes today',
+                    },
+                    {
+                      key: 'soundEnabled' as const,
+                      title: 'Alarm Sound',
+                      desc: 'Play bell chime when class or 5:00 PM alarm triggers',
+                    },
+                    {
+                      key: 'vibrationEnabled' as const,
+                      title: 'Vibration',
+                      desc: 'Vibrate device during active alarms',
+                    },
+                  ] as const
+                ).map((item) => {
+                  const active = settings[item.key]
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      role="switch"
+                      aria-checked={active}
+                      onClick={() => updateSetting(item.key, !active)}
+                      className="flex w-full min-w-0 items-center justify-between gap-3 rounded-2xl bg-muted/45 px-3.5 py-3 text-left transition-colors hover:bg-muted/70"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-bold text-foreground">{item.title}</p>
+                        <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+                          {item.desc}
+                        </p>
+                      </div>
+                      <span
+                        className={cn(
+                          'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors',
+                          active ? 'bg-[#0095F6]' : 'bg-muted-foreground/30',
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            'inline-block size-5 transform rounded-full bg-white shadow transition-transform',
+                            active ? 'translate-x-5.5' : 'translate-x-0.5',
+                          )}
+                        />
+                      </span>
+                    </button>
+                  )
+                })}
+
+                {/* Ringtone Style */}
+                <div className="rounded-2xl bg-muted/45 p-3.5">
+                  <p className="text-xs font-bold text-foreground">Alarm Ringtone</p>
+                  <div className="mt-2 grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: 'chime', label: 'Academy Chime' },
+                        { id: 'classic', label: 'Classic Bell' },
+                        { id: 'gentle', label: 'Gentle Pulse' },
+                      ] as const
+                    ).map((tone) => {
+                      const selected = settings.ringtone === tone.id
+                      return (
+                        <button
+                          key={tone.id}
+                          type="button"
+                          onClick={() => {
+                            updateSetting('ringtone', tone.id)
+                            const ctx = getOrCreateAudioContext()
+                            if (ctx && settings.soundEnabled) {
+                              playSingleAcademyBellBurst(ctx, tone.id)
+                            }
+                          }}
+                          className={cn(
+                            'flex min-h-[38px] items-center justify-center rounded-xl px-2 text-[11px] font-semibold transition-colors',
+                            selected
+                              ? 'bg-[#0095F6] text-white'
+                              : 'bg-card text-foreground hover:bg-muted',
+                          )}
+                        >
+                          {tone.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+
+                {/* Alarm Duration */}
+                <div className="rounded-2xl bg-muted/45 p-3.5">
+                  <p className="text-xs font-bold text-foreground">Alarm Ring Duration</p>
+                  <div className="mt-2 grid grid-cols-3 gap-1.5">
+                    {([15, 30, 45] as const).map((sec) => {
+                      const selected = settings.durationSeconds === sec
+                      return (
+                        <button
+                          key={sec}
+                          type="button"
+                          onClick={() => updateSetting('durationSeconds', sec)}
+                          className={cn(
+                            'flex min-h-[36px] items-center justify-center rounded-xl px-2 font-mono text-xs font-bold tabular-nums transition-colors',
+                            selected
+                              ? 'bg-[#0095F6] text-white'
+                              : 'bg-card text-foreground hover:bg-muted',
+                          )}
+                        >
+                          {sec}s
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+
+                {/* Quick Test Actions */}
+                <div className="flex flex-col gap-2 pt-1">
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={handleTestAlarmSound}
+                      className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-muted px-3 text-xs font-semibold text-foreground hover:bg-muted/80 active:scale-[0.98]"
+                    >
+                      <Volume2 className="size-3.5 shrink-0 text-[#0095F6]" aria-hidden="true" />
+                      Test Chime
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handlePreviewTenMinVoice}
+                      className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-muted px-3 text-xs font-semibold text-foreground hover:bg-muted/80 active:scale-[0.98]"
+                    >
+                      <Volume2 className="size-3.5 shrink-0 text-emerald-500" aria-hidden="true" />
+                      Test Orbit Arabic
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handlePreviewFivePm}
+                    className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl bg-[#0095F6]/14 px-3 text-xs font-bold text-[#0077CC] hover:bg-[#0095F6]/20 active:scale-[0.98] dark:text-[#0095F6]"
+                  >
+                    <AlarmClock className="size-3.5 shrink-0" aria-hidden="true" />
+                    Preview 5:00 PM Arabic Check (نعم / لا)
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
+    </>
+  )
+}
+
 export function UsthadClassAlarmManager() {
   const [activeAlarm, setActiveAlarm] = useState<ActiveClassAlarm | null>(null)
+  const [tenMinNotice, setTenMinNotice] = useState<ActiveTenMinArabicNotice | null>(null)
   const [selectedClassIndex, setSelectedClassIndex] = useState(0)
-  const [remainingSeconds, setRemainingSeconds] = useState(ALARM_DURATION_SECONDS)
+  const [remainingSeconds, setRemainingSeconds] = useState(DEFAULT_ALARM_DURATION_SECONDS)
   const [scheduleVersion, setScheduleVersion] = useState(0)
 
   const chimeIntervalRef = useRef<number | null>(null)
   const stopTimeoutRef = useRef<number | null>(null)
   const countdownIntervalRef = useRef<number | null>(null)
   const activeAlarmRef = useRef<ActiveClassAlarm | null>(null)
+  const activeVoiceAudioRef = useRef<HTMLAudioElement | null>(null)
 
   useEffect(() => {
     activeAlarmRef.current = activeAlarm
   }, [activeAlarm])
+
+  const stopVoiceAudio = useCallback(() => {
+    try {
+      if (activeVoiceAudioRef.current) {
+        activeVoiceAudioRef.current.pause()
+        activeVoiceAudioRef.current = null
+      }
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel()
+      }
+    } catch {
+      // Ignore audio stop errors
+    }
+  }, [])
 
   const stopAlarmAudioAndTimers = useCallback(() => {
     if (chimeIntervalRef.current !== null) {
@@ -271,28 +875,39 @@ export function UsthadClassAlarmManager() {
   const dismissAlarm = useCallback(() => {
     stopAlarmAudioAndTimers()
     setActiveAlarm(null)
-    setRemainingSeconds(ALARM_DURATION_SECONDS)
+    setRemainingSeconds(DEFAULT_ALARM_DURATION_SECONDS)
     setSelectedClassIndex(0)
   }, [stopAlarmAudioAndTimers])
 
+  const dismissTenMinNotice = useCallback(() => {
+    stopVoiceAudio()
+    setTenMinNotice(null)
+  }, [stopVoiceAudio])
+
   const startRingingAlarm = useCallback(
-    (alarm: ActiveClassAlarm) => {
+    (alarm: ActiveClassAlarm, settings: UsthadAlarmSettings) => {
       stopAlarmAudioAndTimers()
+      const duration = alarm.kind === 'five-pm-arabic' ? 30 : settings.durationSeconds
+      const resolvedAlarm: ActiveClassAlarm = { ...alarm, durationSeconds: duration }
       setSelectedClassIndex(0)
-      setActiveAlarm(alarm)
-      setRemainingSeconds(ALARM_DURATION_SECONDS)
+      setActiveAlarm(resolvedAlarm)
+      setRemainingSeconds(duration)
 
       const ringOnce = () => {
-        const ctx = getOrCreateAudioContext()
-        if (ctx) {
-          playSingleAcademyBellBurst(ctx)
-        }
-        try {
-          if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-            navigator.vibrate([450, 200, 450])
+        if (settings.soundEnabled) {
+          const ctx = getOrCreateAudioContext()
+          if (ctx) {
+            playSingleAcademyBellBurst(ctx, settings.ringtone)
           }
-        } catch {
-          // Ignore unsupported vibrate
+        }
+        if (settings.vibrationEnabled) {
+          try {
+            if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+              navigator.vibrate([450, 200, 450])
+            }
+          } catch {
+            // Ignore unsupported vibrate
+          }
         }
       }
 
@@ -302,7 +917,7 @@ export function UsthadClassAlarmManager() {
       const startedAt = Date.now()
       countdownIntervalRef.current = window.setInterval(() => {
         const elapsed = Math.floor((Date.now() - startedAt) / 1000)
-        const left = Math.max(0, ALARM_DURATION_SECONDS - elapsed)
+        const left = Math.max(0, duration - elapsed)
         setRemainingSeconds(left)
         if (left <= 0) {
           dismissAlarm()
@@ -311,24 +926,86 @@ export function UsthadClassAlarmManager() {
 
       stopTimeoutRef.current = window.setTimeout(() => {
         dismissAlarm()
-      }, ALARM_DURATION_SECONDS * 1000)
+      }, duration * 1000)
 
-      // Also dispatch system tray notification with direct attendance deep-link
-      const primary = alarm.classes[0]
-      if (primary) {
-        const classLabel =
-          alarm.classes.length > 1
-            ? alarm.classes.map((c) => c.className).join(' & ')
-            : primary.className
-        const href = `#usthad-attendance?class=${encodeURIComponent(primary.className)}&period=${primary.periodIndex}`
+      const primary = resolvedAlarm.classes[0]
+      if (!primary) return
+
+      const classLabel =
+        resolvedAlarm.classes.length > 1
+          ? resolvedAlarm.classes.map((c) => c.className).join(' & ')
+          : primary.className
+
+      if (resolvedAlarm.kind === 'five-pm-arabic') {
+        const hrefYes = `#usthad-attendance?class=${encodeURIComponent(primary.className)}&period=${primary.periodIndex}&action=mark`
+        const hrefNo = `#usthad-attendance?class=${encodeURIComponent(primary.className)}&period=${primary.periodIndex}&action=not_held`
+        void dispatchFivePmSwNotification({
+          title: 'هل قمت بتدريس الحصة اليوم؟',
+          body: `${classLabel} · ${primary.periodLabel} · ${primary.subject}`,
+          hrefYes,
+          hrefNo,
+          tag: resolvedAlarm.slotKey,
+        })
+      } else {
+        const href = `#usthad-attendance?class=${encodeURIComponent(primary.className)}&period=${primary.periodIndex}&action=mark`
         triggerSystemNotification(
           `Class Time • ${classLabel} (${primary.periodLabel})`,
-          `${primary.subject} • ${alarm.timeRange}`,
+          `${primary.subject} • ${resolvedAlarm.timeRange}`,
           href,
         )
       }
     },
     [dismissAlarm, stopAlarmAudioAndTimers],
+  )
+
+  const triggerTenMinOrbitReminder = useCallback(
+    (params: {
+      slotKey: string
+      usthadId: string
+      usthadStaffId: string
+      usthadName: string
+      roleHint: 'usthad' | 'principal'
+      slot: UsthadEffectivePeriodSlot
+      settings: UsthadAlarmSettings
+    }) => {
+      const arabicMessage = buildArabicTenMinAttendancePhrase(params.slot)
+      setTenMinNotice({
+        slotKey: params.slotKey,
+        usthadId: params.usthadId,
+        usthadStaffId: params.usthadStaffId,
+        usthadName: params.usthadName,
+        roleHint: params.roleHint,
+        slot: params.slot,
+        arabicMessage,
+        isSpeaking: true,
+      })
+
+      const href = `#usthad-attendance?class=${encodeURIComponent(params.slot.className)}&period=${params.slot.periodIndex}&action=mark`
+      triggerSystemNotification('تذكير تسجيل الحضور', arabicMessage, href)
+
+      if (params.settings.vibrationEnabled) {
+        try {
+          if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+            navigator.vibrate([260, 120, 260])
+          }
+        } catch {
+          // Ignore vibrate errors
+        }
+      }
+
+      if (params.settings.soundEnabled) {
+        void speakArabicOrbitVoice(arabicMessage, activeVoiceAudioRef, () => {
+          setTenMinNotice((prev) =>
+            prev && prev.slotKey === params.slotKey ? { ...prev, isSpeaking: false } : prev,
+          )
+        })
+      } else {
+        setTenMinNotice((prev) =>
+          prev && prev.slotKey === params.slotKey ? { ...prev, isSpeaking: false } : prev,
+        )
+      }
+    },
+    [],
   )
 
   // Unlock AudioContext silently on the first user interaction anywhere in the app
@@ -346,7 +1023,7 @@ export function UsthadClassAlarmManager() {
     }
   }, [])
 
-  // React immediately when timetable, notices/holidays, substitutes, login, or Phone Owner changes
+  // React immediately when timetable, notices/holidays, substitutes, leave, settings, login, or Phone Owner changes
   useEffect(() => {
     const bump = () => setScheduleVersion((v) => v + 1)
     window.addEventListener('ics-academy-config-updated', bump)
@@ -354,25 +1031,141 @@ export function UsthadClassAlarmManager() {
     window.addEventListener('ics-campus-sync', bump)
     window.addEventListener('ics-auth-updated', bump)
     window.addEventListener('ics-device-owner-changed', bump)
+    window.addEventListener(USTHAD_LEAVE_RECORDS_UPDATED_EVENT, bump)
+    window.addEventListener(USTHAD_ALARM_SETTINGS_EVENT, bump)
     return () => {
       window.removeEventListener('ics-academy-config-updated', bump)
       window.removeEventListener('ics-period-attendance-updated', bump)
       window.removeEventListener('ics-campus-sync', bump)
       window.removeEventListener('ics-auth-updated', bump)
       window.removeEventListener('ics-device-owner-changed', bump)
+      window.removeEventListener(USTHAD_LEAVE_RECORDS_UPDATED_EVENT, bump)
+      window.removeEventListener(USTHAD_ALARM_SETTINGS_EVENT, bump)
     }
   }, [])
 
-  // Sync live Usthad schedule (including today's Substitute periods, excluding handed-over periods) + holiday windows to push server
+  // Listen for Settings manual preview triggers
+  useEffect(() => {
+    const onPreviewFivePm = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ usthadId?: string }>).detail
+      const eligible = resolveEligibleUsthadForCurrentDevice()
+      const targetUsthad =
+        eligible?.usthad ??
+        (detail?.usthadId
+          ? OFFICIAL_CLASS_USTHADS.find(
+              (u) => getCanonicalUsthadId(u.id) === getCanonicalUsthadId(detail.usthadId || ''),
+            )
+          : undefined)
+      if (!targetUsthad) return
+      const canonicalId = getCanonicalUsthadId(targetUsthad.id)
+      const dateKey = getLocalDateKey(new Date())
+      const settings = loadUsthadAlarmSettings(canonicalId)
+      const allSlots = getUsthadEffectivePeriodsForDate(
+        targetUsthad,
+        dateKey,
+        CURRENT_SEMESTER,
+      ).filter((s) => !s.substitutedToUsthad)
+      const submissions = loadPeriodAttendanceSubmissions()
+      const pending = allSlots.filter(
+        (slot) => !submissions[`${dateKey}__${slot.className}__${slot.periodIndex}`],
+      )
+      const previewSlots: UsthadEffectivePeriodSlot[] =
+        pending.length > 0
+          ? pending
+          : allSlots.length > 0
+            ? [allSlots[0]]
+            : [
+                {
+                  className: targetUsthad.className || 'BS 3',
+                  periodIndex: 1,
+                  periodLabel: 'Period 1',
+                  time: '08:00 – 08:45 am',
+                  subject: 'فتح المعين',
+                  teacher: targetUsthad.shortName || targetUsthad.name,
+                  isSubstituteSlot: false,
+                },
+              ]
+      startRingingAlarm(
+        {
+          kind: 'five-pm-arabic',
+          slotKey: `preview-fivepm-${Date.now()}`,
+          usthadId: canonicalId,
+          usthadStaffId: targetUsthad.staffId || '',
+          usthadName: targetUsthad.name,
+          roleHint: eligible?.roleHint ?? (targetUsthad.isPrincipalRole ? 'principal' : 'usthad'),
+          startMinutes: 17 * 60,
+          timeRange: '5:00 PM Daily Check',
+          classes: previewSlots,
+          startedAtMs: Date.now(),
+          durationSeconds: 30,
+        },
+        settings,
+      )
+    }
+
+    const onPreviewTenMinVoice = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ usthadId?: string }>).detail
+      const eligible = resolveEligibleUsthadForCurrentDevice()
+      const targetUsthad =
+        eligible?.usthad ??
+        (detail?.usthadId
+          ? OFFICIAL_CLASS_USTHADS.find(
+              (u) => getCanonicalUsthadId(u.id) === getCanonicalUsthadId(detail.usthadId || ''),
+            )
+          : undefined)
+      if (!targetUsthad) return
+      const canonicalId = getCanonicalUsthadId(targetUsthad.id)
+      const dateKey = getLocalDateKey(new Date())
+      const settings = loadUsthadAlarmSettings(canonicalId)
+      const allSlots = getUsthadEffectivePeriodsForDate(
+        targetUsthad,
+        dateKey,
+        CURRENT_SEMESTER,
+      ).filter((s) => !s.substitutedToUsthad)
+      const sampleSlot: UsthadEffectivePeriodSlot = allSlots[0] ?? {
+        className: targetUsthad.className || 'BS 3',
+        periodIndex: 1,
+        periodLabel: 'Period 1',
+        time: '08:00 – 08:45 am',
+        subject: 'فتح المعين',
+        teacher: targetUsthad.shortName || targetUsthad.name,
+        isSubstituteSlot: false,
+      }
+      triggerTenMinOrbitReminder({
+        slotKey: `preview-tenmin-${Date.now()}`,
+        usthadId: canonicalId,
+        usthadStaffId: targetUsthad.staffId || '',
+        usthadName: targetUsthad.name,
+        roleHint: eligible?.roleHint ?? (targetUsthad.isPrincipalRole ? 'principal' : 'usthad'),
+        slot: sampleSlot,
+        settings,
+      })
+    }
+
+    window.addEventListener('ics-preview-five-pm-arabic', onPreviewFivePm)
+    window.addEventListener('ics-preview-ten-min-orbit-voice', onPreviewTenMinVoice)
+    return () => {
+      window.removeEventListener('ics-preview-five-pm-arabic', onPreviewFivePm)
+      window.removeEventListener('ics-preview-ten-min-orbit-voice', onPreviewTenMinVoice)
+    }
+  }, [startRingingAlarm, triggerTenMinOrbitReminder])
+
+  // Sync live Usthad schedule + holiday windows to push server (respecting leave & classAlarmEnabled)
   useEffect(() => {
     const eligible = resolveEligibleUsthadForCurrentDevice()
     if (!eligible) return
     const { usthad } = eligible
     const canonicalId = getCanonicalUsthadId(usthad.id)
     const todayKey = getLocalDateKey(new Date())
-    const rawSlots = getUsthadEffectivePeriodsForDate(usthad, todayKey, CURRENT_SEMESTER).filter(
-      (s) => !s.substitutedToUsthad,
-    )
+    const settings = loadUsthadAlarmSettings(canonicalId)
+    const isOnLeaveToday = Boolean(getUsthadActiveLeaveForDate(usthad, todayKey))
+
+    const rawSlots =
+      !settings.classAlarmEnabled || isOnLeaveToday
+        ? []
+        : getUsthadEffectivePeriodsForDate(usthad, todayKey, CURRENT_SEMESTER).filter(
+            (s) => !s.substitutedToUsthad,
+          )
     const grouped: ServerUsthadAlarmSlotPayload[] = groupPeriodsByStartMinute(rawSlots).map(
       (g) => ({
         startMinutes: g.startMinutes,
@@ -408,10 +1201,12 @@ export function UsthadClassAlarmManager() {
     })
   }, [scheduleVersion])
 
-  // Core 1-second Usthad Exact-Period-Start Alarm Evaluator (auto-skips Fridays & Official Academy Holidays)
+  // Core 1-second Evaluator:
+  // 1) Exact Class Start Alarm
+  // 2) +10 Minutes After Class Start Arabic Orbit Voice Attendance Reminder
+  // 3) 5:00 PM Daily Arabic Pending-Attendance Check (نعم / لا) with 30s Alarm
   useEffect(() => {
     const evaluateNow = () => {
-      if (activeAlarmRef.current) return
       const eligible = resolveEligibleUsthadForCurrentDevice()
       if (!eligible) return
 
@@ -426,6 +1221,10 @@ export function UsthadClassAlarmManager() {
       const { usthad, roleHint } = eligible
       const canonicalId = getCanonicalUsthadId(usthad.id)
 
+      // Auto-skip all alarms while the Usthad is on registered leave
+      if (getUsthadActiveLeaveForDate(usthad, dateKey)) return
+
+      const settings = loadUsthadAlarmSettings(canonicalId)
       const scheduled = getUsthadEffectivePeriodsForDate(usthad, dateKey, CURRENT_SEMESTER).filter(
         (s) => !s.substitutedToUsthad,
       )
@@ -434,39 +1233,113 @@ export function UsthadClassAlarmManager() {
       const grouped = groupPeriodsByStartMinute(scheduled)
       const firedSet = loadFiredKeysForDate(dateKey)
       const customNotices = loadCustomNotices()
+      const submissions = loadPeriodAttendanceSubmissions()
 
-      for (const group of grouped) {
-        const slotStartSeconds = group.startMinutes * 60
-        const elapsedSec = currentSecondsOfDay - slotStartSeconds
-        if (elapsedSec < 0 || elapsedSec >= ALARM_GRACE_WINDOW_SECONDS) continue
+      // 1) Exact Class Start Alarm
+      if (!activeAlarmRef.current && settings.classAlarmEnabled) {
+        for (const group of grouped) {
+          const slotStartSeconds = group.startMinutes * 60
+          const elapsedSec = currentSecondsOfDay - slotStartSeconds
+          if (elapsedSec < 0 || elapsedSec >= ALARM_GRACE_WINDOW_SECONDS) continue
 
-        const slotKey = `${dateKey}__${canonicalId}__${group.startMinutes}`
-        if (firedSet.has(slotKey)) continue
+          const slotKey = `${dateKey}__${canonicalId}__${group.startMinutes}`
+          if (firedSet.has(slotKey)) continue
 
-        // Auto-skip any class currently inside an Official Academy Holiday / Closure window
-        const activeClasses = group.classes.filter((clsSlot) => {
-          const closure = getActiveAcademyClosure(customNotices, clsSlot.className, nowMs)
-          return !closure.isClosed
-        })
+          const activeClasses = group.classes.filter((clsSlot) => {
+            const closure = getActiveAcademyClosure(customNotices, clsSlot.className, nowMs)
+            return !closure.isClosed
+          })
 
-        if (activeClasses.length === 0) {
+          if (activeClasses.length === 0) {
+            markFiredKeyForDate(dateKey, slotKey)
+            continue
+          }
+
           markFiredKeyForDate(dateKey, slotKey)
-          continue
+          startRingingAlarm(
+            {
+              kind: 'class-start',
+              slotKey,
+              usthadId: canonicalId,
+              usthadStaffId: usthad.staffId || '',
+              usthadName: usthad.name,
+              roleHint,
+              startMinutes: group.startMinutes,
+              timeRange: group.timeRange,
+              classes: activeClasses,
+              startedAtMs: nowMs,
+              durationSeconds: settings.durationSeconds,
+            },
+            settings,
+          )
+          return
         }
+      }
 
-        markFiredKeyForDate(dateKey, slotKey)
-        startRingingAlarm({
-          slotKey,
-          usthadId: canonicalId,
-          usthadStaffId: usthad.staffId || '',
-          usthadName: usthad.name,
-          roleHint,
-          startMinutes: group.startMinutes,
-          timeRange: group.timeRange,
-          classes: activeClasses,
-          startedAtMs: nowMs,
-        })
-        break
+      // 2) +10 Minutes After Class Start: Arabic Orbit Voice Attendance Reminder
+      if (settings.tenMinOrbitVoiceEnabled) {
+        for (const group of grouped) {
+          const tenMinTriggerSeconds = (group.startMinutes + 10) * 60
+          const elapsedSec = currentSecondsOfDay - tenMinTriggerSeconds
+          if (elapsedSec < 0 || elapsedSec >= TEN_MIN_VOICE_GRACE_SECONDS) continue
+
+          const tenMinKey = `tenmin__${dateKey}__${canonicalId}__${group.startMinutes}`
+          if (firedSet.has(tenMinKey)) continue
+
+          const pendingClasses = group.classes.filter((clsSlot) => {
+            const closure = getActiveAcademyClosure(customNotices, clsSlot.className, nowMs)
+            if (closure.isClosed) return false
+            const subKey = `${dateKey}__${clsSlot.className}__${clsSlot.periodIndex}`
+            return !submissions[subKey]
+          })
+
+          markFiredKeyForDate(dateKey, tenMinKey)
+          if (pendingClasses.length > 0) {
+            triggerTenMinOrbitReminder({
+              slotKey: tenMinKey,
+              usthadId: canonicalId,
+              usthadStaffId: usthad.staffId || '',
+              usthadName: usthad.name,
+              roleHint,
+              slot: pendingClasses[0],
+              settings,
+            })
+            break
+          }
+        }
+      }
+
+      // 3) 5:00 PM Daily Arabic Pending-Attendance Check (نعم / لا) with 30s Alarm
+      if (!activeAlarmRef.current && settings.fivePmArabicCheckEnabled && now.getHours() === 17) {
+        const fivePmKey = `fivepm__${dateKey}__${canonicalId}`
+        if (!firedSet.has(fivePmKey)) {
+          const pendingSlots = scheduled.filter((clsSlot) => {
+            const closure = getActiveAcademyClosure(customNotices, clsSlot.className, nowMs)
+            if (closure.isClosed) return false
+            const subKey = `${dateKey}__${clsSlot.className}__${clsSlot.periodIndex}`
+            return !submissions[subKey]
+          })
+
+          markFiredKeyForDate(dateKey, fivePmKey)
+          if (pendingSlots.length > 0) {
+            startRingingAlarm(
+              {
+                kind: 'five-pm-arabic',
+                slotKey: fivePmKey,
+                usthadId: canonicalId,
+                usthadStaffId: usthad.staffId || '',
+                usthadName: usthad.name,
+                roleHint,
+                startMinutes: 17 * 60,
+                timeRange: '5:00 PM Daily Check',
+                classes: pendingSlots,
+                startedAtMs: nowMs,
+                durationSeconds: 30,
+              },
+              settings,
+            )
+          }
+        }
       }
     }
 
@@ -490,181 +1363,337 @@ export function UsthadClassAlarmManager() {
       document.removeEventListener('visibilitychange', onWake)
       window.removeEventListener('ics-class-alarm-push', onClassAlarmPush)
     }
-  }, [scheduleVersion, startRingingAlarm])
+  }, [scheduleVersion, startRingingAlarm, triggerTenMinOrbitReminder])
 
   // Clean up audio & timers if component unmounts
   useEffect(() => {
     return () => {
       stopAlarmAudioAndTimers()
+      stopVoiceAudio()
     }
-  }, [stopAlarmAudioAndTimers])
+  }, [stopAlarmAudioAndTimers, stopVoiceAudio])
 
-  const handleOpenClassAttendance = useCallback(() => {
-    const alarm = activeAlarmRef.current
-    if (!alarm) return
-    const targetSlot = alarm.classes[selectedClassIndex] || alarm.classes[0]
-    dismissAlarm()
-    if (!targetSlot) return
+  const handleOpenClassAttendance = useCallback(
+    (action: 'mark' | 'not_held' = 'mark') => {
+      const alarm = activeAlarmRef.current
+      if (!alarm) return
+      const targetSlot = alarm.classes[selectedClassIndex] || alarm.classes[0]
+      dismissAlarm()
+      if (!targetSlot) return
 
-    setPendingClassAttendanceTarget({
-      className: targetSlot.className,
-      periodIndex: targetSlot.periodIndex,
-      subject: targetSlot.subject,
-      timeRange: alarm.timeRange,
-      usthadStaffId: alarm.usthadStaffId,
-      roleHint: alarm.roleHint,
+      navigateToUsthadPeriodAttendance({
+        slot: targetSlot,
+        timeRange: alarm.timeRange,
+        usthadId: alarm.usthadId,
+        usthadStaffId: alarm.usthadStaffId,
+        roleHint: alarm.roleHint,
+        action,
+      })
+    },
+    [dismissAlarm, selectedClassIndex],
+  )
+
+  const handleOpenTenMinAttendance = useCallback(() => {
+    if (!tenMinNotice) return
+    const target = tenMinNotice
+    dismissTenMinNotice()
+    navigateToUsthadPeriodAttendance({
+      slot: target.slot,
+      timeRange: target.slot.time,
+      usthadId: target.usthadId,
+      usthadStaffId: target.usthadStaffId,
+      roleHint: target.roleHint,
+      action: 'mark',
     })
+  }, [dismissTenMinNotice, tenMinNotice])
 
-    const isAuthenticated = window.localStorage.getItem('isAuthenticated') === 'true'
-    const currentAuthRole = window.localStorage.getItem('authRole') || ''
-    const targetHref = `#usthad-attendance?class=${encodeURIComponent(targetSlot.className)}&period=${targetSlot.periodIndex}`
-
-    if (isAuthenticated) {
-      if (currentAuthRole === 'principal') {
-        // Principal also teaches classes — switch into Usthad Teaching Mode and immediately open this period's attendance
-        window.dispatchEvent(
-          new CustomEvent('ics-switch-role', {
-            detail: { role: 'usthad', usthadId: alarm.usthadId },
-          }),
-        )
-        window.setTimeout(() => {
-          dispatchNotificationNavigation(targetHref)
-        }, 180)
-      } else {
-        dispatchNotificationNavigation(targetHref)
-      }
-      return
-    }
-
-    // Logged out Phone Owner: open pre-filled Usthad/Principal login card on Login screen, then auto-open attendance on login
-    window.dispatchEvent(
-      new CustomEvent('ics-open-usthad-login-for-attendance', {
-        detail: {
-          className: targetSlot.className,
-          periodIndex: targetSlot.periodIndex,
-          subject: targetSlot.subject,
-          timeRange: alarm.timeRange,
-          usthadStaffId: alarm.usthadStaffId,
-          roleHint: alarm.roleHint,
-        },
-      }),
-    )
-  }, [dismissAlarm, selectedClassIndex])
-
-  if (!activeAlarm || typeof document === 'undefined') {
+  if (typeof document === 'undefined') {
     return null
   }
 
-  const focusedSlot = activeAlarm.classes[selectedClassIndex] || activeAlarm.classes[0]
-  const isArabicSubject = focusedSlot ? /[\u0600-\u06FF]/.test(focusedSlot.subject) : false
-  const formattedCountdown = `00:${String(remainingSeconds).padStart(2, '0')}`
-  const combinedClassTitle =
-    activeAlarm.classes.length > 1
-      ? activeAlarm.classes.map((c) => `Class ${c.className}`).join(' & ')
-      : `Class ${focusedSlot?.className || ''}`
-
   return createPortal(
-    <div
-      role="alertdialog"
-      aria-modal="true"
-      aria-labelledby="ics-class-alarm-heading"
-      className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-950/88 px-4 py-6 backdrop-blur-md"
-    >
-      <div className="w-full max-w-md overflow-hidden rounded-[28px] border border-white/12 bg-[#0B131B] text-white shadow-2xl">
-        {/* Top Countdown & Ringing Pulse Band */}
-        <div className="flex items-center justify-between border-b border-white/10 bg-[#0E1B26] px-5 py-4">
-          <div className="flex items-center gap-2.5">
-            <span className="relative flex size-10 items-center justify-center rounded-2xl bg-[#0095F6]/20 text-[#38B6FF]">
-              <span className="absolute inset-0 animate-ping rounded-2xl bg-[#0095F6]/30" />
-              <AlarmClock className="relative size-5" aria-hidden="true" />
-            </span>
-            <div>
-              <p className="text-[11px] font-bold tracking-[0.18em] text-[#38B6FF] uppercase">
-                {focusedSlot?.isSubstituteSlot ? 'Substitute Class Alarm' : 'Class Time Alarm'}
-              </p>
-              <p className="text-xs text-slate-300">
-                {activeAlarm.usthadName}
-                {focusedSlot?.isSubstituteSlot && focusedSlot.assignedBy
-                  ? ` · Assigned by ${focusedSlot.assignedBy}`
-                  : ''}
-              </p>
-            </div>
-          </div>
-
-          <div className="text-right">
-            <p className="font-mono text-2xl font-bold tracking-tight text-white tabular-nums">
-              {formattedCountdown}
-            </p>
-            <p className="text-[10px] font-medium text-slate-400">Auto-stops in 30s</p>
-          </div>
-        </div>
-
-        {/* Period & Subject Details */}
-        <div className="px-6 py-6 text-center">
-          <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#38B6FF]">
-            <Clock className="size-3.5" aria-hidden="true" />
-            <span>
-              {combinedClassTitle} · {focusedSlot?.periodLabel} · {activeAlarm.timeRange}
-            </span>
-          </div>
-
-          <h2
-            id="ics-class-alarm-heading"
-            dir={isArabicSubject ? 'rtl' : 'ltr'}
-            className={cn(
-              'mt-3 text-balance font-bold text-white',
-              isArabicSubject ? 'text-3xl leading-relaxed' : 'font-display text-2xl leading-snug',
-            )}
+    <>
+      {/* 10-Minute After-Class-Start Arabic Orbit Voice Attendance Reminder Banner */}
+      {tenMinNotice && !activeAlarm && (
+        <div
+          role="dialog"
+          aria-live="assertive"
+          className="fixed inset-x-3 top-4 z-[195] mx-auto max-w-md sm:inset-x-auto sm:right-5 sm:top-5 sm:w-[400px]"
+        >
+          <div
+            dir="rtl"
+            className="overflow-hidden rounded-[24px] border border-[#0095F6]/40 bg-[#0B131B]/95 text-white shadow-2xl backdrop-blur-md"
           >
-            {focusedSlot?.subject || 'Scheduled Class Period'}
-          </h2>
-
-          {activeAlarm.classes.length > 1 && (
-            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-              {activeAlarm.classes.map((cls, idx) => (
-                <button
-                  key={`${cls.className}-${cls.periodIndex}`}
-                  type="button"
-                  onClick={() => setSelectedClassIndex(idx)}
-                  className={cn(
-                    'min-h-[36px] rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors',
-                    idx === selectedClassIndex
-                      ? 'bg-[#0095F6] text-white'
-                      : 'bg-white/10 text-slate-200 hover:bg-white/15',
+            <div className="flex items-start justify-between gap-2.5 border-b border-white/10 bg-[#0E1B26] px-4 py-3">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span className="relative flex size-9 shrink-0 items-center justify-center rounded-2xl bg-[#0095F6]/20 text-[#38B6FF]">
+                  {tenMinNotice.isSpeaking && (
+                    <span className="absolute inset-0 animate-ping rounded-2xl bg-[#0095F6]/30" />
                   )}
-                >
-                  Class {cls.className}
-                </button>
-              ))}
+                  <Volume2 className="relative size-4" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[11px] font-bold text-[#38B6FF]">
+                    تذكير تسجيل الحضور · Orbit
+                  </p>
+                  <p dir="ltr" className="truncate text-[11px] text-slate-300">
+                    {tenMinNotice.slot.className} · {tenMinNotice.slot.periodLabel}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={dismissTenMinNotice}
+                aria-label="إغلاق"
+                className="flex size-7 shrink-0 items-center justify-center rounded-full bg-white/10 text-slate-300 hover:bg-white/20"
+              >
+                <X className="size-3.5" aria-hidden="true" />
+              </button>
             </div>
-          )}
-        </div>
 
-        {/* Two Direct Thumb-Zone Action Buttons */}
-        <div className="flex flex-col gap-3 border-t border-white/10 bg-[#091017] px-5 py-5">
-          <button
-            type="button"
-            onClick={handleOpenClassAttendance}
-            className="flex min-h-[52px] w-full items-center justify-center gap-2.5 rounded-2xl bg-[#0095F6] px-5 text-sm font-semibold text-white shadow-lg transition-transform active:scale-[0.98] hover:bg-[#0086E0]"
-          >
-            <ClipboardCheck className="size-5 shrink-0" aria-hidden="true" />
-            <span>
-              Open Class Attendance
-              {activeAlarm.classes.length > 1 && focusedSlot ? ` (${focusedSlot.className})` : ''}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={dismissAlarm}
-            className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-2xl bg-white/10 px-5 text-sm font-semibold text-white transition-colors active:scale-[0.98] hover:bg-white/16"
-          >
-            <BellOff className="size-4 shrink-0" aria-hidden="true" />
-            <span>Stop Alarm</span>
-          </button>
+            <button
+              type="button"
+              onClick={handleOpenTenMinAttendance}
+              className="block w-full px-4 py-4 text-right transition-colors hover:bg-white/[0.04] active:bg-white/[0.08]"
+            >
+              <p className="text-base font-bold leading-relaxed text-white">
+                {tenMinNotice.arabicMessage}
+              </p>
+              <div className="mt-3 flex items-center justify-between gap-2 rounded-xl bg-[#0095F6] px-3.5 py-2.5 text-xs font-bold text-white">
+                <span className="flex items-center gap-1.5">
+                  <ClipboardCheck className="size-4 shrink-0" aria-hidden="true" />
+                  افتح سجل الحضور الآن
+                </span>
+                <span dir="ltr" className="text-[11px] opacity-90">
+                  {tenMinNotice.slot.className}
+                </span>
+              </div>
+            </button>
+          </div>
         </div>
-      </div>
-    </div>,
+      )}
+
+      {/* Full-Screen Class-Start Alarm OR 5:00 PM Arabic Check (نعم / لا) */}
+      {activeAlarm && (() => {
+        const focusedSlot = activeAlarm.classes[selectedClassIndex] || activeAlarm.classes[0]
+        const isFivePmArabic = activeAlarm.kind === 'five-pm-arabic'
+        const isArabicSubject = focusedSlot ? /[\u0600-\u06FF]/.test(focusedSlot.subject) : false
+        const formattedCountdown = `00:${String(remainingSeconds).padStart(2, '0')}`
+        const combinedClassTitle =
+          activeAlarm.classes.length > 1
+            ? activeAlarm.classes.map((c) => `Class ${c.className}`).join(' & ')
+            : `Class ${focusedSlot?.className || ''}`
+
+        return (
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="ics-class-alarm-heading"
+            className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-950/88 px-4 py-6 backdrop-blur-md"
+          >
+            <div
+              dir={isFivePmArabic ? 'rtl' : 'ltr'}
+              className="w-full max-w-md overflow-hidden rounded-[28px] border border-white/12 bg-[#0B131B] text-white shadow-2xl"
+            >
+              {/* Top Countdown & Ringing Pulse Band */}
+              <div className="flex items-center justify-between border-b border-white/10 bg-[#0E1B26] px-5 py-4">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span
+                    className={cn(
+                      'relative flex size-10 shrink-0 items-center justify-center rounded-2xl',
+                      isFivePmArabic
+                        ? 'bg-emerald-500/20 text-emerald-400'
+                        : 'bg-[#0095F6]/20 text-[#38B6FF]',
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'absolute inset-0 animate-ping rounded-2xl',
+                        isFivePmArabic ? 'bg-emerald-500/30' : 'bg-[#0095F6]/30',
+                      )}
+                    />
+                    <AlarmClock className="relative size-5" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <p
+                      className={cn(
+                        'text-[11px] font-bold',
+                        isFivePmArabic
+                          ? 'text-emerald-400'
+                          : 'tracking-[0.18em] text-[#38B6FF] uppercase',
+                      )}
+                    >
+                      {isFivePmArabic
+                        ? 'تذكير الحضور اليومي · ٥:٠٠ مساءً'
+                        : focusedSlot?.isSubstituteSlot
+                          ? 'Substitute Class Alarm'
+                          : 'Class Time Alarm'}
+                    </p>
+                    <p className="truncate text-xs text-slate-300">
+                      {activeAlarm.usthadName}
+                      {!isFivePmArabic && focusedSlot?.isSubstituteSlot && focusedSlot.assignedBy
+                        ? ` · Assigned by ${focusedSlot.assignedBy}`
+                        : ''}
+                    </p>
+                  </div>
+                </div>
+
+                <div dir="ltr" className="shrink-0 text-right">
+                  <p className="font-mono text-2xl font-bold tracking-tight text-white tabular-nums">
+                    {formattedCountdown}
+                  </p>
+                  <p className="text-[10px] font-medium text-slate-400">
+                    {isFivePmArabic
+                      ? `ينتهي خلال ${activeAlarm.durationSeconds} ثانية`
+                      : `Auto-stops in ${activeAlarm.durationSeconds}s`}
+                  </p>
+                </div>
+              </div>
+
+              {/* Period & Subject Details */}
+              <div className="px-6 py-6 text-center">
+                {isFivePmArabic ? (
+                  <>
+                    <h2
+                      id="ics-class-alarm-heading"
+                      className="text-balance text-2xl font-bold leading-relaxed text-white sm:text-3xl"
+                    >
+                      هل قمت بتدريس الحصة اليوم؟
+                    </h2>
+                    <p className="mt-2 text-xs text-slate-300">
+                      يوجد تسجيل حضور معلق لهذا اليوم. اختر (نعم) لتسجيل الحضور أو (لا) لتحديد عدم إقامة الحصة.
+                    </p>
+
+                    {focusedSlot && (
+                      <div
+                        dir="ltr"
+                        className="mt-4 rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3 text-center"
+                      >
+                        <p className="text-[11px] font-semibold text-[#38B6FF]">
+                          Class {focusedSlot.className} · {focusedSlot.periodLabel} · {focusedSlot.time}
+                        </p>
+                        <p
+                          dir={isArabicSubject ? 'rtl' : 'ltr'}
+                          className="mt-1 text-base font-bold text-white"
+                        >
+                          {focusedSlot.subject}
+                        </p>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#38B6FF]">
+                      <Clock className="size-3.5" aria-hidden="true" />
+                      <span>
+                        {combinedClassTitle} · {focusedSlot?.periodLabel} · {activeAlarm.timeRange}
+                      </span>
+                    </div>
+
+                    <h2
+                      id="ics-class-alarm-heading"
+                      dir={isArabicSubject ? 'rtl' : 'ltr'}
+                      className={cn(
+                        'mt-3 text-balance font-bold text-white',
+                        isArabicSubject
+                          ? 'text-3xl leading-relaxed'
+                          : 'font-display text-2xl leading-snug',
+                      )}
+                    >
+                      {focusedSlot?.subject || 'Scheduled Class Period'}
+                    </h2>
+                  </>
+                )}
+
+                {activeAlarm.classes.length > 1 && (
+                  <div
+                    dir="ltr"
+                    className="mt-4 flex flex-wrap items-center justify-center gap-2"
+                  >
+                    {activeAlarm.classes.map((cls, idx) => (
+                      <button
+                        key={`${cls.className}-${cls.periodIndex}`}
+                        type="button"
+                        onClick={() => setSelectedClassIndex(idx)}
+                        className={cn(
+                          'min-h-[36px] rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors',
+                          idx === selectedClassIndex
+                            ? 'bg-[#0095F6] text-white'
+                            : 'bg-white/10 text-slate-200 hover:bg-white/15',
+                        )}
+                      >
+                        {cls.className} · P{cls.periodIndex}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex flex-col gap-3 border-t border-white/10 bg-[#091017] px-5 py-5">
+                {isFivePmArabic ? (
+                  <>
+                    <div className="grid grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenClassAttendance('mark')}
+                        className="flex min-h-[54px] w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-4 text-lg font-bold text-white shadow-lg transition-transform active:scale-[0.98] hover:bg-emerald-500"
+                      >
+                        <Check className="size-5 shrink-0 stroke-[2.75]" aria-hidden="true" />
+                        <span>نعم</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleOpenClassAttendance('not_held')}
+                        className="flex min-h-[54px] w-full items-center justify-center gap-2 rounded-2xl bg-red-600 px-4 text-lg font-bold text-white shadow-lg transition-transform active:scale-[0.98] hover:bg-red-500"
+                      >
+                        <X className="size-5 shrink-0 stroke-[2.75]" aria-hidden="true" />
+                        <span>لا</span>
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={dismissAlarm}
+                      className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-white/10 px-5 text-xs font-semibold text-slate-200 transition-colors active:scale-[0.98] hover:bg-white/16"
+                    >
+                      <BellOff className="size-4 shrink-0" aria-hidden="true" />
+                      <span>إيقاف المنبه الآن</span>
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenClassAttendance('mark')}
+                      className="flex min-h-[52px] w-full items-center justify-center gap-2.5 rounded-2xl bg-[#0095F6] px-5 text-sm font-semibold text-white shadow-lg transition-transform active:scale-[0.98] hover:bg-[#0086E0]"
+                    >
+                      <ClipboardCheck className="size-5 shrink-0" aria-hidden="true" />
+                      <span>
+                        Open Class Attendance
+                        {activeAlarm.classes.length > 1 && focusedSlot
+                          ? ` (${focusedSlot.className})`
+                          : ''}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={dismissAlarm}
+                      className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-2xl bg-white/10 px-5 text-sm font-semibold text-white transition-colors active:scale-[0.98] hover:bg-white/16"
+                    >
+                      <BellOff className="size-4 shrink-0" aria-hidden="true" />
+                      <span>Stop Alarm</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        )
+      })()}
+    </>,
     document.body,
   )
 }

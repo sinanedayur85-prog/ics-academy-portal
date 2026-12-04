@@ -73,6 +73,7 @@ import {
   CampusNotificationBar,
   CampusNotificationBell,
 } from '@/components/campus-notifications'
+import { UsthadAlarmSettingsButton } from '@/components/usthad-class-alarm'
 import { UsthadAcademicHub } from '@/components/dashboard/campus-academic-hub'
 import { CampusMessenger } from '@/components/dashboard/campus-messenger'
 import { ClassLeaderAttendanceCard } from '@/components/dashboard/class-leader-attendance-card'
@@ -88,17 +89,20 @@ import {
   CLASS_LEADERS,
   CLASS_USTHADS,
   HIGH_SCHOOL_CLASS_NAMES,
+  LEAVE_OTHER_OPTION,
   LEAVE_RECORDS_UPDATED_EVENT,
   NOT_HELD_REASONS,
   OFFICIAL_CLASS_USTHADS,
   SHAIKHUNA_HAMZA_USTHAD,
   TIMETABLE_ARABIC_USTHADS,
+  USTHAD_LEAVE_RECORDS_UPDATED_EVENT,
   addStudentByPrincipal,
   assignClassLeadersByPrincipal,
   assignClassUsthadByPrincipal,
   compareAcademyClassOrder,
   ensureCleanLaunchStorage,
   ensureStudentLeavesRtdbSync,
+  ensureUsthadLeavesRtdbSync,
   formatTargetClassesBadge,
   getActiveAcademyClosure,
   getActiveSemester,
@@ -112,9 +116,11 @@ import {
   getEffectiveStudentAttendance,
   getNextSuggestedAdmissionNo,
   getNoticeTargetClasses,
+  getUsthadActiveLeaveForDate,
   isNonTeachingTimetableSlot,
   leaveReasons,
   loadAcademyAdminConfig,
+  loadActiveOnLeaveUsthads,
   loadAttendanceOverrides,
   loadCustomNotices,
   loadPeriodAttendanceSubmissions,
@@ -580,6 +586,7 @@ export function PrincipalDashboard() {
 
   useEffect(() => {
     ensureStudentLeavesRtdbSync()
+    ensureUsthadLeavesRtdbSync()
     refreshAllCampusData()
     syncExistingLocalCampusDataToFirestore()
     window.addEventListener('ics-period-attendance-updated', refreshAllCampusData)
@@ -587,6 +594,7 @@ export function PrincipalDashboard() {
     window.addEventListener('ics-notices-updated', refreshAllCampusData)
     window.addEventListener('ics-academy-config-updated', refreshAllCampusData)
     window.addEventListener(LEAVE_RECORDS_UPDATED_EVENT, refreshAllCampusData)
+    window.addEventListener(USTHAD_LEAVE_RECORDS_UPDATED_EVENT, refreshAllCampusData)
     window.addEventListener('storage', refreshAllCampusData)
     return () => {
       window.removeEventListener('ics-period-attendance-updated', refreshAllCampusData)
@@ -594,6 +602,7 @@ export function PrincipalDashboard() {
       window.removeEventListener('ics-notices-updated', refreshAllCampusData)
       window.removeEventListener('ics-academy-config-updated', refreshAllCampusData)
       window.removeEventListener(LEAVE_RECORDS_UPDATED_EVENT, refreshAllCampusData)
+      window.removeEventListener(USTHAD_LEAVE_RECORDS_UPDATED_EVENT, refreshAllCampusData)
       window.removeEventListener('storage', refreshAllCampusData)
     }
   }, [refreshAllCampusData])
@@ -750,6 +759,12 @@ export function PrincipalDashboard() {
     }
   }, [selectedMonthRecord, selectedStudent, attendanceOverrides])
 
+  const activeOnLeaveUsthads = useMemo(() => {
+    void configVersion
+    void periodSubmissions
+    return loadActiveOnLeaveUsthads()
+  }, [configVersion, periodSubmissions])
+
   // Build 11-Class Matrix for `selectedDate`
   const classMatrixRows = useMemo(() => {
     const activeSemester = getActiveSemester()
@@ -784,12 +799,23 @@ export function PrincipalDashboard() {
         const isNonTeaching = isNonTeachingTimetableSlot(slot)
         const subKey = `${selectedDate}__${usthad.className}__${periodIndex}`
         const sub = !isNonTeaching ? periodSubmissions[subKey] : undefined
+        const usthadLeave = !isNonTeaching
+          ? getUsthadActiveLeaveForDate(slot.teacher, selectedDate)
+          : null
+        const isSubstituted = Boolean(
+          sub?.sessionStatus === 'substituted' || sub?.substituteUsthad,
+        )
+        const autoNotHeldByLeave = Boolean(usthadLeave && !isSubstituted)
         const state: 'conducted' | 'not-held' | 'substituted' | 'pending' | 'break' =
           isNonTeaching
             ? 'break'
-            : sub
-              ? (sub.sessionStatus ?? 'conducted')
-              : 'pending'
+            : isSubstituted
+              ? 'substituted'
+              : autoNotHeldByLeave
+                ? 'not-held'
+                : sub
+                  ? (sub.sessionStatus ?? 'conducted')
+                  : 'pending'
 
         return {
           periodIndex,
@@ -799,6 +825,8 @@ export function PrincipalDashboard() {
           regularTeacher: slot.teacher,
           isNonTeaching,
           submission: sub,
+          usthadLeave,
+          autoNotHeldByLeave,
           state,
         }
       })
@@ -1407,13 +1435,29 @@ export function PrincipalDashboard() {
     if (isPrincipalLeaveActionDuplicate) return
     const st = students.find((s) => s.id === leaveStudentId) ?? students[0]
     if (!st) return
+    if (
+      leaveActionType === 'application' &&
+      leaveReason === LEAVE_OTHER_OPTION &&
+      !leaveDetails.trim()
+    ) {
+      return
+    }
+    const resolvedReason =
+      leaveActionType === 'application' && leaveReason === LEAVE_OTHER_OPTION
+        ? leaveDetails.trim()
+        : leaveReason
+    const resolvedDetails =
+      leaveActionType === 'application' && leaveReason === LEAVE_OTHER_OPTION
+        ? ''
+        : leaveDetails.trim()
     const dateString = `${leaveDate.day} ${leaveDate.month} ${leaveDate.year}`
     const timeString = `${leaveTime.hour}:${leaveTime.minute} ${leaveTime.period}`
-    void recordPrincipalLeaveOrReturn(st, leaveActionType, leaveReason, leaveDetails.trim(), {
+    void recordPrincipalLeaveOrReturn(st, leaveActionType, resolvedReason, resolvedDetails, {
       dateString,
       timeString,
     })
     setLeaveDetails('')
+    setLeaveReason(leaveReasons[0])
     resetPrincipalLeaveDateTimeToLive()
     setStudentToolPanel(null)
   }
@@ -1794,6 +1838,11 @@ export function PrincipalDashboard() {
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
             <AppUpdateButton />
             <CampusNotificationBell className="text-foreground/85 hover:text-foreground dark:text-white/90 dark:hover:text-white" />
+            <UsthadAlarmSettingsButton
+              usthadId={principal.usthadId}
+              usthadName={principal.name}
+              className="text-foreground/85 hover:text-foreground dark:text-white/90 dark:hover:text-white"
+            />
             <ThemeToggle className="text-foreground/85 hover:text-foreground dark:text-white/90 dark:hover:text-white" />
             <PrincipalSwitcher principal={principal} />
           </div>
@@ -1995,12 +2044,12 @@ export function PrincipalDashboard() {
                 setStudentToolPanel('leave')
                 setActiveTab('people')
               }}
-              className="min-w-0 rounded-2xl bg-amber-500/12 p-2.5 text-left transition-colors hover:bg-amber-500/18 active:scale-[0.98] sm:p-3"
+              className="min-w-0 rounded-2xl bg-red-500/12 p-2.5 text-left transition-colors hover:bg-red-500/20 active:scale-[0.98] sm:p-3"
             >
-              <p className="truncate text-[10px] font-bold tracking-wider text-amber-700 uppercase dark:text-amber-300">
+              <p className="truncate text-[10px] font-bold tracking-wider text-red-600 uppercase dark:text-red-400">
                 On Leave
               </p>
-              <p className="mt-0.5 font-display text-xl font-bold text-amber-700 tabular-nums dark:text-amber-300 sm:text-2xl">
+              <p className="mt-0.5 font-display text-xl font-bold text-red-600 tabular-nums dark:text-red-400 sm:text-2xl">
                 {campusMetrics.onLeaveNow}
               </p>
               <p className="truncate text-[10px] text-muted-foreground">
@@ -2204,7 +2253,7 @@ export function PrincipalDashboard() {
                               · {row.totalStudents} std
                             </span>
                             {row.onLeaveCount > 0 && (
-                              <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300 tabular-nums">
+                              <span className="rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
                                 {row.onLeaveCount} L
                               </span>
                             )}
@@ -2649,11 +2698,14 @@ export function PrincipalDashboard() {
                                 )}
                               </div>
 
-                              <h4 className="truncate font-display text-sm font-bold text-foreground">
+                              <h4 className="break-words font-display text-sm font-bold text-foreground">
                                 {cell.subject}
                               </h4>
-                              <p className="truncate text-xs text-muted-foreground">
-                                {cell.regularTeacher} · {cell.submission?.notHeldReason ?? NOT_HELD_REASONS[0]}
+                              <p className="break-words text-xs text-muted-foreground">
+                                {cell.regularTeacher} ·{' '}
+                                {cell.autoNotHeldByLeave && cell.usthadLeave
+                                  ? `Auto Not Held · Usthad On Leave (${cell.usthadLeave.reason})`
+                                  : (cell.submission?.notHeldReason ?? NOT_HELD_REASONS[0])}
                               </p>
                               {cell.submission?.substituteUsthad && (
                                 <p className="truncate text-xs font-semibold text-[#0077CC] dark:text-[#0095F6]">
@@ -3201,17 +3253,20 @@ export function PrincipalDashboard() {
                         classMatrixRows.find((r) => r.className === primaryClass) ??
                         classMatrixRows[0]
                       const isExpanded = expandedUsthadId === u.id
+                      const usthadActiveLeave = activeOnLeaveUsthads[getCanonicalUsthadId(u.id)]
 
                       return (
                         <div
                           key={u.id}
                           className={cn(
                             'flex w-full min-w-0 flex-col overflow-hidden rounded-2xl transition-colors',
-                            isExpanded
-                              ? 'bg-[#0095F6]/[0.08] ring-1 ring-[#0095F6]/30'
-                              : u.isPrincipalRole
-                                ? 'bg-[#0095F6]/[0.06]'
-                                : 'bg-muted/45',
+                            usthadActiveLeave
+                              ? 'bg-red-500/10 ring-1 ring-inset ring-red-500/35'
+                              : isExpanded
+                                ? 'bg-[#0095F6]/[0.08] ring-1 ring-[#0095F6]/30'
+                                : u.isPrincipalRole
+                                  ? 'bg-[#0095F6]/[0.06]'
+                                  : 'bg-muted/45',
                           )}
                         >
                           <button
@@ -3229,23 +3284,38 @@ export function PrincipalDashboard() {
                                 className="size-10 shrink-0 text-xs"
                               />
                               <div className="min-w-0 flex-1">
-                                <div className="flex min-w-0 items-center gap-1.5">
-                                  <h3 className="truncate font-display text-sm font-bold text-foreground">
+                                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                                  <h3
+                                    className={cn(
+                                      'break-words font-display text-sm font-bold leading-snug',
+                                      usthadActiveLeave
+                                        ? 'text-red-700 dark:text-red-300'
+                                        : 'text-foreground',
+                                    )}
+                                  >
                                     {u.name}
                                   </h3>
+                                  {usthadActiveLeave && (
+                                    <span className="shrink-0 rounded-full bg-red-600 px-2 py-0.5 text-[9px] font-bold text-white uppercase">
+                                      On Leave
+                                    </span>
+                                  )}
                                   {u.institutionalRole && (
                                     <span className="shrink-0 rounded-full bg-[#0095F6]/15 px-1.5 py-0.5 text-[9px] font-bold text-[#0077CC] dark:text-[#0095F6]">
                                       {u.institutionalRole}
                                     </span>
                                   )}
                                 </div>
-                                <p className="truncate text-[11px] text-muted-foreground tabular-nums">
+                                <p className="mt-0.5 break-words text-[11px] text-muted-foreground tabular-nums">
                                   {u.staffId} ·{' '}
                                   {assignedClasses.length > 0
                                     ? assignedClasses.join(' & ')
                                     : 'Teaching Only'}
                                   {getCanonicalUsthadId(u.id) === getActiveStaffSecretaryUsthadId()
                                     ? ' · Secretary'
+                                    : ''}
+                                  {usthadActiveLeave
+                                    ? ` · ${usthadActiveLeave.reason}`
                                     : ''}
                                 </p>
                               </div>
@@ -3498,7 +3568,7 @@ export function PrincipalDashboard() {
                           className="flex w-full min-w-0 items-center justify-between gap-2.5 overflow-hidden rounded-2xl bg-muted/45 px-3 py-2.5"
                         >
                           <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <span className="font-mono text-[11px] font-bold text-[#0077CC] dark:text-[#0095F6] tabular-nums">
                                 {cl.leaderId}
                               </span>
@@ -3516,7 +3586,7 @@ export function PrincipalDashboard() {
                                 {cl.className}
                               </span>
                             </div>
-                            <p className="mt-0.5 truncate text-xs font-semibold text-foreground">
+                            <p className="mt-1 break-words text-xs font-semibold leading-snug text-foreground">
                               {cl.studentName}
                             </p>
                           </div>
@@ -4164,37 +4234,69 @@ export function PrincipalDashboard() {
                       </div>
 
                       {leaveActionType === 'application' && (
-                        <div className="flex min-w-0 flex-col gap-1.5">
-                          <Label htmlFor="pr-leave-reason-select" className="text-xs">
-                            Reason
+                        <div className="flex min-w-0 flex-col gap-2">
+                          <Label className="text-xs font-semibold">
+                            Reason for Leave (Select one)
                           </Label>
-                          <ThemeSelect
-                            id="pr-leave-reason-select"
-                            value={leaveReason}
-                            onChange={(e) => setLeaveReason(e.target.value)}
-                            className="h-10 rounded-xl border border-input bg-background px-3 text-xs font-semibold text-foreground outline-none"
+                          <div
+                            role="radiogroup"
+                            aria-label="Reason for Leave"
+                            className="grid grid-cols-1 gap-2 sm:grid-cols-2"
                           >
-                            {leaveReasons.map((r) => (
-                              <option key={r} value={r}>
-                                {r}
-                              </option>
-                            ))}
-                          </ThemeSelect>
+                            {[...leaveReasons, LEAVE_OTHER_OPTION].map((option) => {
+                              const isSelected = leaveReason === option
+                              return (
+                                <button
+                                  key={option}
+                                  type="button"
+                                  role="radio"
+                                  aria-checked={isSelected}
+                                  onClick={() => {
+                                    setLeaveReason(option)
+                                    if (option !== LEAVE_OTHER_OPTION) {
+                                      setLeaveDetails('')
+                                    }
+                                  }}
+                                  className={cn(
+                                    'flex min-h-[40px] w-full min-w-0 items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-xs font-semibold transition-all active:scale-[0.99]',
+                                    isSelected
+                                      ? 'border-[#0095F6] bg-[#0095F6]/12 text-[#0077CC] dark:text-[#0095F6]'
+                                      : 'border-border/70 bg-background text-foreground hover:bg-muted/50',
+                                  )}
+                                >
+                                  <span
+                                    className={cn(
+                                      'flex size-4 shrink-0 items-center justify-center rounded-full border',
+                                      isSelected
+                                        ? 'border-[#0095F6] bg-[#0095F6] text-white'
+                                        : 'border-muted-foreground/40 bg-transparent',
+                                    )}
+                                  >
+                                    {isSelected && <Check className="size-2.5 stroke-[3]" aria-hidden="true" />}
+                                  </span>
+                                  <span className="min-w-0 break-words leading-snug">{option}</span>
+                                </button>
+                              )
+                            })}
+                          </div>
+
+                          {leaveReason === LEAVE_OTHER_OPTION && (
+                            <div className="mt-1 flex min-w-0 flex-col gap-1.5">
+                              <Label htmlFor="pr-leave-notes" className="text-xs">
+                                Specify Reason
+                              </Label>
+                              <Input
+                                id="pr-leave-notes"
+                                required
+                                value={leaveDetails}
+                                onChange={(e) => setLeaveDetails(e.target.value)}
+                                placeholder="Type the specific reason for leave..."
+                                className="h-10 rounded-xl text-xs"
+                              />
+                            </div>
+                          )}
                         </div>
                       )}
-
-                      <div className="flex min-w-0 flex-col gap-1.5">
-                        <Label htmlFor="pr-leave-notes" className="text-xs">
-                          Note
-                        </Label>
-                        <Input
-                          id="pr-leave-notes"
-                          value={leaveDetails}
-                          onChange={(e) => setLeaveDetails(e.target.value)}
-                          placeholder="Optional note..."
-                          className="h-10 rounded-xl text-xs"
-                        />
-                      </div>
 
                       <div className="flex items-center justify-end gap-2 pt-1">
                         <Button
@@ -4209,7 +4311,12 @@ export function PrincipalDashboard() {
                         <Button
                           type="submit"
                           size="sm"
-                          disabled={isPrincipalLeaveActionDuplicate}
+                          disabled={
+                            isPrincipalLeaveActionDuplicate ||
+                            (leaveActionType === 'application' &&
+                              leaveReason === LEAVE_OTHER_OPTION &&
+                              !leaveDetails.trim())
+                          }
                           className="rounded-xl text-xs font-semibold disabled:opacity-50"
                         >
                           {isPrincipalLeaveActionDuplicate ? 'Already Recorded ✓' : 'Save Leave'}
@@ -4302,35 +4409,53 @@ export function PrincipalDashboard() {
                       </div>
                     </div>
 
-                    {/* Mobile Zero-Overflow Compact Student List */}
+                    {/* Mobile Zero-Overflow Aligned Student Cards */}
                     <div className="flex max-h-[540px] w-full min-w-0 flex-col gap-2 overflow-y-auto lg:hidden">
                       {filteredDirectoryStudents.map((item) => (
                         <div
                           key={item.student.id}
-                          className="flex w-full min-w-0 items-center justify-between gap-2 overflow-hidden rounded-2xl bg-muted/45 px-3 py-2.5"
+                          className={cn(
+                            'flex w-full min-w-0 flex-col gap-2 overflow-hidden rounded-2xl px-3.5 py-3',
+                            item.isOnLeave
+                              ? 'bg-red-500/12 ring-1 ring-inset ring-red-500/35'
+                              : 'bg-muted/45',
+                          )}
                         >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex min-w-0 items-center gap-1.5">
-                              <p className="truncate text-xs font-bold text-foreground">
-                                {item.student.name}
-                              </p>
-                              <span
+                          <div className="flex w-full min-w-0 items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <p
                                 className={cn(
-                                  'shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-bold',
+                                  'break-words text-sm font-bold leading-snug',
                                   item.isOnLeave
-                                    ? 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
-                                    : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400',
+                                    ? 'text-red-700 dark:text-red-300'
+                                    : 'text-foreground',
                                 )}
                               >
-                                {item.isOnLeave ? 'Leave' : `${item.overallRate}%`}
-                              </span>
+                                {item.student.name}
+                              </p>
+                              <p className="mt-0.5 font-mono text-[11px] text-muted-foreground tabular-nums">
+                                {item.student.className} · {item.student.admissionNo}
+                              </p>
+                              {item.isOnLeave && item.activeLeaveEntry?.reason && (
+                                <p className="mt-0.5 break-words text-[11px] font-semibold text-red-600 dark:text-red-400">
+                                  {item.activeLeaveEntry.reason}
+                                </p>
+                              )}
                             </div>
-                            <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground tabular-nums">
-                              {item.student.className} · {item.student.admissionNo}
-                            </p>
+
+                            <span
+                              className={cn(
+                                'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums',
+                                item.isOnLeave
+                                  ? 'bg-red-600 text-white'
+                                  : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400',
+                              )}
+                            >
+                              {item.isOnLeave ? 'On Leave' : `${item.overallRate}%`}
+                            </span>
                           </div>
 
-                          <div className="flex shrink-0 items-center gap-1">
+                          <div className="flex items-center justify-end gap-1.5 border-t border-border/35 pt-2">
                             <button
                               type="button"
                               title="Edit Student"
@@ -4342,9 +4467,10 @@ export function PrincipalDashboard() {
                                 setStudentFormAdmissionNo(item.student.admissionNo)
                                 setStudentToolPanel('add')
                               }}
-                              className="flex size-8 items-center justify-center rounded-xl bg-card text-foreground active:scale-95"
+                              className="flex h-8 items-center gap-1 rounded-xl bg-card px-2.5 text-[11px] font-semibold text-foreground active:scale-95"
                             >
                               <Pencil className="size-3.5" aria-hidden="true" />
+                              Edit
                             </button>
                             <button
                               type="button"
@@ -4355,18 +4481,20 @@ export function PrincipalDashboard() {
                                 setLeaveStudentId(item.student.id)
                                 setStudentToolPanel('leave')
                               }}
-                              className="flex size-8 items-center justify-center rounded-xl bg-card text-foreground active:scale-95"
+                              className="flex h-8 items-center gap-1 rounded-xl bg-card px-2.5 text-[11px] font-semibold text-foreground active:scale-95"
                             >
                               <ClipboardCheck className="size-3.5" aria-hidden="true" />
+                              Leave
                             </button>
                             <button
                               type="button"
                               title="Parent PDF"
                               aria-label={`Parent PDF for ${item.student.name}`}
                               onClick={() => setPdfReportStudent(item.student)}
-                              className="flex size-8 items-center justify-center rounded-xl bg-[#0095F6] text-white active:scale-95"
+                              className="flex h-8 items-center gap-1 rounded-xl bg-[#0095F6] px-2.5 text-[11px] font-semibold text-white active:scale-95"
                             >
                               <FileText className="size-3.5" aria-hidden="true" />
+                              PDF
                             </button>
                             <DeleteActionMenu
                               ariaLabel={`Options for ${item.student.name}`}
@@ -4399,8 +4527,22 @@ export function PrincipalDashboard() {
                         </thead>
                         <tbody className="divide-y divide-border">
                           {filteredDirectoryStudents.map((item) => (
-                            <tr key={item.student.id} className="hover:bg-muted/25">
-                              <td className="px-3.5 py-2.5 font-semibold text-foreground whitespace-nowrap">
+                            <tr
+                              key={item.student.id}
+                              className={cn(
+                                item.isOnLeave
+                                  ? 'bg-red-500/10 hover:bg-red-500/15'
+                                  : 'hover:bg-muted/25',
+                              )}
+                            >
+                              <td
+                                className={cn(
+                                  'px-3.5 py-2.5 font-semibold whitespace-nowrap',
+                                  item.isOnLeave
+                                    ? 'text-red-700 dark:text-red-300'
+                                    : 'text-foreground',
+                                )}
+                              >
                                 {item.student.name}
                               </td>
                               <td className="px-3.5 py-2.5 font-mono text-muted-foreground tabular-nums whitespace-nowrap">
@@ -4414,7 +4556,7 @@ export function PrincipalDashboard() {
                               </td>
                               <td className="px-3.5 py-2.5 whitespace-nowrap">
                                 {item.isOnLeave ? (
-                                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-600 dark:text-amber-300 whitespace-nowrap">
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-red-600 px-2.5 py-0.5 text-[11px] font-bold text-white whitespace-nowrap">
                                     On Leave ({item.activeLeaveEntry?.reason})
                                   </span>
                                 ) : (
