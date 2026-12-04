@@ -6600,11 +6600,272 @@ export function loadActiveOnLeaveStudentsForClass(
   return result
 }
 
+export const LEAVE_OTHER_OPTION = 'Other' as const
+
+export const USTHAD_LEAVE_REASONS = [
+  'Medical / Hospital Visit',
+  'Home Visit / Family Need',
+  'Official Duty / Academic Program',
+  'Personal / Emergency',
+] as const
+
+export interface UsthadLeaveEntry {
+  id: string
+  usthadId: string
+  usthadName: string
+  staffId: string
+  recordType: 'application' | 'return'
+  dateString: string
+  timeString: string
+  reason: string
+  details: string
+  createdAtMs: number
+}
+
+export interface ActiveUsthadLeaveInfo {
+  usthadId: string
+  usthadName: string
+  staffId: string
+  reason: string
+  details: string
+  sinceDate: string
+  sinceTime: string
+  entry: UsthadLeaveEntry
+}
+
+export const USTHAD_LEAVE_RECORDS_UPDATED_EVENT = 'ics-usthad-leave-records-updated'
+const RTDB_USTHAD_LEAVES_PATH = 'campusUsthadLeaves'
+let usthadLeavesRtdbSyncStarted = false
+
+function getUsthadLeaveStorageKey(usthadId: string): string {
+  const canonical = getCanonicalUsthadId(usthadId)
+  return `ics_usthad_leave_records_v1_${sanitizeLeaveStudentId(canonical)}`
+}
+
+export function loadUsthadLeaveRecordsLocal(usthadId: string): UsthadLeaveEntry[] {
+  if (typeof window === 'undefined' || !usthadId) return []
+  try {
+    const raw = window.localStorage.getItem(getUsthadLeaveStorageKey(usthadId))
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return (parsed as UsthadLeaveEntry[]).sort(
+      (a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0),
+    )
+  } catch {
+    return []
+  }
+}
+
+export function loadAllUsthadLeaveRecordsLocal(): UsthadLeaveEntry[] {
+  if (typeof window === 'undefined') return []
+  const seenIds = new Set<string>()
+  const all: UsthadLeaveEntry[] = []
+  for (const u of OFFICIAL_CLASS_USTHADS) {
+    const cid = getCanonicalUsthadId(u.id)
+    if (seenIds.has(cid)) continue
+    seenIds.add(cid)
+    all.push(...loadUsthadLeaveRecordsLocal(cid))
+  }
+  return all.sort((a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0))
+}
+
+export function saveUsthadLeaveRecordsLocalAndSync(
+  usthadId: string,
+  list: UsthadLeaveEntry[],
+): void {
+  if (typeof window === 'undefined' || !usthadId) return
+  const canonical = getCanonicalUsthadId(usthadId)
+  const safeKey = sanitizeLeaveStudentId(canonical)
+  const sorted = [...list].sort(
+    (a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0),
+  )
+  try {
+    window.localStorage.setItem(getUsthadLeaveStorageKey(canonical), JSON.stringify(sorted))
+  } catch {
+    // Ignore storage quota errors
+  }
+  window.dispatchEvent(
+    new CustomEvent(USTHAD_LEAVE_RECORDS_UPDATED_EVENT, { detail: { usthadId: canonical } }),
+  )
+
+  try {
+    const cleanEntries = JSON.parse(JSON.stringify(sorted))
+    void rtdbSet(rtdbRef(rtdb, `${RTDB_USTHAD_LEAVES_PATH}/${sanitizeRtdbKey(safeKey)}`), {
+      usthadId: canonical,
+      updatedAtMs: Date.now(),
+      entries: cleanEntries,
+    }).catch(() => {})
+  } catch {
+    // Ignore RTDB write errors when offline
+  }
+}
+
+export function ensureUsthadLeavesRtdbSync(): void {
+  if (typeof window === 'undefined' || usthadLeavesRtdbSyncStarted) return
+  usthadLeavesRtdbSyncStarted = true
+  try {
+    onValue(
+      rtdbRef(rtdb, RTDB_USTHAD_LEAVES_PATH),
+      (snapshot) => {
+        const raw = snapshot.val() as Record<
+          string,
+          { usthadId?: string; updatedAtMs?: number; entries?: unknown[] }
+        > | null
+        if (!raw || typeof raw !== 'object') return
+        let anyChanged = false
+        for (const [key, payload] of Object.entries(raw)) {
+          if (!payload || typeof payload !== 'object') continue
+          const canonical = getCanonicalUsthadId(payload.usthadId || key)
+          if (!canonical) continue
+          const remoteEntries = Array.isArray(payload.entries) ? payload.entries : []
+          const storageKey = getUsthadLeaveStorageKey(canonical)
+          const serialized = JSON.stringify(remoteEntries)
+          try {
+            const prev = window.localStorage.getItem(storageKey)
+            if (prev !== serialized) {
+              window.localStorage.setItem(storageKey, serialized)
+              anyChanged = true
+            }
+          } catch {
+            // Ignore storage errors
+          }
+        }
+        if (anyChanged) {
+          window.dispatchEvent(new CustomEvent(USTHAD_LEAVE_RECORDS_UPDATED_EVENT))
+        }
+      },
+      () => {},
+    )
+  } catch {
+    usthadLeavesRtdbSyncStarted = false
+  }
+}
+
+export function loadActiveOnLeaveUsthads(
+  targetDateIso?: string,
+): Record<string, ActiveUsthadLeaveInfo> {
+  const result: Record<string, ActiveUsthadLeaveInfo> = {}
+  if (typeof window === 'undefined') return result
+  const seen = new Set<string>()
+  for (const u of OFFICIAL_CLASS_USTHADS) {
+    const cid = getCanonicalUsthadId(u.id)
+    if (seen.has(cid)) continue
+    seen.add(cid)
+    const entries = loadUsthadLeaveRecordsLocal(cid)
+    if (entries.length === 0) continue
+    const latest = entries[0]
+    if (!latest || latest.recordType !== 'application') continue
+
+    const rawDate = String(latest.dateString ?? '').trim()
+    let leaveDateIso = ''
+    if (/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
+      leaveDateIso = rawDate
+    } else if (rawDate) {
+      const parsed = parseHolidayDateString(rawDate)
+      if (parsed) {
+        leaveDateIso = formatDateKey(parsed.year, parsed.month, parsed.day)
+      }
+    }
+
+    if (targetDateIso && leaveDateIso && targetDateIso < leaveDateIso) {
+      continue
+    }
+
+    result[cid] = {
+      usthadId: cid,
+      usthadName: latest.usthadName || u.name,
+      staffId: latest.staffId || u.staffId,
+      reason: latest.reason?.trim() || 'On Leave',
+      details: latest.details?.trim() || '',
+      sinceDate: rawDate || leaveDateIso,
+      sinceTime: String(latest.timeString ?? ''),
+      entry: latest,
+    }
+  }
+  return result
+}
+
+export function resolveUsthadProfileByTeacherName(
+  teacherName: string,
+): ClassUsthadProfile | undefined {
+  const clean = teacherName.trim()
+  if (!clean) return undefined
+  const byId = OFFICIAL_CLASS_USTHADS.find(
+    (u) =>
+      getCanonicalUsthadId(u.id) === getCanonicalUsthadId(clean) ||
+      u.staffId.toLowerCase() === clean.toLowerCase(),
+  )
+  if (byId) return byId
+  return OFFICIAL_CLASS_USTHADS.find((u) => doesPeriodTeacherMatchUsthad(clean, u))
+}
+
+export function getUsthadActiveLeaveForDate(
+  usthadOrName: ClassUsthadProfile | string | null | undefined,
+  targetDateIso?: string,
+): ActiveUsthadLeaveInfo | null {
+  if (!usthadOrName) return null
+  const activeMap = loadActiveOnLeaveUsthads(targetDateIso)
+  if (Object.keys(activeMap).length === 0) return null
+
+  if (typeof usthadOrName === 'string') {
+    const directCanonical = getCanonicalUsthadId(usthadOrName)
+    if (activeMap[directCanonical]) return activeMap[directCanonical]
+    const matched = resolveUsthadProfileByTeacherName(usthadOrName)
+    if (matched) {
+      const matchedId = getCanonicalUsthadId(matched.id)
+      if (activeMap[matchedId]) return activeMap[matchedId]
+    }
+    return null
+  }
+
+  const cid = getCanonicalUsthadId(usthadOrName.id)
+  return activeMap[cid] ?? null
+}
+
+export function getUsthadWeekendExemptionStatus(
+  usthad: Pick<ClassUsthadProfile, 'id' | 'isPrincipalRole'>,
+  nowInput?: Date,
+): {
+  isPrincipal: boolean
+  isExemptNow: boolean
+  shortBadge: string
+  scheduleNote: string
+} {
+  const now = nowInput ?? new Date()
+  const day = now.getDay() // 0=Sun ... 4=Thu, 5=Fri, 6=Sat
+  const hour = now.getHours()
+  const cid = getCanonicalUsthadId(usthad.id)
+  const isPrincipal = Boolean(usthad.isPrincipalRole) || cid === 'usthad-07'
+
+  if (isPrincipal) {
+    const isExemptNow = day === 6
+    return {
+      isPrincipal: true,
+      isExemptNow,
+      shortBadge: isExemptNow ? 'Weekly Off (Saturday)' : 'Principal Leave',
+      scheduleNote:
+        'Principal weekly leave is every Saturday (registration not required on Saturday). Register leave here when going on any other day.',
+    }
+  }
+
+  // Other Usthads: Thursday after classes (~4:00 PM) through Friday until Saturday first class (~8:00 AM)
+  const isExemptNow = (day === 4 && hour >= 16) || day === 5 || (day === 6 && hour < 8)
+  return {
+    isPrincipal: false,
+    isExemptNow,
+    shortBadge: isExemptNow ? 'Weekly Home Visit Window' : 'Register When Away',
+    scheduleNote:
+      'Leaving after Thursday classes and returning for Saturday 1st class does not require leave registration. Register leave here when away on other days/times.',
+  }
+}
+
 // Start real-time Firebase Firestore campus config & period attendance listeners on browser boot
 if (typeof window !== 'undefined') {
   try {
     ensureLiveCampusFirestoreSync()
     ensureStudentLeavesRtdbSync()
+    ensureUsthadLeavesRtdbSync()
   } catch {
     // Ignore init errors
   }

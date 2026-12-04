@@ -101,6 +101,7 @@ export interface ParsedNotificationTarget {
   callAction?: 'accept' | 'decline'
   targetClass?: string
   periodIndex?: number
+  attendanceAction?: 'mark' | 'not_held'
 }
 
 export interface PendingClassAttendanceTarget {
@@ -110,6 +111,7 @@ export interface PendingClassAttendanceTarget {
   timeRange?: string
   usthadStaffId?: string
   roleHint?: 'usthad' | 'principal'
+  attendanceAction?: 'mark' | 'not_held'
   createdAtMs: number
 }
 
@@ -220,6 +222,7 @@ export function parseNotificationHref(rawHref?: string | null): ParsedNotificati
   let callAction: 'accept' | 'decline' | undefined
   let targetClass: string | undefined
   let periodIndex: number | undefined
+  let attendanceAction: 'mark' | 'not_held' | undefined
   if (qIdx >= 0) {
     try {
       const params = new URLSearchParams(withoutHash.slice(qIdx + 1))
@@ -246,6 +249,10 @@ export function parseNotificationHref(rawHref?: string | null): ParsedNotificati
           periodIndex = parsedPeriod
         }
       }
+      const rawAction = params.get('action')
+      if (rawAction === 'mark' || rawAction === 'not_held') {
+        attendanceAction = rawAction
+      }
     } catch {
       // Ignore malformed query string
     }
@@ -257,6 +264,7 @@ export function parseNotificationHref(rawHref?: string | null): ParsedNotificati
   if (callAction) queryParts.push(`callAction=${encodeURIComponent(callAction)}`)
   if (targetClass) queryParts.push(`class=${encodeURIComponent(targetClass)}`)
   if (periodIndex) queryParts.push(`period=${encodeURIComponent(String(periodIndex))}`)
+  if (attendanceAction) queryParts.push(`action=${encodeURIComponent(attendanceAction)}`)
   const normalizedHref = queryParts.length > 0 ? `#${baseHash}?${queryParts.join('&')}` : `#${baseHash}`
 
   return {
@@ -267,6 +275,7 @@ export function parseNotificationHref(rawHref?: string | null): ParsedNotificati
     callAction,
     targetClass,
     periodIndex,
+    attendanceAction,
   }
 }
 
@@ -356,6 +365,7 @@ export function dispatchNotificationNavigation(rawHref?: string | null): boolean
     setPendingClassAttendanceTarget({
       className: parsed.targetClass,
       periodIndex: parsed.periodIndex,
+      attendanceAction: parsed.attendanceAction,
     })
   }
 

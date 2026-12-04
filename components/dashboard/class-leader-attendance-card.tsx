@@ -33,14 +33,17 @@ import {
   LEAVE_RECORDS_UPDATED_EVENT,
   NOT_HELD_REASONS,
   OFFICIAL_CLASS_USTHADS,
+  USTHAD_LEAVE_RECORDS_UPDATED_EVENT,
   deletePeriodAttendanceSubmission,
   doesUsthadMatchTeacherName,
   ensureStudentLeavesRtdbSync,
+  ensureUsthadLeavesRtdbSync,
   getActiveSemester,
   getAttendanceDayHolidayStatus,
   getCanonicalUsthadId,
   getClassLeadersForClass,
   getClassSemesterTimetable,
+  getUsthadActiveLeaveForDate,
   isNonTeachingTimetableSlot,
   loadActiveOnLeaveStudentsForClass,
   loadCustomNotices,
@@ -104,6 +107,8 @@ type ClassLeaderAttendanceCardProps = {
   controlledPeriodIndex?: number
   onControlledPeriodIndexChange?: (periodIndex: number) => void
   inlineFocusedMode?: boolean
+  initialAction?: 'mark' | 'not_held' | null
+  actionNonce?: number
   onAttendanceSubmitted?: (summaryMessage: string) => void
 }
 
@@ -120,6 +125,8 @@ export function ClassLeaderAttendanceCard({
   controlledPeriodIndex,
   onControlledPeriodIndexChange,
   inlineFocusedMode = false,
+  initialAction = null,
+  actionNonce = 0,
   onAttendanceSubmitted,
 }: ClassLeaderAttendanceCardProps) {
   const [internalDate, setInternalDate] = useState<string>(getTodayDateString)
@@ -296,8 +303,21 @@ export function ClassLeaderAttendanceCard({
   const isEditingLocked =
     isPeriodLockedForUsthad || isLockedByUsthadForLeader || dayHolidayStatus.isHoliday
 
+  const activePeriodUsthadLeave = useMemo(
+    () => getUsthadActiveLeaveForDate(activePeriod.teacher, selectedDate),
+    [activePeriod.teacher, selectedDate, configVersion],
+  )
+
+  const isAutoNotHeldByUsthadLeave = Boolean(
+    activePeriodUsthadLeave &&
+      !isAssignedSubstituteForActivePeriod &&
+      existingSubmission?.sessionStatus !== 'substituted' &&
+      draftSessionStatus !== 'substituted',
+  )
+
   useEffect(() => {
     ensureStudentLeavesRtdbSync()
+    ensureUsthadLeavesRtdbSync()
     function syncAll() {
       setSubmissions(loadPeriodAttendanceSubmissions())
       setOnLeaveStudentsMap(loadActiveOnLeaveStudentsForClass(leader.className, selectedDate))
@@ -308,12 +328,14 @@ export function ClassLeaderAttendanceCard({
     window.addEventListener('ics-period-attendance-updated', syncAll)
     window.addEventListener('ics-academy-config-updated', syncAll)
     window.addEventListener(LEAVE_RECORDS_UPDATED_EVENT, syncAll)
+    window.addEventListener(USTHAD_LEAVE_RECORDS_UPDATED_EVENT, syncAll)
     window.addEventListener('ics-notices-updated', syncAll)
     window.addEventListener('storage', syncAll)
     return () => {
       window.removeEventListener('ics-period-attendance-updated', syncAll)
       window.removeEventListener('ics-academy-config-updated', syncAll)
       window.removeEventListener(LEAVE_RECORDS_UPDATED_EVENT, syncAll)
+      window.removeEventListener(USTHAD_LEAVE_RECORDS_UPDATED_EVENT, syncAll)
       window.removeEventListener('ics-notices-updated', syncAll)
       window.removeEventListener('storage', syncAll)
     }
@@ -379,7 +401,30 @@ export function ClassLeaderAttendanceCard({
     leader.className,
   ])
 
-  const isSessionNotHeld = draftSessionStatus === 'not-held'
+  // Apply deep-link action ('not_held' from Arabic 5 PM 'لا' button or 'mark' from 'نعم')
+  useEffect(() => {
+    if (!initialAction || isEditingLocked) return
+    if (initialAction === 'not_held') {
+      setDraftSessionStatus('not-held')
+      setNotHeldReasonOpen(true)
+      window.setTimeout(() => {
+        const btn = document.getElementById(
+          `confirm-not-held-btn-${leader.className}-${activePeriod.index}`,
+        )
+        if (btn) {
+          btn.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          btn.focus()
+        }
+      }, 220)
+    } else if (initialAction === 'mark') {
+      if (!isAutoNotHeldByUsthadLeave) {
+        setDraftSessionStatus('conducted')
+        setNotHeldReasonOpen(false)
+      }
+    }
+  }, [initialAction, actionNonce, isEditingLocked, isAutoNotHeldByUsthadLeave, leader.className, activePeriod.index])
+
+  const isSessionNotHeld = draftSessionStatus === 'not-held' || isAutoNotHeldByUsthadLeave
   const isSessionSubstituted = draftSessionStatus === 'substituted'
 
   const selectedSubstituteUsthad = useMemo(
@@ -1054,12 +1099,16 @@ export function ClassLeaderAttendanceCard({
                     </div>
                   </div>
                   <Button
+                    id={`confirm-not-held-btn-${leader.className}-${activePeriod.index}`}
                     type="button"
                     disabled={
                       isEditingLocked || Boolean(existingSubmission && !hasUnsavedChanges)
                     }
                     onClick={handleSaveClassNotHeld}
-                    className="h-10 rounded-full bg-red-600 px-4 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50 whitespace-nowrap shrink-0"
+                    className={cn(
+                      'h-10 rounded-full bg-red-600 px-4 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50 whitespace-nowrap shrink-0',
+                      initialAction === 'not_held' && 'ring-4 ring-red-500/40 animate-pulse',
+                    )}
                   >
                     <ShieldAlert className="mr-1.5 size-4" aria-hidden="true" />
                     {existingSubmission?.sessionStatus === 'not-held' && !hasUnsavedChanges
@@ -1293,11 +1342,13 @@ export function ClassLeaderAttendanceCard({
         {/* Student Roster List for Selected Period */}
         <div className="relative overflow-hidden rounded-2xl bg-muted/35">
           {isSessionNotHeld && (
-            <div className="flex items-center justify-between gap-3 bg-red-500/12 px-4 py-3 text-xs text-red-700 dark:text-red-300">
-              <div className="flex items-center gap-2 font-semibold">
-                <AlertTriangle className="size-4 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
+            <div className="flex items-center justify-between gap-3 bg-red-500/15 px-4 py-3 text-xs text-red-700 dark:text-red-300">
+              <div className="flex items-start gap-2 font-semibold">
+                <AlertTriangle className="mt-0.5 size-4 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
                 <span>
-                  Student attendance is locked because {activePeriod.label} ({activePeriod.subject}) was not held.
+                  {isAutoNotHeldByUsthadLeave && activePeriodUsthadLeave
+                    ? `Auto Not Held: ${activePeriodUsthadLeave.usthadName} is currently on leave (${activePeriodUsthadLeave.reason}). All classes remain automatically marked Not Held until campus return or Substitute assignment.`
+                    : `Student attendance is locked because ${activePeriod.label} (${activePeriod.subject}) was not held.`}
                 </span>
               </div>
             </div>
@@ -1341,10 +1392,10 @@ export function ClassLeaderAttendanceCard({
                   className={cn(
                     'flex flex-col gap-2.5 px-4 py-3 transition-colors',
                     isLiveOnLeave && !isSessionNotHeld
-                      ? 'bg-muted/25 opacity-55'
+                      ? 'bg-red-500/12 ring-1 ring-inset ring-red-500/30'
                       : 'hover:bg-muted/35',
                     !isSessionNotHeld && !isLiveOnLeave && status === 'absent' && 'bg-red-500/[0.05]',
-                    !isSessionNotHeld && !isLiveOnLeave && status === 'leave' && 'bg-amber-500/[0.05]',
+                    !isSessionNotHeld && !isLiveOnLeave && status === 'leave' && 'bg-red-500/10',
                   )}
                 >
                   <div className="flex flex-col justify-between gap-3 sm:grid sm:grid-cols-[2.5rem_1.5fr_1fr_1.4fr] sm:items-center sm:gap-4">
@@ -1352,12 +1403,14 @@ export function ClassLeaderAttendanceCard({
                       {String(index + 1).padStart(2, '0')}
                     </span>
 
-                    <div className="flex flex-col">
+                    <div className="flex min-w-0 flex-col">
                       <div className="flex flex-wrap items-center gap-2">
                         <span
                           className={cn(
-                            'font-medium whitespace-nowrap',
-                            isLiveOnLeave ? 'text-muted-foreground' : 'text-foreground',
+                            'break-words font-medium',
+                            isLiveOnLeave
+                              ? 'font-bold text-red-700 dark:text-red-300'
+                              : 'text-foreground',
                           )}
                         >
                           {student.name}
@@ -1374,6 +1427,11 @@ export function ClassLeaderAttendanceCard({
                           )
                         })()}
                       </div>
+                      {isLiveOnLeave && onLeaveStudentsMap[student.id]?.reason && (
+                        <span className="mt-0.5 text-[11px] font-semibold text-red-600 dark:text-red-400">
+                          On Leave · {onLeaveStudentsMap[student.id].reason}
+                        </span>
+                      )}
                       {(isStaffViewer || student.id === leader.id) && (
                         <span className="text-xs text-muted-foreground tabular-nums sm:hidden">
                           {student.admissionNo}
@@ -1395,13 +1453,16 @@ export function ClassLeaderAttendanceCard({
                       {isSessionNotHeld ? (
                         <span className="inline-flex items-center gap-1.5 rounded-full bg-red-500/15 px-3 py-1.5 text-xs font-semibold text-red-600 dark:text-red-400">
                           <Lock className="size-3.5" aria-hidden="true" />
-                          Class Not Held (Locked)
+                          {isAutoNotHeldByUsthadLeave
+                            ? 'Not Held (Usthad On Leave)'
+                            : 'Class Not Held (Locked)'}
                         </span>
                       ) : isLiveOnLeave ? (
                         <span
                           aria-disabled="true"
-                          className="inline-flex cursor-not-allowed select-none items-center gap-1.5 rounded-full bg-muted/80 px-3.5 py-1.5 text-xs font-semibold text-muted-foreground"
+                          className="inline-flex cursor-not-allowed select-none items-center gap-1.5 rounded-full bg-red-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs"
                         >
+                          <Lock className="size-3" aria-hidden="true" />
                           On Leave
                         </span>
                       ) : isEditingLocked ? (

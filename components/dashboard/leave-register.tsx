@@ -15,6 +15,7 @@ import {
 import {
   AlertCircle,
   CalendarClock,
+  Check,
   CheckCircle2,
   ClipboardList,
   Clock,
@@ -1184,12 +1185,12 @@ export function DateSelectGroup({ idPrefix, label, value, onChange }: DateSelect
     : Array.from(new Set([value.year, ...baseYears])).sort()
 
   return (
-    <div className="flex flex-col gap-2" role="group" aria-labelledby={`${idPrefix}-label`}>
+    <div className="flex min-w-0 flex-col gap-2" role="group" aria-labelledby={`${idPrefix}-label`}>
       <Label id={`${idPrefix}-label`} htmlFor={`${idPrefix}-day`}>
         {label}
       </Label>
-      <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
-        <div className="relative">
+      <div className="grid min-w-0 grid-cols-3 gap-1.5 sm:gap-2">
+        <div className="relative min-w-0">
           <label htmlFor={`${idPrefix}-day`} className="sr-only">
             Day
           </label>
@@ -1209,7 +1210,7 @@ export function DateSelectGroup({ idPrefix, label, value, onChange }: DateSelect
           </ThemeSelect>
         </div>
 
-        <div className="relative">
+        <div className="relative min-w-0">
           <label htmlFor={`${idPrefix}-month`} className="sr-only">
             Month
           </label>
@@ -1229,7 +1230,7 @@ export function DateSelectGroup({ idPrefix, label, value, onChange }: DateSelect
           </ThemeSelect>
         </div>
 
-        <div className="relative">
+        <div className="relative min-w-0">
           <label htmlFor={`${idPrefix}-year`} className="sr-only">
             Year
           </label>
@@ -1271,8 +1272,8 @@ export function TimeSelectGroup({
   onResetToLive,
 }: TimeSelectGroupProps) {
   return (
-    <div className="flex flex-col gap-2" role="group" aria-labelledby={`${idPrefix}-label`}>
-      <div className="flex items-center justify-between gap-2">
+    <div className="flex min-w-0 flex-col gap-2" role="group" aria-labelledby={`${idPrefix}-label`}>
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
         <Label id={`${idPrefix}-label`} htmlFor={`${idPrefix}-hour`}>
           {label}
         </Label>
@@ -1281,19 +1282,19 @@ export function TimeSelectGroup({
             type="button"
             onClick={onResetToLive}
             className={cn(
-              'inline-flex items-center gap-1 text-[11px] font-semibold transition-colors',
+              'inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold whitespace-nowrap transition-colors',
               isManual
                 ? 'text-lime hover:underline'
                 : 'text-muted-foreground/80 hover:text-foreground',
             )}
             title="Sync with current phone time"
           >
-            <Clock className="size-3" aria-hidden="true" />
+            <Clock className="size-3 shrink-0" aria-hidden="true" />
             <span>{isManual ? 'Use Current Time' : 'Live Phone Time'}</span>
           </button>
         )}
       </div>
-      <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
+      <div className="grid min-w-0 grid-cols-3 gap-1.5 sm:gap-2">
         <div className="relative">
           <label htmlFor={`${idPrefix}-hour`} className="sr-only">
             Hour
@@ -1420,10 +1421,13 @@ function LeaveApplicationForm({
 
   const selectedDateString = `${departureDate.day} ${departureDate.month} ${departureDate.year}`
   const isLeaveBlocked = !isReRegister && isOnLeave
+  const isOtherInvalid = showDetails && details.trim().length === 0
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (overLimit || !reason || isLeaveBlocked) return
+    if (overLimit || !reason || isLeaveBlocked || isOtherInvalid) return
+
+    const finalReason = showDetails ? details.trim() : reason
 
     void onRecord({
       studentId: student.id,
@@ -1432,8 +1436,8 @@ function LeaveApplicationForm({
       recordType: 'application',
       dateString: selectedDateString,
       timeString: `${departureTime.hour}:${departureTime.minute} ${departureTime.period}`,
-      reason,
-      details: showDetails ? details : '',
+      reason: finalReason,
+      details: showDetails ? details.trim() : '',
       status: 'pending',
     })
 
@@ -1443,15 +1447,17 @@ function LeaveApplicationForm({
     resetToLiveDateTime()
   }
 
+  const singleSelectOptions = [...leaveReasons, 'Other'] as const
+
   return (
-    <form onSubmit={handleSubmit} onChange={() => setSubmitted(false)} className="flex flex-col gap-5">
+    <form onSubmit={handleSubmit} onChange={() => setSubmitted(false)} className="flex min-w-0 flex-col gap-5">
       {latestApplicationEntry && isLeaveBlocked ? (
         <div
           role="alert"
           className="flex items-start gap-3 rounded-xl border border-red-500/35 bg-red-500/10 p-3.5 text-xs leading-relaxed text-red-700 dark:text-red-300"
         >
           <AlertCircle className="mt-0.5 size-4 shrink-0 text-red-500 dark:text-red-400" aria-hidden="true" />
-          <div className="space-y-1">
+          <div className="min-w-0 space-y-1">
             <p className="font-semibold text-red-800 dark:text-red-200">
               Currently On Leave — Register Return First
             </p>
@@ -1465,7 +1471,7 @@ function LeaveApplicationForm({
         </div>
       ) : null}
 
-      <div className="grid gap-3.5 sm:grid-cols-2 sm:gap-5">
+      <div className="grid min-w-0 gap-3.5 sm:grid-cols-2 sm:gap-5">
         <DateSelectGroup
           idPrefix="departure-date"
           label="Departure date"
@@ -1488,31 +1494,53 @@ function LeaveApplicationForm({
         />
       </div>
 
-      <div className="flex flex-col gap-2">
-        <Label htmlFor="leave-reason">Reason</Label>
-        <ThemeSelect
-          id="leave-reason"
-          name="reason"
-          required
-          value={reason}
-          onChange={(event) => setReason(event.target.value)}
-          className={cn(fieldClassName, 'cursor-pointer')}
+      <div className="flex min-w-0 flex-col gap-2">
+        <Label id="student-leave-reason-label">Select Leave Reason (Choose 1)</Label>
+        <div
+          role="radiogroup"
+          aria-labelledby="student-leave-reason-label"
+          className="grid grid-cols-1 gap-1.5"
         >
-          <option value="" disabled>
-            Select a reason
-          </option>
-          {leaveReasons.map((r) => (
-            <option key={r} value={r}>
-              {r}
-            </option>
-          ))}
-        </ThemeSelect>
+          {singleSelectOptions.map((opt) => {
+            const isSelected = reason === opt
+            return (
+              <button
+                key={opt}
+                type="button"
+                role="radio"
+                aria-checked={isSelected}
+                onClick={() => {
+                  setReason(opt)
+                  if (opt !== 'Other') setDetails('')
+                }}
+                className={cn(
+                  'flex min-w-0 items-center justify-start gap-2.5 rounded-xl px-3.5 py-2.5 text-left text-xs font-medium transition-all active:scale-[0.99]',
+                  isSelected
+                    ? 'bg-[#0095F6]/15 font-semibold text-[#0077CC] ring-1 ring-[#0095F6]/40 dark:text-[#38BDF8]'
+                    : 'bg-muted/50 text-foreground/85 hover:bg-muted',
+                )}
+              >
+                <span
+                  className={cn(
+                    'flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors',
+                    isSelected
+                      ? 'border-[#0095F6] bg-[#0095F6] text-white'
+                      : 'border-muted-foreground/40 bg-background',
+                  )}
+                >
+                  {isSelected ? <Check className="size-2.5" aria-hidden="true" /> : null}
+                </span>
+                <span className="min-w-0 break-words">{opt}</span>
+              </button>
+            )
+          })}
+        </div>
       </div>
 
       {showDetails ? (
-        <div className="flex flex-col gap-2 animate-in fade-in-0 slide-in-from-top-1 duration-300">
-          <div className="flex items-center justify-between">
-            <Label htmlFor="leave-details">Detailed reason</Label>
+        <div className="flex min-w-0 flex-col gap-2 animate-in fade-in-0 slide-in-from-top-1 duration-200">
+          <div className="flex items-center justify-between gap-2">
+            <Label htmlFor="leave-details">Specify Custom Leave Reason</Label>
             <span
               id="leave-details-count"
               className={cn('text-xs tabular-nums', overLimit ? 'text-destructive' : 'text-muted-foreground')}
@@ -1523,14 +1551,15 @@ function LeaveApplicationForm({
           <textarea
             id="leave-details"
             name="details"
-            rows={6}
+            rows={3}
             required
+            autoFocus
             value={details}
             onChange={(event) => setDetails(event.target.value)}
-            placeholder="Max 1000 words"
+            placeholder="Type your specific reason for leave..."
             aria-describedby="leave-details-count"
             aria-invalid={overLimit || undefined}
-            className={cn(fieldClassName, 'h-auto min-h-36 resize-y py-3 leading-relaxed')}
+            className={cn(fieldClassName, 'h-auto min-h-24 resize-y py-2.5 leading-relaxed')}
           />
         </div>
       ) : null}
@@ -1539,7 +1568,7 @@ function LeaveApplicationForm({
 
       <Button
         type="submit"
-        disabled={overLimit || isLeaveBlocked}
+        disabled={!reason || isOtherInvalid || overLimit || isLeaveBlocked}
         className="h-11 w-full rounded-full font-semibold sm:w-auto sm:self-end sm:px-8"
       >
         Submit Registration

@@ -6,8 +6,10 @@ import {
   CLASS_USTHADS,
   getActiveSemester,
   getClassSemesterTimetableByClassName,
+  getUsthadActiveLeaveForDate,
   getUsthadEffectivePeriodsForDate,
   isNonTeachingTimetableSlot,
+  loadActiveOnLeaveStudentsForClass,
   loadPeriodAttendanceSubmissions,
   normalizeArabicTimetableText,
   normalizeClassName,
@@ -232,6 +234,7 @@ function drawFooterPageNumbers(
 function summarizeSubmissionCounts(
   sub: PeriodAttendanceSubmission | undefined,
   className: string,
+  dateIso?: string,
 ): {
   total: number
   present: number
@@ -257,11 +260,14 @@ function summarizeSubmissionCounts(
     }
   }
 
+  const liveLeaveMap = loadActiveOnLeaveStudentsForClass(className, dateIso)
+
   let present = 0
   let absent = 0
   let leave = 0
   for (const st of batchStudents) {
-    const status = sub.records[st.id] ?? 'present'
+    const liveLeave = liveLeaveMap[st.id]
+    const status = liveLeave ? 'leave' : (sub.records[st.id] ?? 'present')
     if (status === 'absent') {
       absent += 1
       absentDetails.push({
@@ -274,7 +280,7 @@ function summarizeSubmissionCounts(
       leaveDetails.push({
         name: st.name,
         admNo: st.admissionNo,
-        reason: sub.reasons?.[st.id] || 'Leave',
+        reason: liveLeave?.reason || sub.reasons?.[st.id] || 'On Leave',
       })
     } else {
       present += 1
@@ -330,18 +336,28 @@ export async function exportUsthadDailyAttendanceVectorPdf(params: {
   let totalAbsent = 0
   let totalLeave = 0
 
+  const usthadLeaveInfo = getUsthadActiveLeaveForDate(usthad, dateIso)
+
   const enrichedSlots = slots.map((slot) => {
     const key = `${dateIso}__${slot.className}__${slot.periodIndex}`
     const sub = subsMap[key]
-    const counts = summarizeSubmissionCounts(sub, slot.className)
-    const hasRecords = Boolean(sub?.records && Object.keys(sub.records).length > 0)
-    if (sub && (sub.sessionStatus === 'not-held' || hasRecords)) {
+    const isAutoNotHeld = Boolean(
+      usthadLeaveInfo &&
+        !slot.isSubstituteSlot &&
+        !slot.substitutedToUsthad &&
+        sub?.sessionStatus !== 'substituted',
+    )
+    const counts = isAutoNotHeld
+      ? summarizeSubmissionCounts(undefined, slot.className, dateIso)
+      : summarizeSubmissionCounts(sub, slot.className, dateIso)
+    const hasRecords = Boolean(!isAutoNotHeld && sub?.records && Object.keys(sub.records).length > 0)
+    if (isAutoNotHeld || (sub && (sub.sessionStatus === 'not-held' || hasRecords))) {
       markedPeriods += 1
       totalPresent += counts.present
       totalAbsent += counts.absent
       totalLeave += counts.leave
     }
-    return { slot, sub, counts, hasRecords }
+    return { slot, sub, counts, hasRecords, isAutoNotHeld }
   })
 
   // KPI strip
@@ -353,7 +369,7 @@ export async function exportUsthadDailyAttendanceVectorPdf(params: {
       color: [0, 146, 69] as const,
     },
     { label: 'TOTAL ABSENT', value: String(totalAbsent), color: [220, 38, 38] as const },
-    { label: 'TOTAL LEAVE', value: String(totalLeave), color: [217, 119, 6] as const },
+    { label: 'TOTAL ON LEAVE', value: String(totalLeave), color: [220, 38, 38] as const },
   ]
   const cardGap = 3
   const cardW = (contentW - cardGap * 3) / 4
@@ -413,10 +429,13 @@ export async function exportUsthadDailyAttendanceVectorPdf(params: {
     pdf.text('No scheduled or substitute periods found for this date.', marginX + 4, y + 5.7)
     y += 12
   } else {
-    enrichedSlots.forEach(({ slot, sub, counts, hasRecords }, idx) => {
+    enrichedSlots.forEach(({ slot, sub, counts, hasRecords, isAutoNotHeld }, idx) => {
       ensureSpace(8)
       const rowH = 7.4
-      if (idx % 2 === 1) {
+      if (isAutoNotHeld || sub?.sessionStatus === 'not-held') {
+        pdf.setFillColor(254, 242, 242)
+        pdf.rect(marginX, y, contentW, rowH, 'F')
+      } else if (idx % 2 === 1) {
         pdf.setFillColor(248, 250, 252)
         pdf.rect(marginX, y, contentW, rowH, 'F')
       }
@@ -426,18 +445,20 @@ export async function exportUsthadDailyAttendanceVectorPdf(params: {
 
       const statusText = slot.substitutedToUsthad
         ? `Sub -> ${slot.substitutedToUsthad.usthadName}`
-        : !sub
-          ? 'Pending'
-          : sub.sessionStatus === 'not-held'
-            ? `Not Held (${sub.notHeldReason || 'Reason'})`
-            : slot.isSubstituteSlot
-              ? hasRecords
-                ? 'Substitute (Marked)'
-                : 'Substitute (Pending)'
-              : 'Conducted (Marked)'
+        : isAutoNotHeld
+          ? 'Not Held (Usthad On Leave)'
+          : !sub
+            ? 'Pending'
+            : sub.sessionStatus === 'not-held'
+              ? `Not Held (${sub.notHeldReason || 'Reason'})`
+              : slot.isSubstituteSlot
+                ? hasRecords
+                  ? 'Substitute (Marked)'
+                  : 'Substitute (Pending)'
+                : 'Conducted (Marked)'
 
       const palText =
-        sub && sub.sessionStatus === 'not-held'
+        isAutoNotHeld || (sub && sub.sessionStatus === 'not-held')
           ? 'Locked'
           : hasRecords
             ? `${counts.present}P · ${counts.absent}A · ${counts.leave}L`
@@ -503,8 +524,8 @@ export async function exportUsthadDailyAttendanceVectorPdf(params: {
   y += 6
 
   // Detailed Student Attendance Breakdown per Marked Period
-  for (const { slot, sub, counts, hasRecords } of enrichedSlots) {
-    if (!sub || (!hasRecords && sub.sessionStatus !== 'not-held')) continue
+  for (const { slot, sub, counts, hasRecords, isAutoNotHeld } of enrichedSlots) {
+    if (!isAutoNotHeld && (!sub || (!hasRecords && sub.sessionStatus !== 'not-held'))) continue
 
     ensureSpace(22)
     pdf.setFillColor(240, 249, 255)
@@ -533,15 +554,16 @@ export async function exportUsthadDailyAttendanceVectorPdf(params: {
 
     setLatinFont('normal')
     pdf.setFontSize(7)
-    pdf.setTextColor(71, 85, 105)
-    const metaText =
-      sub.sessionStatus === 'not-held'
+    pdf.setTextColor(isAutoNotHeld || sub?.sessionStatus === 'not-held' ? 185 : 71, isAutoNotHeld || sub?.sessionStatus === 'not-held' ? 28 : 85, isAutoNotHeld || sub?.sessionStatus === 'not-held' ? 28 : 105)
+    const metaText = isAutoNotHeld
+      ? `Class Not Held (Auto) · Usthad On Leave (${usthadLeaveInfo?.reason || 'Leave'})`
+      : sub?.sessionStatus === 'not-held'
         ? `Class Not Held · Reason: ${sub.notHeldReason || 'Not specified'} · Marked by ${sub.markedNotHeldBy || sub.submittedByName}`
-        : `Present: ${counts.present}  |  Absent: ${counts.absent}  |  Leave: ${counts.leave}  |  Submitted by: ${sub.submittedByName}`
+        : `Present: ${counts.present}  |  Absent: ${counts.absent}  |  On Leave: ${counts.leave}  |  Submitted by: ${sub?.submittedByName ?? ''}`
     pdf.text(fitText(pdf, metaText, contentW - 6), marginX + 3, y + 8.7)
     y += 12.2
 
-    if (sub.sessionStatus === 'not-held') {
+    if (isAutoNotHeld || sub?.sessionStatus === 'not-held') {
       y += 2
       continue
     }
@@ -549,14 +571,15 @@ export async function exportUsthadDailyAttendanceVectorPdf(params: {
     const batchStudents = students.filter(
       (s) => normalizeClassName(s.className) === normalizeClassName(slot.className),
     )
+    const liveLeaveMap = loadActiveOnLeaveStudentsForClass(slot.className, dateIso)
 
     // Student roll table header
     const sCols = [
       { label: '#', w: 9 },
       { label: 'Student Name', w: 58 },
       { label: 'Adm No', w: 30 },
-      { label: 'Status', w: 22 },
-      { label: 'Reason / Remarks', w: contentW - 119 },
+      { label: 'Status', w: 24 },
+      { label: 'Reason / Remarks', w: contentW - 121 },
     ]
     const drawStudentHeader = () => {
       pdf.setFillColor(241, 245, 249)
@@ -580,16 +603,19 @@ export async function exportUsthadDailyAttendanceVectorPdf(params: {
         y = 14
         drawStudentHeader()
       }
-      const stStatus = sub.records?.[st.id] ?? 'present'
+      const liveLeave = liveLeaveMap[st.id]
+      const stStatus = liveLeave ? 'leave' : (sub?.records?.[st.id] ?? 'present')
       const stReason =
-        stStatus === 'present' ? '—' : sub.reasons?.[st.id] || (stStatus === 'absent' ? 'Absent' : 'Leave')
+        stStatus === 'present'
+          ? '—'
+          : liveLeave?.reason || sub?.reasons?.[st.id] || (stStatus === 'absent' ? 'Absent' : 'On Leave')
 
       const rh = 6
-      if (stStatus === 'absent') {
-        pdf.setFillColor(254, 242, 242)
+      if (stStatus === 'leave') {
+        pdf.setFillColor(254, 226, 226)
         pdf.rect(marginX, y, contentW, rh, 'F')
-      } else if (stStatus === 'leave') {
-        pdf.setFillColor(255, 251, 235)
+      } else if (stStatus === 'absent') {
+        pdf.setFillColor(254, 242, 242)
         pdf.rect(marginX, y, contentW, rh, 'F')
       } else if (stIdx % 2 === 1) {
         pdf.setFillColor(250, 251, 252)
@@ -607,8 +633,9 @@ export async function exportUsthadDailyAttendanceVectorPdf(params: {
       pdf.text(String(stIdx + 1).padStart(2, '0'), sx + 2, y + 4.1)
       sx += sCols[0].w
 
-      setLatinFont(stStatus === 'present' ? 'normal' : 'semibold')
-      pdf.setTextColor(15, 23, 42)
+      setLatinFont(stStatus === 'present' ? 'normal' : 'bold')
+      if (stStatus === 'leave') pdf.setTextColor(185, 28, 28)
+      else pdf.setTextColor(15, 23, 42)
       pdf.text(fitText(pdf, st.name, sCols[1].w - 3), sx + 2, y + 4.1)
       sx += sCols[1].w
 
@@ -619,13 +646,12 @@ export async function exportUsthadDailyAttendanceVectorPdf(params: {
 
       setLatinFont('bold')
       if (stStatus === 'present') pdf.setTextColor(0, 130, 62)
-      else if (stStatus === 'absent') pdf.setTextColor(220, 38, 38)
-      else pdf.setTextColor(180, 83, 9)
-      pdf.text(stStatus.toUpperCase(), sx + 2, y + 4.1)
+      else pdf.setTextColor(220, 38, 38)
+      pdf.text(stStatus === 'leave' ? 'ON LEAVE' : stStatus.toUpperCase(), sx + 2, y + 4.1)
       sx += sCols[3].w
 
-      setLatinFont('normal')
-      pdf.setTextColor(51, 65, 85)
+      setLatinFont(stStatus === 'leave' ? 'semibold' : 'normal')
+      pdf.setTextColor(stStatus === 'leave' ? 185 : 51, stStatus === 'leave' ? 28 : 65, stStatus === 'leave' ? 28 : 85)
       pdf.text(fitText(pdf, stReason, sCols[4].w - 3), sx + 2, y + 4.1)
 
       y += rh
@@ -741,10 +767,19 @@ export async function exportPrincipalDailyAttendanceVectorPdf(params: {
         campusTotalPeriods += 1
         const subKey = `${dateIso}__${className}__${periodIndex}`
         const sub = subsMap[subKey]
-        const counts = summarizeSubmissionCounts(sub, className)
-        const hasRecords = Boolean(sub?.records && Object.keys(sub.records).length > 0)
+        const teacherLeave = getUsthadActiveLeaveForDate(slot.teacher, dateIso)
+        const isAutoNotHeld = Boolean(teacherLeave && sub?.sessionStatus !== 'substituted')
+        const counts = isAutoNotHeld
+          ? summarizeSubmissionCounts(undefined, className, dateIso)
+          : summarizeSubmissionCounts(sub, className, dateIso)
+        const hasRecords = Boolean(!isAutoNotHeld && sub?.records && Object.keys(sub.records).length > 0)
 
-        if (sub) {
+        if (isAutoNotHeld) {
+          clsMarked += 1
+          campusMarkedPeriods += 1
+          clsNotHeld += 1
+          campusNotHeld += 1
+        } else if (sub) {
           if (sub.sessionStatus === 'not-held') {
             clsMarked += 1
             campusMarkedPeriods += 1
@@ -780,6 +815,8 @@ export async function exportPrincipalDailyAttendanceVectorPdf(params: {
           sub,
           counts,
           hasRecords,
+          isAutoNotHeld,
+          teacherLeave,
         }
       })
       .filter((item): item is NonNullable<typeof item> => Boolean(item))
@@ -809,7 +846,7 @@ export async function exportPrincipalDailyAttendanceVectorPdf(params: {
     { label: 'SUBSTITUTED', value: String(campusSubstituted), color: [0, 119, 204] as const },
     { label: 'NOT HELD', value: String(campusNotHeld), color: [220, 38, 38] as const },
     { label: 'ABSENT ENTRIES', value: String(campusAbsentTotal), color: [220, 38, 38] as const },
-    { label: 'LEAVE ENTRIES', value: String(campusLeaveTotal), color: [217, 119, 6] as const },
+    { label: 'ON LEAVE', value: String(campusLeaveTotal), color: [220, 38, 38] as const },
   ]
   const gap = 2.5
   const kpiW = (contentW - gap * (kpis.length - 1)) / kpis.length
@@ -902,7 +939,7 @@ export async function exportPrincipalDailyAttendanceVectorPdf(params: {
       pdf.text(String(blk.clsAbsent), rx + 2, y + 4.3)
       rx += ovCols[6].w
 
-      pdf.setTextColor(blk.clsLeave > 0 ? 180 : 100, blk.clsLeave > 0 ? 83 : 116, blk.clsLeave > 0 ? 9 : 139)
+      pdf.setTextColor(blk.clsLeave > 0 ? 220 : 100, blk.clsLeave > 0 ? 38 : 116, blk.clsLeave > 0 ? 38 : 139)
       pdf.text(String(blk.clsLeave), rx + 2, y + 4.3)
 
       y += rh
@@ -962,7 +999,11 @@ export async function exportPrincipalDailyAttendanceVectorPdf(params: {
 
     blk.periodItems.forEach((p, pIdx) => {
       const notesParts: string[] = []
-      if (p.sub?.sessionStatus === 'not-held') {
+      if (p.isAutoNotHeld) {
+        notesParts.push(
+          `Not Held (Auto): Usthad On Leave (${p.teacherLeave?.reason || 'On Leave'})`,
+        )
+      } else if (p.sub?.sessionStatus === 'not-held') {
         notesParts.push(`Not Held: ${p.sub.notHeldReason || 'Reason not specified'}`)
       } else if (p.hasRecords) {
         if (p.counts.absentDetails.length > 0) {
@@ -974,7 +1015,7 @@ export async function exportPrincipalDailyAttendanceVectorPdf(params: {
         }
         if (p.counts.leaveDetails.length > 0) {
           notesParts.push(
-            `LEAVE: ${p.counts.leaveDetails
+            `ON LEAVE: ${p.counts.leaveDetails
               .map((d) => `${d.name} (${d.reason})`)
               .join('; ')}`,
           )
@@ -1002,7 +1043,10 @@ export async function exportPrincipalDailyAttendanceVectorPdf(params: {
         drawDetailHeader()
       }
 
-      if (p.sub?.sessionStatus === 'not-held') {
+      if (p.isAutoNotHeld || p.sub?.sessionStatus === 'not-held') {
+        pdf.setFillColor(254, 242, 242)
+        pdf.rect(marginX, y, contentW, rowH, 'F')
+      } else if (p.counts.leaveDetails.length > 0) {
         pdf.setFillColor(254, 242, 242)
         pdf.rect(marginX, y, contentW, rowH, 'F')
       } else if (pIdx % 2 === 1) {
@@ -1051,15 +1095,17 @@ export async function exportPrincipalDailyAttendanceVectorPdf(params: {
       })
       dx += detCols[2].w
 
-      const statusLabel = !p.sub
-        ? 'Pending'
-        : p.sub.sessionStatus === 'not-held'
-          ? 'Not Held'
-          : p.sub.sessionStatus === 'substituted'
-            ? p.hasRecords
-              ? 'Sub (Marked)'
-              : 'Substituted'
-            : 'Conducted'
+      const statusLabel = p.isAutoNotHeld
+        ? 'Not Held'
+        : !p.sub
+          ? 'Pending'
+          : p.sub.sessionStatus === 'not-held'
+            ? 'Not Held'
+            : p.sub.sessionStatus === 'substituted'
+              ? p.hasRecords
+                ? 'Sub (Marked)'
+                : 'Substituted'
+              : 'Conducted'
 
       if (statusLabel === 'Not Held') pdf.setTextColor(220, 38, 38)
       else if (statusLabel === 'Conducted' || statusLabel === 'Sub (Marked)')
@@ -1076,7 +1122,7 @@ export async function exportPrincipalDailyAttendanceVectorPdf(params: {
       pdf.setFontSize(7)
       pdf.setTextColor(15, 23, 42)
       const pal =
-        p.sub?.sessionStatus === 'not-held'
+        p.isAutoNotHeld || p.sub?.sessionStatus === 'not-held'
           ? 'Locked'
           : p.hasRecords
             ? `${p.counts.present}P · ${p.counts.absent}A · ${p.counts.leave}L`
@@ -1084,12 +1130,15 @@ export async function exportPrincipalDailyAttendanceVectorPdf(params: {
       pdf.text(pal, dx + 2, baseTextY)
       dx += detCols[4].w
 
-      setLatinFont('normal')
+      setLatinFont(p.counts.leaveDetails.length > 0 ? 'semibold' : 'normal')
       pdf.setFontSize(6.7)
-      if (p.counts.absentDetails.length > 0 || p.sub?.sessionStatus === 'not-held') {
-        pdf.setTextColor(185, 28, 28)
-      } else if (p.counts.leaveDetails.length > 0) {
-        pdf.setTextColor(161, 98, 7)
+      if (
+        p.isAutoNotHeld ||
+        p.counts.absentDetails.length > 0 ||
+        p.counts.leaveDetails.length > 0 ||
+        p.sub?.sessionStatus === 'not-held'
+      ) {
+        pdf.setTextColor(220, 38, 38)
       } else {
         pdf.setTextColor(71, 85, 105)
       }
