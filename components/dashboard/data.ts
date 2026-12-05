@@ -4023,6 +4023,8 @@ export type AcademyAdminConfig = {
   principalUsthadId?: string
   /** Appointed by Manager (Institution Portal): Usthad ID serving as Staff Secretary */
   staffSecretaryUsthadId?: string
+  /** Campus GPS Geofence settings (configured by Principal, synced live to all devices) */
+  campusGeofence?: CampusGeofenceConfig
 }
 
 export let ACTIVE_STAFF_SECRETARY_USTHAD_ID = ''
@@ -7421,6 +7423,282 @@ export function getAttendancePeriodTimeLockStatus(
     startLabel: '',
     message: '',
   }
+}
+
+export interface CampusGeofenceConfig {
+  enabled: boolean
+  campusName: string
+  latitude: number
+  longitude: number
+  radiusMeters: number
+  mapsUrl: string
+  updatedAtMs: number
+  updatedBy?: string
+}
+
+export interface CampusGpsVerificationResult {
+  allowed: boolean
+  insideCampus: boolean
+  geofenceDisabled?: boolean
+  distanceMeters: number | null
+  accuracyMeters: number | null
+  radiusMeters: number
+  latitude: number | null
+  longitude: number | null
+  campusName: string
+  checkedAtMs: number
+  errorCode?: 'unsupported' | 'permission-denied' | 'unavailable' | 'timeout' | 'outside-campus'
+  message: string
+}
+
+export const DEFAULT_CAMPUS_GEOFENCE: CampusGeofenceConfig = {
+  enabled: true,
+  campusName: 'ICS Academy Manhappatta',
+  latitude: 11.1576933,
+  longitude: 76.1495702,
+  radiusMeters: 150,
+  mapsUrl: 'https://maps.app.goo.gl/k1tv6VTiq8Ykx9Tx6',
+  updatedAtMs: 0,
+}
+
+export function getCampusGeofenceConfig(): CampusGeofenceConfig {
+  const cfg = loadAcademyAdminConfig().campusGeofence
+  if (!cfg || typeof cfg !== 'object') {
+    return { ...DEFAULT_CAMPUS_GEOFENCE }
+  }
+  const lat = Number(cfg.latitude)
+  const lng = Number(cfg.longitude)
+  const rad = Number(cfg.radiusMeters)
+  return {
+    enabled: cfg.enabled !== false,
+    campusName: String(cfg.campusName || DEFAULT_CAMPUS_GEOFENCE.campusName).trim(),
+    latitude: Number.isFinite(lat) ? lat : DEFAULT_CAMPUS_GEOFENCE.latitude,
+    longitude: Number.isFinite(lng) ? lng : DEFAULT_CAMPUS_GEOFENCE.longitude,
+    radiusMeters:
+      Number.isFinite(rad) && rad >= 20 && rad <= 5000
+        ? Math.round(rad)
+        : DEFAULT_CAMPUS_GEOFENCE.radiusMeters,
+    mapsUrl: String(cfg.mapsUrl || DEFAULT_CAMPUS_GEOFENCE.mapsUrl).trim(),
+    updatedAtMs: Number(cfg.updatedAtMs) || 0,
+    ...(cfg.updatedBy ? { updatedBy: String(cfg.updatedBy) } : {}),
+  }
+}
+
+export function saveCampusGeofenceConfigByPrincipal(
+  patch: Partial<CampusGeofenceConfig>,
+  updatedBy = 'Principal',
+): CampusGeofenceConfig {
+  const current = loadAcademyAdminConfig()
+  const existing = getCampusGeofenceConfig()
+  const nextLat =
+    patch.latitude !== undefined && Number.isFinite(Number(patch.latitude))
+      ? Number(patch.latitude)
+      : existing.latitude
+  const nextLng =
+    patch.longitude !== undefined && Number.isFinite(Number(patch.longitude))
+      ? Number(patch.longitude)
+      : existing.longitude
+  const nextRadRaw =
+    patch.radiusMeters !== undefined ? Number(patch.radiusMeters) : existing.radiusMeters
+  const nextRadius =
+    Number.isFinite(nextRadRaw) && nextRadRaw >= 20 && nextRadRaw <= 5000
+      ? Math.round(nextRadRaw)
+      : existing.radiusMeters
+
+  const nextGeofence: CampusGeofenceConfig = {
+    enabled: patch.enabled !== undefined ? Boolean(patch.enabled) : existing.enabled,
+    campusName: String(patch.campusName || existing.campusName || DEFAULT_CAMPUS_GEOFENCE.campusName).trim(),
+    latitude: Number(nextLat.toFixed(7)),
+    longitude: Number(nextLng.toFixed(7)),
+    radiusMeters: nextRadius,
+    mapsUrl: String(patch.mapsUrl || existing.mapsUrl || DEFAULT_CAMPUS_GEOFENCE.mapsUrl).trim(),
+    updatedAtMs: Date.now(),
+    updatedBy,
+  }
+
+  saveAcademyAdminConfig({
+    ...current,
+    campusGeofence: nextGeofence,
+  })
+  return nextGeofence
+}
+
+export function calculateDistanceMeters(
+  lat1: number,
+  lng1: number,
+  lat2: number,
+  lng2: number,
+): number {
+  const R = 6371000
+  const toRad = (deg: number) => (deg * Math.PI) / 180
+  const dLat = toRad(lat2 - lat1)
+  const dLng = toRad(lng2 - lng1)
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2)
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+  return Math.round(R * c)
+}
+
+export function formatDistanceReadable(meters: number | null | undefined): string {
+  if (meters === null || meters === undefined || !Number.isFinite(meters)) return '—'
+  const rounded = Math.max(0, Math.round(meters))
+  if (rounded >= 1000) {
+    return `${(rounded / 1000).toFixed(2)} km`
+  }
+  return `${rounded} m`
+}
+
+export function parseLatLngFromTextOrUrl(
+  raw: string,
+): { latitude: number; longitude: number } | null {
+  const text = String(raw || '').trim()
+  if (!text) return null
+  const patterns = [
+    /!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/,
+    /@(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/,
+    /[?&](?:q|ll|destination)=(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/,
+    /place\/(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/,
+    /(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)/,
+  ]
+  for (const re of patterns) {
+    const m = text.match(re)
+    if (m) {
+      const lat = Number.parseFloat(m[1])
+      const lng = Number.parseFloat(m[2])
+      if (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+        return { latitude: Number(lat.toFixed(7)), longitude: Number(lng.toFixed(7)) }
+      }
+    }
+  }
+  return null
+}
+
+export function verifyCampusGpsLocation(
+  configInput?: CampusGeofenceConfig,
+): Promise<CampusGpsVerificationResult> {
+  const config = configInput ?? getCampusGeofenceConfig()
+  const checkedAtMs = Date.now()
+
+  if (!config.enabled) {
+    return Promise.resolve({
+      allowed: true,
+      insideCampus: true,
+      geofenceDisabled: true,
+      distanceMeters: 0,
+      accuracyMeters: null,
+      radiusMeters: config.radiusMeters,
+      latitude: config.latitude,
+      longitude: config.longitude,
+      campusName: config.campusName,
+      checkedAtMs,
+      message: `Campus location lock is currently paused by Principal.`,
+    })
+  }
+
+  if (typeof window === 'undefined' || !('geolocation' in navigator)) {
+    return Promise.resolve({
+      allowed: false,
+      insideCampus: false,
+      distanceMeters: null,
+      accuracyMeters: null,
+      radiusMeters: config.radiusMeters,
+      latitude: null,
+      longitude: null,
+      campusName: config.campusName,
+      checkedAtMs,
+      errorCode: 'unsupported',
+      message: 'GPS location is not supported on this device/browser. Please use a phone or browser with Location enabled.',
+    })
+  }
+
+  return new Promise((resolve) => {
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const userLat = pos.coords.latitude
+        const userLng = pos.coords.longitude
+        const accuracyMeters = Number.isFinite(pos.coords.accuracy)
+          ? Math.round(pos.coords.accuracy)
+          : null
+        const distanceMeters = calculateDistanceMeters(
+          userLat,
+          userLng,
+          config.latitude,
+          config.longitude,
+        )
+        const insideCampus = distanceMeters <= config.radiusMeters
+        resolve({
+          allowed: insideCampus,
+          insideCampus,
+          distanceMeters,
+          accuracyMeters,
+          radiusMeters: config.radiusMeters,
+          latitude: userLat,
+          longitude: userLng,
+          campusName: config.campusName,
+          checkedAtMs: Date.now(),
+          ...(insideCampus ? {} : { errorCode: 'outside-campus' as const }),
+          message: insideCampus
+            ? `Inside ${config.campusName} (${formatDistanceReadable(distanceMeters)} from campus center · limit ${config.radiusMeters}m).`
+            : `You are ${formatDistanceReadable(distanceMeters)} away from ${config.campusName} (allowed limit: ${config.radiusMeters}m). Please reach the academy campus to register Leave or Return.`,
+        })
+      },
+      (err) => {
+        const code = err?.code
+        if (code === 1) {
+          resolve({
+            allowed: false,
+            insideCampus: false,
+            distanceMeters: null,
+            accuracyMeters: null,
+            radiusMeters: config.radiusMeters,
+            latitude: null,
+            longitude: null,
+            campusName: config.campusName,
+            checkedAtMs: Date.now(),
+            errorCode: 'permission-denied',
+            message:
+              'Location permission is required to verify that you are inside ICS Academy Manhappatta. Please allow Location access and try again.',
+          })
+        } else if (code === 3) {
+          resolve({
+            allowed: false,
+            insideCampus: false,
+            distanceMeters: null,
+            accuracyMeters: null,
+            radiusMeters: config.radiusMeters,
+            latitude: null,
+            longitude: null,
+            campusName: config.campusName,
+            checkedAtMs: Date.now(),
+            errorCode: 'timeout',
+            message:
+              'GPS signal timed out. Please turn on Location/GPS (High Accuracy) and tap Verify Location again.',
+          })
+        } else {
+          resolve({
+            allowed: false,
+            insideCampus: false,
+            distanceMeters: null,
+            accuracyMeters: null,
+            radiusMeters: config.radiusMeters,
+            latitude: null,
+            longitude: null,
+            campusName: config.campusName,
+            checkedAtMs: Date.now(),
+            errorCode: 'unavailable',
+            message:
+              'Unable to detect your GPS location right now. Please enable device Location and try again.',
+          })
+        }
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 12000,
+        maximumAge: 15000,
+      },
+    )
+  })
 }
 
 // Start real-time Firebase Firestore campus config & period attendance listeners on browser boot

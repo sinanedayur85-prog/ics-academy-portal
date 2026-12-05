@@ -48,11 +48,14 @@ import {
   loadPeriodAttendanceSubmissions,
   publishCampusNotification,
   saveStudentLeaveRecordsLocalAndSync,
+  verifyCampusGpsLocation,
   type AttendanceOverrideMap,
+  type CampusGpsVerificationResult,
   type Notice,
   type PeriodAttendanceSubmission,
   type Student,
 } from '@/components/dashboard/data'
+import { CampusGpsStatusBanner } from '@/components/dashboard/campus-gps-banner'
 import {
   lockStudentLeavePermission,
   requestStudentLeavePermission,
@@ -1400,9 +1403,19 @@ function LeaveApplicationForm({
   const [reason, setReason] = useState('')
   const [details, setDetails] = useState('')
   const [submitted, setSubmitted] = useState(false)
+  const [gpsStatus, setGpsStatus] = useState<CampusGpsVerificationResult | null>(null)
+  const [gpsChecking, setGpsChecking] = useState(false)
   const showDetails = reason === 'Other'
   const words = countWords(details)
   const overLimit = showDetails && words > MAX_WORDS
+
+  async function handleVerifyCampusGps(): Promise<CampusGpsVerificationResult> {
+    setGpsChecking(true)
+    const result = await verifyCampusGpsLocation()
+    setGpsStatus(result)
+    setGpsChecking(false)
+    return result
+  }
 
   function syncToPhoneDateTime() {
     const { date, time } = getCurrentDateTime()
@@ -1447,9 +1460,17 @@ function LeaveApplicationForm({
   const isLeaveBlocked = !isReRegister && isOnLeave
   const isOtherInvalid = showDetails && details.trim().length === 0
 
-  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (overLimit || !reason || isLeaveBlocked || isOtherInvalid || isFutureSelected) return
+    if (overLimit || !reason || isLeaveBlocked || isOtherInvalid || isFutureSelected || gpsChecking) return
+
+    const verifiedGps =
+      gpsStatus?.allowed && Date.now() - gpsStatus.checkedAtMs <= 120_000
+        ? gpsStatus
+        : await handleVerifyCampusGps()
+    if (!verifiedGps.allowed) {
+      return
+    }
 
     const finalReason = showDetails ? details.trim() : reason
 
@@ -1602,14 +1623,21 @@ function LeaveApplicationForm({
         </div>
       ) : null}
 
+      <CampusGpsStatusBanner
+        gpsStatus={gpsStatus}
+        gpsChecking={gpsChecking}
+        onVerify={() => void handleVerifyCampusGps()}
+        compact
+      />
+
       {submitted ? <SuccessMessage message="Leave registration submitted. Status updated to On Leave." /> : null}
 
       <Button
         type="submit"
-        disabled={!reason || isOtherInvalid || overLimit || isLeaveBlocked || isFutureSelected}
+        disabled={!reason || isOtherInvalid || overLimit || isLeaveBlocked || isFutureSelected || gpsChecking}
         className="h-11 w-full rounded-full font-semibold sm:w-auto sm:self-end sm:px-8"
       >
-        Submit Registration
+        {gpsChecking ? 'Verifying Campus GPS...' : 'Submit Registration'}
       </Button>
     </form>
   )
@@ -1630,6 +1658,16 @@ function ReturnRegistryForm({
   const [returnTime, setReturnTime] = useState<Time12Value>(() => getCurrentDateTime().time)
   const [isManualDateTime, setIsManualDateTime] = useState(false)
   const [submitted, setSubmitted] = useState(false)
+  const [gpsStatus, setGpsStatus] = useState<CampusGpsVerificationResult | null>(null)
+  const [gpsChecking, setGpsChecking] = useState(false)
+
+  async function handleVerifyCampusGps(): Promise<CampusGpsVerificationResult> {
+    setGpsChecking(true)
+    const result = await verifyCampusGpsLocation()
+    setGpsStatus(result)
+    setGpsChecking(false)
+    return result
+  }
 
   function syncToPhoneDateTime() {
     const { date, time } = getCurrentDateTime()
@@ -1685,9 +1723,17 @@ function ReturnRegistryForm({
     !isFutureReturnSelected &&
     (isReRegister || (Boolean(activeLeaveEntry) && returnCooldown.canReturn))
 
-  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!canSubmitReturn) return
+    if (!canSubmitReturn || gpsChecking) return
+
+    const verifiedGps =
+      gpsStatus?.allowed && Date.now() - gpsStatus.checkedAtMs <= 120_000
+        ? gpsStatus
+        : await handleVerifyCampusGps()
+    if (!verifiedGps.allowed) {
+      return
+    }
 
     void onRecord({
       studentId: student.id,
@@ -1780,18 +1826,27 @@ function ReturnRegistryForm({
         </p>
       ) : null}
 
+      <CampusGpsStatusBanner
+        gpsStatus={gpsStatus}
+        gpsChecking={gpsChecking}
+        onVerify={() => void handleVerifyCampusGps()}
+        compact
+      />
+
       {submitted ? <SuccessMessage message="Return registered. Welcome back to campus (At Academy)." /> : null}
 
       <Button
         type="submit"
-        disabled={!canSubmitReturn}
+        disabled={!canSubmitReturn || gpsChecking}
         className="h-11 w-full rounded-full font-semibold sm:w-auto sm:self-end sm:px-8"
       >
-        {!returnCooldown.canReturn && activeLeaveEntry && !isReRegister
-          ? `Unlocks in ${returnCooldown.remainingMinutes} min`
-          : isReRegister
-            ? 'Re-Register Return'
-            : 'Register Return'}
+        {gpsChecking
+          ? 'Verifying Campus GPS...'
+          : !returnCooldown.canReturn && activeLeaveEntry && !isReRegister
+            ? `Unlocks in ${returnCooldown.remainingMinutes} min`
+            : isReRegister
+              ? 'Re-Register Return'
+              : 'Register Return'}
       </Button>
     </form>
   )

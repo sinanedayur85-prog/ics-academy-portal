@@ -42,6 +42,7 @@ import {
   normalizeSpokenVoiceText,
   transcribeVoiceAudio,
   type ClientChatAttachment,
+  type TurathSourceReference,
 } from '@/lib/ai-chat-client'
 import type { Student } from '@/components/dashboard/data'
 import { Panel, fieldClassName } from '@/components/dashboard/panel'
@@ -86,6 +87,7 @@ export interface ChatTurnMessage {
   timestamp: number
   modelUsed?: string
   persona?: ChatRole
+  turathSources?: TurathSourceReference[]
   attachments?: {
     name: string
     mimeType: string
@@ -1303,6 +1305,7 @@ export function GeminiChatbot({
   const [responseLanguagePreference, setResponseLanguagePreference] =
     useState<ResponseLanguagePreference>('auto')
   const [modelTier, setModelTier] = useState<ChatModelTier>('flash-lite')
+  const [turathEnabled, setTurathEnabled] = useState<boolean>(true)
   const [threads, setThreads] = useState<Record<ChatRole, ChatTurnMessage[]>>(() => buildDefaultThreads('en'))
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
@@ -1911,6 +1914,7 @@ export function GeminiChatbot({
     let latestStreamText = ''
     let resolvedModelName =
       modelTier === 'flash-lite' ? 'gemini-3.1-flash-lite' : 'gemini-4-hydrogen'
+    let resolvedTurathSources: TurathSourceReference[] | undefined
     let rafId: number | null = null
 
     const flushStreamingText = () => {
@@ -1928,6 +1932,7 @@ export function GeminiChatbot({
           timestamp: Date.now(),
           modelUsed: resolvedModelName,
           persona: targetRole,
+          ...(resolvedTurathSources?.length ? { turathSources: resolvedTurathSources } : {}),
         }
         setThreads((prev) => ({
           ...prev,
@@ -1940,7 +1945,12 @@ export function GeminiChatbot({
         ...prev,
         [targetRole]: (prev[targetRole] ?? []).map((msg) =>
           msg.id === botMsgId
-            ? { ...msg, text: textSnapshot, modelUsed: resolvedModelName }
+            ? {
+                ...msg,
+                text: textSnapshot,
+                modelUsed: resolvedModelName,
+                ...(resolvedTurathSources?.length ? { turathSources: resolvedTurathSources } : {}),
+              }
             : msg,
         ),
       }))
@@ -1963,6 +1973,7 @@ export function GeminiChatbot({
           modelTier,
           studentName: student.name,
           studentClass: student.className,
+          turathEnabled,
           ...(apiAttachments.length > 0 ? { attachments: apiAttachments } : {}),
         },
         {
@@ -1972,6 +1983,11 @@ export function GeminiChatbot({
           },
           onModelResolved: (modelName) => {
             if (modelName) resolvedModelName = modelName
+          },
+          onSourcesResolved: (sources) => {
+            if (Array.isArray(sources) && sources.length > 0) {
+              resolvedTurathSources = sources
+            }
           },
           onDelta: (_delta, accumulated) => {
             latestStreamText = accumulated
@@ -1989,6 +2005,10 @@ export function GeminiChatbot({
 
       const sanitizedBotReply = sanitizeBotText(data.reply ?? '').trim()
       const finalModelName = String(data.modelUsed ?? resolvedModelName)
+      const finalSources =
+        Array.isArray(data.sources) && data.sources.length > 0
+          ? data.sources
+          : resolvedTurathSources
 
       if (sanitizedBotReply) {
         setLastFailedRequest(null)
@@ -1997,7 +2017,12 @@ export function GeminiChatbot({
             ...prev,
             [targetRole]: (prev[targetRole] ?? []).map((msg) =>
               msg.id === botMsgId
-                ? { ...msg, text: sanitizedBotReply, modelUsed: finalModelName }
+                ? {
+                    ...msg,
+                    text: sanitizedBotReply,
+                    modelUsed: finalModelName,
+                    ...(finalSources?.length ? { turathSources: finalSources } : {}),
+                  }
                 : msg,
             ),
           }))
@@ -2009,6 +2034,7 @@ export function GeminiChatbot({
             timestamp: Date.now(),
             modelUsed: finalModelName,
             persona: targetRole,
+            ...(finalSources?.length ? { turathSources: finalSources } : {}),
           }
           setThreads((prev) => ({
             ...prev,
@@ -2870,6 +2896,21 @@ export function GeminiChatbot({
             })}
           </div>
 
+          <button
+            type="button"
+            onClick={() => setTurathEnabled((prev) => !prev)}
+            title="Live classical Arabic book lookup from Turath (تراث) & Al-Maktaba Al-Shamela corpus"
+            className={cn(
+              'inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0',
+              turathEnabled
+                ? 'bg-emerald-600 text-white shadow-xs hover:bg-emerald-700'
+                : 'bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground',
+            )}
+          >
+            <BookOpen className="size-3.5 shrink-0" aria-hidden="true" />
+            <span>تراث · Shamela {turathEnabled ? 'ON' : 'OFF'}</span>
+          </button>
+
           <Button
             type="button"
             variant="outline"
@@ -3335,6 +3376,74 @@ export function GeminiChatbot({
                           : false
                       }
                     />
+
+                    {!isUser && msg.turathSources && msg.turathSources.length > 0 && (
+                      <div
+                        dir="ltr"
+                        className="mt-2.5 rounded-2xl border border-emerald-500/25 bg-emerald-500/[0.06] p-2.5 sm:p-3"
+                      >
+                        <div className="mb-2 flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                            <BookOpen className="size-3.5 shrink-0" aria-hidden="true" />
+                            <span>تراث (Turath) · Al-Maktaba Al-Shamela</span>
+                          </span>
+                          <span className="text-[10px] font-medium text-muted-foreground tabular-nums">
+                            {msg.turathSources.length} verified{' '}
+                            {msg.turathSources.length === 1 ? 'source' : 'sources'}
+                          </span>
+                        </div>
+                        <div className="flex flex-col gap-2">
+                          {msg.turathSources.map((src, sIdx) => (
+                            <div
+                              key={`${msg.id}-turath-${src.bookId}-${sIdx}`}
+                              className="rounded-xl bg-background/80 px-2.5 py-2 text-xs ring-1 ring-border/50"
+                            >
+                              <div className="flex flex-wrap items-start justify-between gap-2">
+                                <div className="min-w-0 flex-1" dir="rtl" lang="ar">
+                                  <p className="font-arabic text-sm font-bold leading-snug text-foreground">
+                                    {src.bookName}
+                                  </p>
+                                  <p className="mt-0.5 font-arabic text-[11px] text-muted-foreground">
+                                    {src.authorName}
+                                    {src.volume ? ` · ج ${src.volume}` : ''}
+                                    {src.page ? ` · ص ${src.page}` : ''}
+                                  </p>
+                                </div>
+                                <div className="flex shrink-0 items-center gap-1.5">
+                                  <a
+                                    href={src.turathUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 rounded-full bg-emerald-600/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 hover:bg-emerald-600/25 dark:text-emerald-300"
+                                  >
+                                    Turath
+                                    <ExternalLink className="size-2.5" aria-hidden="true" />
+                                  </a>
+                                  <a
+                                    href={src.shamelaUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 rounded-full bg-[#0095F6]/15 px-2 py-0.5 text-[10px] font-semibold text-[#0077CC] hover:bg-[#0095F6]/25 dark:text-[#0095F6]"
+                                  >
+                                    Shamela
+                                    <ExternalLink className="size-2.5" aria-hidden="true" />
+                                  </a>
+                                </div>
+                              </div>
+                              {src.excerpt ? (
+                                <p
+                                  dir="rtl"
+                                  lang="ar"
+                                  className="mt-1.5 line-clamp-2 font-arabic text-xs leading-relaxed text-muted-foreground"
+                                >
+                                  {src.excerpt}
+                                </p>
+                              ) : null}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
 
                     <div
                       dir="ltr"

@@ -16,6 +16,19 @@ export interface ClientChatAttachment {
   name?: string
 }
 
+export interface TurathSourceReference {
+  bookId: number
+  bookName: string
+  authorName: string
+  volume?: string
+  page?: number
+  pageId?: number
+  headings: string[]
+  excerpt: string
+  turathUrl: string
+  shamelaUrl: string
+}
+
 export interface AiChatRequestPayload {
   message: string
   history: ClientChatTurn[]
@@ -26,6 +39,7 @@ export interface AiChatRequestPayload {
   studentName?: string
   studentClass?: string
   attachments?: ClientChatAttachment[]
+  turathEnabled?: boolean
 }
 
 // Always target the live Vercel production server directly for native APK/Capacitor bundles
@@ -144,10 +158,11 @@ export async function streamAiChatReply(
   options?: {
     onDelta?: (delta: string, accumulated: string) => void
     onModelResolved?: (modelUsed: string) => void
+    onSourcesResolved?: (sources: TurathSourceReference[]) => void
     onStatusChange?: (status: 'connecting' | 'retrying') => void
     signal?: AbortSignal
   },
-): Promise<{ reply: string; modelUsed: string }> {
+): Promise<{ reply: string; modelUsed: string; sources?: TurathSourceReference[] }> {
   const urls = getCandidateApiUrls('/api/ai/chat')
   const hasAttachments = Array.isArray(payload.attachments) && payload.attachments.length > 0
   const isLongForm = isLongFormPrompt(payload.message)
@@ -235,6 +250,7 @@ export async function streamAiChatReply(
           let buffer = ''
           let accumulated = ''
           let modelUsed = fallbackModelLabel
+          let resolvedSources: TurathSourceReference[] | undefined
           let streamError = ''
 
           resetIdleTimer()
@@ -265,6 +281,7 @@ export async function streamAiChatReply(
                       text?: string
                       modelUsed?: string
                       reply?: string
+                      sources?: TurathSourceReference[]
                       error?: string
                       retryable?: boolean
                     }
@@ -272,6 +289,11 @@ export async function streamAiChatReply(
                     if (evt.modelUsed) {
                       modelUsed = evt.modelUsed
                       options?.onModelResolved?.(modelUsed)
+                    }
+
+                    if (Array.isArray(evt.sources) && evt.sources.length > 0) {
+                      resolvedSources = evt.sources
+                      options?.onSourcesResolved?.(evt.sources)
                     }
 
                     if (evt.type === 'delta' && typeof evt.text === 'string' && evt.text.length > 0) {
@@ -309,6 +331,7 @@ export async function streamAiChatReply(
             return {
               reply: accumulated.trim(),
               modelUsed,
+              ...(resolvedSources?.length ? { sources: resolvedSources } : {}),
             }
           }
           if (streamError) {
@@ -328,6 +351,7 @@ export async function streamAiChatReply(
           const data = (await res.json()) as {
             reply?: string
             modelUsed?: string
+            sources?: TurathSourceReference[]
             error?: string
             retryable?: boolean
           }
@@ -335,8 +359,17 @@ export async function streamAiChatReply(
             const reply = data.reply.trim()
             const modelUsed = data.modelUsed || fallbackModelLabel
             options?.onModelResolved?.(modelUsed)
+            if (Array.isArray(data.sources) && data.sources.length > 0) {
+              options?.onSourcesResolved?.(data.sources)
+            }
             options?.onDelta?.(reply, reply)
-            return { reply, modelUsed }
+            return {
+              reply,
+              modelUsed,
+              ...(Array.isArray(data.sources) && data.sources.length > 0
+                ? { sources: data.sources }
+                : {}),
+            }
           }
           if (data?.error) {
             lastErrorMsg = data.error
