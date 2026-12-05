@@ -664,8 +664,13 @@ export function InstitutionManagerDashboard() {
             action={
               <Input
                 type="date"
+                max={getTodayIsoDate()}
                 value={selectedDate}
-                onChange={(e) => setSelectedDate(e.target.value)}
+                onChange={(e) => {
+                  const today = getTodayIsoDate()
+                  const next = e.target.value || today
+                  setSelectedDate(next > today ? today : next)
+                }}
                 className="h-9 w-40 rounded-xl font-mono text-xs"
               />
             }

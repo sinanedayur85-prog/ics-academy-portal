@@ -7350,6 +7350,79 @@ export function getUsthadWeekendExemptionStatus(
   }
 }
 
+export function getLocalTodayIsoDate(nowInput?: Date): string {
+  const now = nowInput ?? new Date()
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, '0')
+  const d = String(now.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+export function isAttendanceDateInFuture(dateIso: string, nowInput?: Date): boolean {
+  const clean = String(dateIso || '').trim()
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return false
+  return clean > getLocalTodayIsoDate(nowInput)
+}
+
+export function clampAttendanceDateToToday(dateIso: string, nowInput?: Date): string {
+  const todayIso = getLocalTodayIsoDate(nowInput)
+  const clean = String(dateIso || '').trim()
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return todayIso
+  return clean > todayIso ? todayIso : clean
+}
+
+export interface AttendancePeriodTimeLockStatus {
+  isLocked: boolean
+  reason: 'future-date' | 'future-period' | null
+  startLabel: string
+  message: string
+}
+
+/**
+ * Attendance may only be selected and recorded for today's date (or past dates)
+ * and only for periods whose scheduled start time is at or before the current clock time.
+ */
+export function getAttendancePeriodTimeLockStatus(
+  dateIso: string,
+  periodTimeRange: string,
+  nowInput?: Date,
+): AttendancePeriodTimeLockStatus {
+  const now = nowInput ?? new Date()
+  const todayIso = getLocalTodayIsoDate(now)
+  const cleanDate = String(dateIso || '').trim() || todayIso
+
+  if (cleanDate > todayIso) {
+    return {
+      isLocked: true,
+      reason: 'future-date',
+      startLabel: '',
+      message: 'Future dates cannot be selected for attendance. Only today and earlier dates are allowed.',
+    }
+  }
+
+  if (cleanDate === todayIso) {
+    const startMinutes = parseTimetableStartMinutes(periodTimeRange)
+    const nowMinutes = now.getHours() * 60 + now.getMinutes()
+    if (startMinutes < 9999 && startMinutes > nowMinutes) {
+      const startLabel =
+        String(periodTimeRange || '').split(/[–—-]|to/i)[0]?.trim() || periodTimeRange
+      return {
+        isLocked: true,
+        reason: 'future-period',
+        startLabel,
+        message: `Starts at ${startLabel}. Attendance can only be marked once this period begins.`,
+      }
+    }
+  }
+
+  return {
+    isLocked: false,
+    reason: null,
+    startLabel: '',
+    message: '',
+  }
+}
+
 // Start real-time Firebase Firestore campus config & period attendance listeners on browser boot
 if (typeof window !== 'undefined') {
   try {

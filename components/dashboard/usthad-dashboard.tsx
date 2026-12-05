@@ -36,6 +36,7 @@ import {
   GraduationCap,
   Library,
   Loader2,
+  Lock,
   LogIn,
   LogOut,
   Megaphone,
@@ -80,6 +81,7 @@ import {
   USTHAD_LEAVE_REASONS,
   USTHAD_LEAVE_RECORDS_UPDATED_EVENT,
   canUsthadManageLeaveForClass,
+  clampAttendanceDateToToday,
   computeUsthadTimeStats,
   deletePeriodAttendanceSubmission,
   doesUsthadMatchTeacherName,
@@ -91,10 +93,12 @@ import {
   getActiveSemester,
   getAssignedClassesForUsthad,
   getAttendanceDayHolidayStatus,
+  getAttendancePeriodTimeLockStatus,
   getCanonicalUsthadId,
   getClassSemesterTimetableByClassName,
   getEffectiveStudentAttendance,
   getLeaveReturnCooldownStatus,
+  getLocalTodayIsoDate,
   getNoticeTargetClasses,
   getUsthadActiveLeaveForDate,
   getUsthadEffectivePeriodsForDate,
@@ -385,10 +389,15 @@ export function UsthadDashboard() {
   )
   const [attendanceSubTab, setAttendanceSubTab] = useState<'periods' | 'monthly'>('periods')
   const [expandedPeriodKey, setExpandedPeriodKey] = useState<string | null>(null)
-  const [periodAttendanceDate, setPeriodAttendanceDate] = useState<string>(() => {
-    const now = new Date()
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
-  })
+  const [periodAttendanceDate, setPeriodAttendanceDate] = useState<string>(() =>
+    getLocalTodayIsoDate(),
+  )
+  const [attendanceClockTick, setAttendanceClockTick] = useState<number>(0)
+  useEffect(() => {
+    const id = window.setInterval(() => setAttendanceClockTick((t) => t + 1), 30_000)
+    return () => window.clearInterval(id)
+  }, [])
+  const attendanceTodayIso = useMemo(() => getLocalTodayIsoDate(), [attendanceClockTick])
   const [periodSubmissionsMap, setPeriodSubmissionsMap] = useState<
     Record<string, PeriodAttendanceSubmission>
   >(() => loadPeriodAttendanceSubmissions())
@@ -2409,9 +2418,13 @@ export function UsthadDashboard() {
                   <Input
                     id="usthad-periods-date"
                     type="date"
-                    value={periodAttendanceDate}
+                    max={attendanceTodayIso}
+                    value={clampAttendanceDateToToday(periodAttendanceDate)}
                     onChange={(e) => {
-                      if (e.target.value) setPeriodAttendanceDate(e.target.value)
+                      if (e.target.value) {
+                        setPeriodAttendanceDate(clampAttendanceDateToToday(e.target.value))
+                        setExpandedPeriodKey(null)
+                      }
                     }}
                     className="h-10 w-40 rounded-full bg-card text-xs font-semibold tabular-nums"
                   />
@@ -2576,7 +2589,12 @@ export function UsthadDashboard() {
                       </div>
                     )
                   }
-                  const isExpanded = expandedPeriodKey === slotKey
+                  const periodTimeLock = getAttendancePeriodTimeLockStatus(
+                    periodAttendanceDate,
+                    slot.time,
+                  )
+                  const isFuturePeriodLocked = periodTimeLock.isLocked
+                  const isExpanded = !isFuturePeriodLocked && expandedPeriodKey === slotKey
                   const submissionKey = `${periodAttendanceDate}__${slot.className}__${slot.periodIndex}`
                   const slotSub = periodSubmissionsMap[submissionKey]
                   const hasMarkedSubstituteAttendance =
@@ -2615,8 +2633,10 @@ export function UsthadDashboard() {
                     >
                       <button
                         type="button"
+                        disabled={isFuturePeriodLocked}
                         aria-expanded={isExpanded}
                         onClick={() => {
+                          if (isFuturePeriodLocked) return
                           const willOpen = !isExpanded
                           setExpandedPeriodKey(willOpen ? slotKey : null)
                           setActiveClassName(slot.className)
@@ -2627,10 +2647,12 @@ export function UsthadDashboard() {
                           }
                         }}
                         className={cn(
-                          'flex min-h-[64px] w-full items-center justify-between gap-3 rounded-2xl px-4 py-3.5 text-left transition-all active:scale-[0.99]',
-                          isExpanded
-                            ? 'bg-[#0095F6] text-white shadow-sm'
-                            : 'bg-card text-foreground hover:bg-muted/70',
+                          'flex min-h-[64px] w-full items-center justify-between gap-3 rounded-2xl px-4 py-3.5 text-left transition-all',
+                          isFuturePeriodLocked
+                            ? 'cursor-not-allowed bg-card/55 text-muted-foreground opacity-65'
+                            : isExpanded
+                              ? 'bg-[#0095F6] text-white shadow-sm active:scale-[0.99]'
+                              : 'bg-card text-foreground hover:bg-muted/70 active:scale-[0.99]',
                         )}
                       >
                         <div className="min-w-0 flex-1">
@@ -2638,7 +2660,11 @@ export function UsthadDashboard() {
                             <span
                               className={cn(
                                 'font-mono font-bold tracking-tight uppercase',
-                                isExpanded ? 'text-white' : 'text-[#0077CC] dark:text-[#0095F6]',
+                                isFuturePeriodLocked
+                                  ? 'text-muted-foreground'
+                                  : isExpanded
+                                    ? 'text-white'
+                                    : 'text-[#0077CC] dark:text-[#0095F6]',
                               )}
                             >
                               Class {slot.className} · {slot.periodLabel}
@@ -2669,7 +2695,12 @@ export function UsthadDashboard() {
                             <span aria-hidden="true" className={isExpanded ? 'text-white/60' : 'text-muted-foreground/60'}>
                               ·
                             </span>
-                            {slotStatus === 'submitted' || slotStatus === 'substituted-marked' ? (
+                            {isFuturePeriodLocked ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
+                                <Lock className="size-3 shrink-0" aria-hidden="true" />
+                                Starts at {periodTimeLock.startLabel || slot.time}
+                              </span>
+                            ) : slotStatus === 'submitted' || slotStatus === 'substituted-marked' ? (
                               <span
                                 className={cn(
                                   'inline-flex items-center gap-1 text-[11px] font-semibold',
@@ -2735,13 +2766,20 @@ export function UsthadDashboard() {
                             </p>
                           )}
                         </div>
-                        <ChevronDown
-                          className={cn(
-                            'size-5 shrink-0 transition-transform duration-150',
-                            isExpanded ? 'rotate-180 text-white' : 'text-muted-foreground',
-                          )}
-                          aria-hidden="true"
-                        />
+                        {isFuturePeriodLocked ? (
+                          <Lock
+                            className="size-4 shrink-0 text-muted-foreground"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <ChevronDown
+                            className={cn(
+                              'size-5 shrink-0 transition-transform duration-150',
+                              isExpanded ? 'rotate-180 text-white' : 'text-muted-foreground',
+                            )}
+                            aria-hidden="true"
+                          />
+                        )}
                       </button>
 
                       {isExpanded && !slot.isSubstituteSlot && availableSubstituteUsthads.length > 0 && (
@@ -2813,8 +2851,10 @@ export function UsthadDashboard() {
                           highlightLeaderBadge={false}
                           actorRoleLabel={slot.isSubstituteSlot ? 'Substitute Usthad' : 'Usthad'}
                           restrictedUsthad={liveBaseUsthad}
-                          controlledDate={periodAttendanceDate}
-                          onControlledDateChange={setPeriodAttendanceDate}
+                          controlledDate={clampAttendanceDateToToday(periodAttendanceDate)}
+                          onControlledDateChange={(d) =>
+                            setPeriodAttendanceDate(clampAttendanceDateToToday(d))
+                          }
                           controlledPeriodIndex={slot.periodIndex}
                           onControlledPeriodIndexChange={setSelectedAttendancePeriodIndex}
                           inlineFocusedMode
@@ -2849,8 +2889,10 @@ export function UsthadDashboard() {
               highlightLeaderBadge={false}
               actorRoleLabel="Usthad"
               restrictedUsthad={liveBaseUsthad}
-              controlledDate={periodAttendanceDate}
-              onControlledDateChange={setPeriodAttendanceDate}
+              controlledDate={clampAttendanceDateToToday(periodAttendanceDate)}
+              onControlledDateChange={(d) =>
+                setPeriodAttendanceDate(clampAttendanceDateToToday(d))
+              }
               controlledPeriodIndex={selectedAttendancePeriodIndex}
               onControlledPeriodIndexChange={setSelectedAttendancePeriodIndex}
             />
@@ -2886,6 +2928,7 @@ export function UsthadDashboard() {
 
               <MonthYearSelect
                 idPrefix="usthad-att-period"
+                disallowFuture
                 value={selectedMonthId}
                 year={selectedAttendanceYear}
                 onChange={(nextMonthId, nextYear) => {

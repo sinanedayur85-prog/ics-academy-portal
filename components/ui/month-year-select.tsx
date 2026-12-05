@@ -22,6 +22,7 @@ type MonthYearSelectProps = {
   allMonthsLabel?: string
   shortMonthLabels?: boolean
   idPrefix?: string
+  disallowFuture?: boolean
   className?: string
   selectClassName?: string
 }
@@ -36,18 +37,32 @@ export function MonthYearSelect({
   allMonthsLabel = 'All Months',
   shortMonthLabels = false,
   idPrefix = 'period',
+  disallowFuture = false,
   className,
   selectClassName,
 }: MonthYearSelectProps) {
+  const now = new Date()
+  const currentYear = now.getFullYear()
+  const currentMonth = now.getMonth() + 1
+
   const years = getAvailableYears()
   const isOverall = value === 'overall'
   const parsed = !isOverall ? parseMonthId(value) : null
-  const activeYear = parsed?.year ?? year ?? selectedYear ?? new Date().getFullYear()
-  const activeMonth = isOverall ? 'overall' : String(parsed?.monthNumber ?? new Date().getMonth() + 1)
+  const rawActiveYear = parsed?.year ?? year ?? selectedYear ?? currentYear
+  const activeYear = disallowFuture ? Math.min(rawActiveYear, currentYear) : rawActiveYear
+  const rawActiveMonthNum = parsed?.monthNumber ?? currentMonth
+  const clampedActiveMonthNum =
+    disallowFuture && activeYear === currentYear
+      ? Math.min(rawActiveMonthNum, currentMonth)
+      : rawActiveMonthNum
+  const activeMonth = isOverall ? 'overall' : String(clampedActiveMonthNum)
 
-  const yearOptions = years.includes(activeYear)
+  const baseYearOptions = years.includes(activeYear)
     ? years
     : [...years, activeYear].sort((a, b) => a - b)
+  const yearOptions = disallowFuture
+    ? baseYearOptions.filter((y) => y <= currentYear)
+    : baseYearOptions
 
   const baseSelectCls = cn(
     'h-9 rounded-xl border-0 bg-muted/70 px-2.5 text-xs font-semibold text-foreground transition-colors outline-none hover:bg-muted',
@@ -70,7 +85,11 @@ export function MonthYearSelect({
           }
           const monthNum = Number.parseInt(next, 10)
           if (!Number.isNaN(monthNum)) {
-            onChange(toMonthId(activeYear, monthNum), activeYear)
+            const safeMonth =
+              disallowFuture && activeYear === currentYear
+                ? Math.min(monthNum, currentMonth)
+                : monthNum
+            onChange(toMonthId(activeYear, safeMonth), activeYear)
           }
         }}
         className={baseSelectCls}
@@ -78,6 +97,9 @@ export function MonthYearSelect({
         {allowAllMonths && <option value="overall">{allMonthsLabel}</option>}
         {ALL_MONTH_NAMES.map((name, idx) => {
           const monthNum = idx + 1
+          if (disallowFuture && activeYear === currentYear && monthNum > currentMonth) {
+            return null
+          }
           return (
             <option key={monthNum} value={String(monthNum)}>
               {shortMonthLabels ? name.slice(0, 3) : name}
@@ -93,14 +115,19 @@ export function MonthYearSelect({
         id={`${idPrefix}-year`}
         value={String(activeYear)}
         onChange={(e) => {
-          const nextYear = Number.parseInt(e.target.value, 10)
-          if (Number.isNaN(nextYear)) return
+          const parsedNextYear = Number.parseInt(e.target.value, 10)
+          if (Number.isNaN(parsedNextYear)) return
+          const nextYear = disallowFuture ? Math.min(parsedNextYear, currentYear) : parsedNextYear
           onYearChange?.(nextYear)
           if (isOverall) {
             onChange('overall', nextYear)
           } else {
-            const monthNum = parsed?.monthNumber ?? new Date().getMonth() + 1
-            onChange(toMonthId(nextYear, monthNum), nextYear)
+            const rawMonth = parsed?.monthNumber ?? currentMonth
+            const safeMonth =
+              disallowFuture && nextYear === currentYear
+                ? Math.min(rawMonth, currentMonth)
+                : rawMonth
+            onChange(toMonthId(nextYear, safeMonth), nextYear)
           }
         }}
         className={cn(baseSelectCls, 'w-[76px] tabular-nums')}

@@ -745,8 +745,13 @@ export function StaffSecretaryPanel({
                   <Input
                     id="staff-meeting-date"
                     type="date"
+                    max={getTodayIsoDate()}
                     value={meetingDate}
-                    onChange={(e) => setMeetingDate(e.target.value)}
+                    onChange={(e) => {
+                      const today = getTodayIsoDate()
+                      const next = e.target.value || today
+                      setMeetingDate(next > today ? today : next)
+                    }}
                     className="h-10 rounded-xl font-mono text-xs"
                   />
                 </div>

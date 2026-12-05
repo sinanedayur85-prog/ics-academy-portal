@@ -1139,8 +1139,13 @@ export function ParentReportModal({
               <Input
                 id="pdf-report-date"
                 type="date"
+                max={getTodayDateString()}
                 value={reportDate}
-                onChange={(e) => setReportDate(e.target.value || getTodayDateString())}
+                onChange={(e) => {
+                  const today = getTodayDateString()
+                  const next = e.target.value || today
+                  setReportDate(next > today ? today : next)
+                }}
                 className="h-9 w-38 rounded-full text-xs tabular-nums"
               />
             </div>

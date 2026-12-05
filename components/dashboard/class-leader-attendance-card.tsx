@@ -34,15 +34,18 @@ import {
   NOT_HELD_REASONS,
   OFFICIAL_CLASS_USTHADS,
   USTHAD_LEAVE_RECORDS_UPDATED_EVENT,
+  clampAttendanceDateToToday,
   deletePeriodAttendanceSubmission,
   doesUsthadMatchTeacherName,
   ensureStudentLeavesRtdbSync,
   ensureUsthadLeavesRtdbSync,
   getActiveSemester,
   getAttendanceDayHolidayStatus,
+  getAttendancePeriodTimeLockStatus,
   getCanonicalUsthadId,
   getClassLeadersForClass,
   getClassSemesterTimetable,
+  getLocalTodayIsoDate,
   getUsthadActiveLeaveForDate,
   isClassOnOfficialHolidayNowOrDate,
   isNonTeachingTimetableSlot,
@@ -131,9 +134,15 @@ export function ClassLeaderAttendanceCard({
   onAttendanceSubmitted,
 }: ClassLeaderAttendanceCardProps) {
   const [internalDate, setInternalDate] = useState<string>(getTodayDateString)
-  const selectedDate = controlledDate ?? internalDate
+  const [attendanceTimeTick, setAttendanceTimeTick] = useState<number>(0)
+  useEffect(() => {
+    const id = window.setInterval(() => setAttendanceTimeTick((t) => t + 1), 30_000)
+    return () => window.clearInterval(id)
+  }, [])
+  const todayIso = useMemo(() => getLocalTodayIsoDate(), [attendanceTimeTick])
+  const selectedDate = clampAttendanceDateToToday(controlledDate ?? internalDate)
   const setSelectedDate = (nextDate: string) => {
-    const clean = nextDate || getTodayDateString()
+    const clean = clampAttendanceDateToToday(nextDate || getTodayDateString())
     setInternalDate(clean)
     onControlledDateChange?.(clean)
   }
@@ -320,8 +329,16 @@ export function ClassLeaderAttendanceCard({
     [isStaffViewer, existingSubmission],
   )
 
+  const activePeriodTimeLock = useMemo(
+    () => getAttendancePeriodTimeLockStatus(selectedDate, activePeriod.time),
+    [selectedDate, activePeriod.time, attendanceTimeTick],
+  )
+
   const isEditingLocked =
-    isPeriodLockedForUsthad || isLockedByUsthadForLeader || dayHolidayStatus.isHoliday
+    isPeriodLockedForUsthad ||
+    isLockedByUsthadForLeader ||
+    dayHolidayStatus.isHoliday ||
+    activePeriodTimeLock.isLocked
 
   const activePeriodUsthadLeave = useMemo(
     () => getUsthadActiveLeaveForDate(activePeriod.teacher, selectedDate),
@@ -663,6 +680,7 @@ export function ClassLeaderAttendanceCard({
 
   function handleSaveClassNotHeld() {
     if (isEditingLocked) return
+    if (getAttendancePeriodTimeLockStatus(selectedDate, activePeriod.time).isLocked) return
     if (existingSubmission && !hasUnsavedChanges) return
     const nowIso = new Date().toISOString()
     const actorName = submittedByNameOverride ?? leader.name
@@ -720,6 +738,7 @@ export function ClassLeaderAttendanceCard({
 
   function handleSubmitPeriodAttendance() {
     if (isEditingLocked) return
+    if (getAttendancePeriodTimeLockStatus(selectedDate, activePeriod.time).isLocked) return
     if (existingSubmission && !hasUnsavedChanges) return
     if (isSessionNotHeld) {
       handleSaveClassNotHeld()
@@ -954,6 +973,26 @@ export function ClassLeaderAttendanceCard({
                     : existingSubmission.submittedByName}
                 </strong>
                 . Once an Usthad marks attendance, Class Leaders cannot modify or delete it.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Future Date / Upcoming Period Time-Lock Banner */}
+        {activePeriodTimeLock.isLocked && (
+          <div className="flex items-start gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/12 p-4">
+            <Lock
+              className="mt-0.5 size-5 shrink-0 text-amber-700 dark:text-amber-400"
+              aria-hidden="true"
+            />
+            <div className="space-y-1">
+              <p className="text-xs font-bold text-amber-900 dark:text-amber-200">
+                {activePeriodTimeLock.reason === 'future-date'
+                  ? 'Future Date Locked'
+                  : `Upcoming Period — Starts at ${activePeriodTimeLock.startLabel}`}
+              </p>
+              <p className="text-xs text-amber-800/90 dark:text-amber-300/90">
+                {activePeriodTimeLock.message}
               </p>
             </div>
           </div>
@@ -1926,6 +1965,7 @@ export function ClassLeaderAttendanceCard({
               <Input
                 id="leader-attendance-date"
                 type="date"
+                max={todayIso}
                 value={selectedDate}
                 onChange={(e) => setSelectedDate(e.target.value || getTodayDateString())}
                 className="h-9 w-40 rounded-full text-xs tabular-nums"
@@ -1970,13 +2010,17 @@ export function ClassLeaderAttendanceCard({
                 ? doesUsthadMatchTeacherName(restrictedUsthad, period.teacher)
                 : true
               const isPeriodLockedByUsthad = !isStaffViewer && isSubmissionRecordedByStaff(sub)
+              const periodTimeLock = getAttendancePeriodTimeLockStatus(selectedDate, period.time)
+              const isFuturePeriodLocked = periodTimeLock.isLocked
 
               return (
                 <div key={period.index} className="min-w-0 flex flex-col">
                   <button
                     type="button"
-                    aria-expanded={isExpanded}
+                    disabled={isFuturePeriodLocked}
+                    aria-expanded={isExpanded && !isFuturePeriodLocked}
                     onClick={() => {
+                      if (isFuturePeriodLocked) return
                       if (isExpanded) {
                         setExpandedPeriodIndex(null)
                       } else {
@@ -1986,16 +2030,18 @@ export function ClassLeaderAttendanceCard({
                       }
                     }}
                     className={cn(
-                      'flex w-full min-w-0 items-center justify-between gap-3 rounded-2xl px-3.5 py-3 text-left transition-all duration-150 active:scale-[0.99]',
-                      isExpanded
-                        ? sessionState === 'not-held'
-                          ? 'bg-red-600 text-white shadow-sm'
-                          : 'bg-[#0095F6] text-white shadow-sm'
-                        : sessionState === 'not-held'
-                          ? 'bg-red-500/[0.08] text-foreground hover:bg-red-500/14'
-                          : !isOwnedByRestrictedUsthad
-                            ? 'bg-muted/30 text-foreground opacity-80 hover:opacity-100'
-                            : 'bg-muted/45 text-foreground hover:bg-muted/75',
+                      'flex w-full min-w-0 items-center justify-between gap-3 rounded-2xl px-3.5 py-3 text-left transition-all duration-150',
+                      isFuturePeriodLocked
+                        ? 'cursor-not-allowed bg-muted/25 text-muted-foreground opacity-65'
+                        : isExpanded
+                          ? sessionState === 'not-held'
+                            ? 'bg-red-600 text-white shadow-sm active:scale-[0.99]'
+                            : 'bg-[#0095F6] text-white shadow-sm active:scale-[0.99]'
+                          : sessionState === 'not-held'
+                            ? 'bg-red-500/[0.08] text-foreground hover:bg-red-500/14 active:scale-[0.99]'
+                            : !isOwnedByRestrictedUsthad
+                              ? 'bg-muted/30 text-foreground opacity-80 hover:opacity-100 active:scale-[0.99]'
+                              : 'bg-muted/45 text-foreground hover:bg-muted/75 active:scale-[0.99]',
                     )}
                   >
                     <div className="min-w-0 flex-1">
@@ -2003,9 +2049,11 @@ export function ClassLeaderAttendanceCard({
                         <span
                           className={cn(
                             'rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider',
-                            isExpanded
+                            isExpanded && !isFuturePeriodLocked
                               ? 'bg-white/20 text-white'
-                              : 'bg-[#0095F6]/14 text-[#0077CC] dark:text-[#0095F6]',
+                              : isFuturePeriodLocked
+                                ? 'bg-muted text-muted-foreground'
+                                : 'bg-[#0095F6]/14 text-[#0077CC] dark:text-[#0095F6]',
                           )}
                         >
                           {period.label}
@@ -2013,12 +2061,17 @@ export function ClassLeaderAttendanceCard({
                         <span
                           className={cn(
                             'text-[11px] font-medium tabular-nums',
-                            isExpanded ? 'text-white/85' : 'text-muted-foreground',
+                            isExpanded && !isFuturePeriodLocked ? 'text-white/85' : 'text-muted-foreground',
                           )}
                         >
                           {period.time}
                         </span>
-                        {sessionState === 'not-held' ? (
+                        {isFuturePeriodLocked ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
+                            <Lock className="size-2.5" aria-hidden="true" />
+                            Starts at {periodTimeLock.startLabel || period.time}
+                          </span>
+                        ) : sessionState === 'not-held' ? (
                           <span
                             className={cn(
                               'inline-flex items-center gap-1 text-[11px] font-semibold',

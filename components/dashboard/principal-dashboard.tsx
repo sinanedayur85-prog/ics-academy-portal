@@ -107,8 +107,10 @@ import {
   formatTargetClassesBadge,
   getActiveAcademyClosure,
   getActiveSemester,
+  clampAttendanceDateToToday,
   getActiveStaffSecretaryUsthadId,
   getAssignedClassesForUsthad,
+  getAttendancePeriodTimeLockStatus,
   getCanonicalUsthadId,
   getClassLeadersForClass,
   getClassSemesterTimetable,
@@ -116,6 +118,7 @@ import {
   getDefaultClassTimetable,
   getEffectiveStudentAttendance,
   getLeaveReturnCooldownStatus,
+  getLocalTodayIsoDate,
   getNextSuggestedAdmissionNo,
   getNoticeTargetClasses,
   getUsthadActiveLeaveForDate,
@@ -1100,6 +1103,13 @@ export function PrincipalDashboard() {
       targetRow.periodCells[0]
     if (!targetCell) return
 
+    const timeLock = getAttendancePeriodTimeLockStatus(selectedDate, targetCell.time)
+    if (timeLock.isLocked) {
+      setSessionActionToast(timeLock.message)
+      window.setTimeout(() => setSessionActionToast(null), 5000)
+      return
+    }
+
     const subKey = `${selectedDate}__${targetRow.className}__${targetCell.periodIndex}`
     const existing = periodSubmissions[subKey]
     const nowIso = new Date().toISOString()
@@ -2043,8 +2053,11 @@ export function PrincipalDashboard() {
                 <input
                   id="principal-global-date"
                   type="date"
-                  value={selectedDate}
-                  onChange={(e) => setSelectedDate(e.target.value || getTodayDateString())}
+                  max={getLocalTodayIsoDate()}
+                  value={clampAttendanceDateToToday(selectedDate)}
+                  onChange={(e) =>
+                    setSelectedDate(clampAttendanceDateToToday(e.target.value || getTodayDateString()))
+                  }
                   className="w-[110px] bg-transparent text-xs font-semibold text-foreground tabular-nums outline-none"
                 />
               </div>
@@ -2570,8 +2583,8 @@ export function PrincipalDashboard() {
                   submittedByNameOverride={`${principal.name} (Principal)`}
                   highlightLeaderBadge={false}
                   actorRoleLabel="Principal"
-                  controlledDate={selectedDate}
-                  onControlledDateChange={setSelectedDate}
+                  controlledDate={clampAttendanceDateToToday(selectedDate)}
+                  onControlledDateChange={(d) => setSelectedDate(clampAttendanceDateToToday(d))}
                 />
               </div>
             )}
@@ -2666,9 +2679,11 @@ export function PrincipalDashboard() {
                             {getClassSemesterTimetableByClassName(quickClassName).periods.map(
                               (pObj, idx) => {
                                 const pIdx = idx + 1
+                                const lock = getAttendancePeriodTimeLockStatus(selectedDate, pObj.time)
                                 return (
-                                  <option key={pIdx} value={pIdx}>
+                                  <option key={pIdx} value={pIdx} disabled={lock.isLocked}>
                                     {pObj.label} ({pObj.time})
+                                    {lock.isLocked ? ` · Locked until ${lock.startLabel || pObj.time}` : ''}
                                   </option>
                                 )
                               },
@@ -2714,31 +2729,60 @@ export function PrincipalDashboard() {
                         </div>
                       </div>
 
-                      <div className="mt-3.5 flex flex-wrap items-center justify-end gap-2">
-                        <Button
-                          type="button"
-                          size="sm"
-                          disabled={quickOverrideStatus.isNotHeldUnchanged}
-                          onClick={() => handlePrincipalQuickPeriodAction('not-held')}
-                          className="rounded-full bg-red-600 px-3.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
-                        >
-                          <Ban className="mr-1.5 size-3.5" aria-hidden="true" />
-                          {quickOverrideStatus.isNotHeldUnchanged ? 'Marked Not Held ✓' : 'Mark Not Held'}
-                        </Button>
+                      {(() => {
+                        const selectedQuickPeriodObj =
+                          getClassSemesterTimetableByClassName(quickClassName).periods[
+                            quickPeriodIndex - 1
+                          ]
+                        const quickTimeLock = selectedQuickPeriodObj
+                          ? getAttendancePeriodTimeLockStatus(
+                              selectedDate,
+                              selectedQuickPeriodObj.time,
+                            )
+                          : { isLocked: false, message: '' }
+                        return (
+                          <div className="mt-3.5 flex flex-col gap-2">
+                            {quickTimeLock.isLocked && (
+                              <p className="flex items-center gap-1.5 rounded-xl bg-amber-500/12 px-3 py-2 text-xs font-medium text-amber-800 dark:text-amber-300">
+                                <Lock className="size-3.5 shrink-0" aria-hidden="true" />
+                                {quickTimeLock.message}
+                              </p>
+                            )}
+                            <div className="flex flex-wrap items-center justify-end gap-2">
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={
+                                  quickOverrideStatus.isNotHeldUnchanged || quickTimeLock.isLocked
+                                }
+                                onClick={() => handlePrincipalQuickPeriodAction('not-held')}
+                                className="rounded-full bg-red-600 px-3.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                              >
+                                <Ban className="mr-1.5 size-3.5" aria-hidden="true" />
+                                {quickOverrideStatus.isNotHeldUnchanged
+                                  ? 'Marked Not Held ✓'
+                                  : 'Mark Not Held'}
+                              </Button>
 
-                        <Button
-                          type="button"
-                          size="sm"
-                          disabled={quickOverrideStatus.isSubstitutedUnchanged}
-                          onClick={() => handlePrincipalQuickPeriodAction('substituted')}
-                          className="rounded-full bg-[#0095F6] px-3.5 text-xs font-semibold text-white hover:bg-[#0077CC] disabled:opacity-50"
-                        >
-                          <UserCog className="mr-1.5 size-3.5" aria-hidden="true" />
-                          {quickOverrideStatus.isSubstitutedUnchanged
-                            ? 'Sub Assigned ✓'
-                            : 'Assign Substitute'}
-                        </Button>
-                      </div>
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={
+                                  quickOverrideStatus.isSubstitutedUnchanged ||
+                                  quickTimeLock.isLocked
+                                }
+                                onClick={() => handlePrincipalQuickPeriodAction('substituted')}
+                                className="rounded-full bg-[#0095F6] px-3.5 text-xs font-semibold text-white hover:bg-[#0077CC] disabled:opacity-50"
+                              >
+                                <UserCog className="mr-1.5 size-3.5" aria-hidden="true" />
+                                {quickOverrideStatus.isSubstitutedUnchanged
+                                  ? 'Sub Assigned ✓'
+                                  : 'Assign Substitute'}
+                              </Button>
+                            </div>
+                          </div>
+                        )
+                      })()}
                     </div>
                   )}
 
@@ -4117,6 +4161,7 @@ export function PrincipalDashboard() {
                           </span>
                           <MonthYearSelect
                             idPrefix="pr-edit-period"
+                            disallowFuture
                             value={selectedMonthId}
                             year={selectedAttendanceYear}
                             onChange={(nextMonthId, nextYear) => {
