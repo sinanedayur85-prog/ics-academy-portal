@@ -39,6 +39,9 @@ import {
   getActiveAcademyClosure,
   getAvailableYears,
   getEffectiveStudentAttendance,
+  getLeaveReturnCooldownStatus,
+  isClassOnOfficialHolidayNowOrDate,
+  isLeaveDateTimeInFuture,
   leaveReasons,
   loadAttendanceOverrides,
   loadCustomNotices,
@@ -266,7 +269,11 @@ export function LeaveRegister({
     () => getActiveAcademyClosure(customNotices, student.className, clockTick),
     [customNotices, student.className, clockTick],
   )
-  const isAcademyClosed = closureStatus.isClosed
+  const holidayStatus = useMemo(
+    () => isClassOnOfficialHolidayNowOrDate(student.className, undefined, customNotices, clockTick),
+    [student.className, customNotices, clockTick],
+  )
+  const isAcademyClosed = closureStatus.isClosed || holidayStatus.isHoliday
 
   const safeStudentId = sanitizeId(student.id)
   const activeUid = firebaseUser ? firebaseUser.uid : `portal_${safeStudentId}`
@@ -778,21 +785,32 @@ export function LeaveRegister({
         </div>
       </div>
 
-      {/* 1.5 OFFICIAL ACADEMY CLOSURE BANNER (WHEN LIVE) */}
-      {isAcademyClosed && closureStatus.primaryNotice ? (
-        <div className="mb-5 flex items-start gap-3 rounded-2xl bg-amber-500/12 p-4 text-xs text-amber-800 dark:text-amber-300">
-          <CalendarClock className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-          <div className="space-y-0.5">
-            <p className="font-bold text-foreground">Academy Closed</p>
+      {/* 1.5 OFFICIAL ACADEMY HOLIDAY LOCKOUT BANNER (WHEN LIVE) */}
+      {isAcademyClosed ? (
+        <div className="mb-5 flex items-start gap-3 rounded-2xl border border-red-500/25 bg-muted/50 p-4 text-xs">
+          <Lock className="mt-0.5 size-4 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="font-bold text-foreground">
+                Official Academy Holiday — Leave Registration Disabled
+              </p>
+              <span className="rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold text-white uppercase">
+                On Leave
+              </span>
+            </div>
             <p className="text-muted-foreground">
-              {closureStatus.primaryNotice.title} • Return: {closureStatus.returnLabel}
+              {closureStatus.primaryNotice?.title || holidayStatus.title || 'Official Holiday'}
+              {closureStatus.returnLabel || holidayStatus.returnLabel
+                ? ` · Return: ${closureStatus.returnLabel || holidayStatus.returnLabel}`
+                : ''}
+              . Leave registration and attendance marking are locked for {student.className} during official holidays.
             </p>
           </div>
         </div>
       ) : null}
 
       {/* 2. USTHAD / PRINCIPAL PERMISSION GATE */}
-      {!isPermissionAllowed ? (
+      {isAcademyClosed ? null : !isPermissionAllowed ? (
         <div className="mb-5 rounded-2xl border border-border/60 bg-muted/45 p-5">
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
             <div className="flex items-start gap-3">
@@ -1117,7 +1135,7 @@ export function LeaveRegister({
                 {filteredHistoryItems.map((item) => (
                   <li
                     key={item.id}
-                    className="flex flex-col justify-between gap-2 rounded-2xl bg-muted/60 px-3.5 py-3 text-xs sm:flex-row sm:items-center"
+                    className="flex shrink-0 flex-col justify-between gap-2 rounded-2xl bg-muted/60 px-3.5 py-3 text-xs sm:flex-row sm:items-center"
                   >
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <div className="flex flex-wrap items-center gap-2">
@@ -1168,87 +1186,113 @@ function SuccessMessage({ message }: { message: string }) {
   )
 }
 
-const selectTriggerClassName =
-  'h-11 w-full min-w-0 rounded-xl border-0 bg-muted px-2 sm:px-3 text-xs sm:text-sm font-medium tabular-nums cursor-pointer transition-colors hover:bg-muted/80 text-foreground outline-none'
+export function dateValueToIso(val: DateValue): string {
+  const mIdx = MONTHS.indexOf(val.month)
+  const monthNum = String((mIdx >= 0 ? mIdx : 0) + 1).padStart(2, '0')
+  const dayNum = String(Number.parseInt(val.day, 10) || 1).padStart(2, '0')
+  const yearNum = String(val.year || new Date().getFullYear()).padStart(4, '0')
+  return `${yearNum}-${monthNum}-${dayNum}`
+}
+
+export function isoToDateValue(iso: string): DateValue | null {
+  const match = String(iso || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  if (!match) return null
+  const year = match[1]
+  const monthIdx = Math.max(0, Math.min(11, Number.parseInt(match[2], 10) - 1))
+  const day = match[3]
+  return {
+    day,
+    month: MONTHS[monthIdx],
+    year,
+  }
+}
+
+export function time12To24(val: Time12Value): string {
+  let h = Number.parseInt(val.hour, 10)
+  if (Number.isNaN(h)) h = 12
+  if (val.period === 'PM' && h < 12) h += 12
+  if (val.period === 'AM' && h === 12) h = 0
+  const m = String(Number.parseInt(val.minute, 10) || 0).padStart(2, '0')
+  return `${String(h).padStart(2, '0')}:${m}`
+}
+
+export function time24To12(time24: string): Time12Value | null {
+  const match = String(time24 || '').trim().match(/^(\d{1,2}):(\d{2})/)
+  if (!match) return null
+  const h24 = Number.parseInt(match[1], 10)
+  const min = match[2]
+  if (Number.isNaN(h24) || h24 < 0 || h24 > 23) return null
+  const period: Meridiem = h24 >= 12 ? 'PM' : 'AM'
+  const h12 = h24 % 12 || 12
+  return {
+    hour: String(h12).padStart(2, '0'),
+    minute: min,
+    period,
+  }
+}
+
+function getTodayIsoLocal(): string {
+  const now = new Date()
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+}
+
+function getNowTime24Local(): string {
+  const now = new Date()
+  return `${pad(now.getHours())}:${pad(now.getMinutes())}`
+}
 
 type DateSelectGroupProps = {
   idPrefix: string
   label: string
   value: DateValue
   onChange: (next: DateValue) => void
+  disallowFuture?: boolean
 }
 
-export function DateSelectGroup({ idPrefix, label, value, onChange }: DateSelectGroupProps) {
-  const baseYears = getDynamicYearStrings()
-  const yearOptions = baseYears.includes(value.year)
-    ? baseYears
-    : Array.from(new Set([value.year, ...baseYears])).sort()
+export function DateSelectGroup({
+  idPrefix,
+  label,
+  value,
+  onChange,
+  disallowFuture = true,
+}: DateSelectGroupProps) {
+  const isoValue = dateValueToIso(value)
+  const todayIso = getTodayIsoLocal()
+
+  const handleDateChange = (rawIso: string) => {
+    if (!rawIso) return
+    const clampedIso = disallowFuture && rawIso > todayIso ? todayIso : rawIso
+    const converted = isoToDateValue(clampedIso)
+    if (converted) {
+      onChange(converted)
+    }
+  }
 
   return (
-    <div className="flex min-w-0 flex-col gap-2" role="group" aria-labelledby={`${idPrefix}-label`}>
-      <Label id={`${idPrefix}-label`} htmlFor={`${idPrefix}-day`}>
-        {label}
-      </Label>
-      <div className="grid min-w-0 grid-cols-3 gap-1.5 sm:gap-2">
-        <div className="relative min-w-0">
-          <label htmlFor={`${idPrefix}-day`} className="sr-only">
-            Day
-          </label>
-          <ThemeSelect
-            id={`${idPrefix}-day`}
-            name={`${idPrefix}Day`}
-            required
-            value={value.day}
-            onChange={(e) => onChange({ ...value, day: e.target.value })}
-            className={selectTriggerClassName}
-          >
-            {DAYS.map((day) => (
-              <option key={day} value={day}>
-                {day}
-              </option>
-            ))}
-          </ThemeSelect>
-        </div>
-
-        <div className="relative min-w-0">
-          <label htmlFor={`${idPrefix}-month`} className="sr-only">
-            Month
-          </label>
-          <ThemeSelect
-            id={`${idPrefix}-month`}
-            name={`${idPrefix}Month`}
-            required
-            value={value.month}
-            onChange={(e) => onChange({ ...value, month: e.target.value as MonthShort })}
-            className={selectTriggerClassName}
-          >
-            {ACADEMIC_MONTHS.map((month) => (
-              <option key={month} value={month}>
-                {month}
-              </option>
-            ))}
-          </ThemeSelect>
-        </div>
-
-        <div className="relative min-w-0">
-          <label htmlFor={`${idPrefix}-year`} className="sr-only">
-            Year
-          </label>
-          <ThemeSelect
-            id={`${idPrefix}-year`}
-            name={`${idPrefix}Year`}
-            required
-            value={value.year}
-            onChange={(e) => onChange({ ...value, year: e.target.value })}
-            className={cn(selectTriggerClassName, 'font-semibold text-lime')}
-          >
-            {yearOptions.map((yr) => (
-              <option key={yr} value={yr}>
-                {yr}
-              </option>
-            ))}
-          </ThemeSelect>
-        </div>
+    <div className="flex min-w-0 flex-col gap-1.5" role="group" aria-labelledby={`${idPrefix}-label`}>
+      <div className="flex items-center justify-between gap-2">
+        <Label id={`${idPrefix}-label`} htmlFor={`${idPrefix}-calendar`} className="text-xs">
+          {label}
+        </Label>
+        <span className="truncate font-mono text-[11px] font-semibold text-muted-foreground tabular-nums">
+          {value.day} {value.month} {value.year}
+        </span>
+      </div>
+      <div className="relative flex min-w-0 items-center">
+        <CalendarClock
+          className="pointer-events-none absolute left-3 size-4 shrink-0 text-[#0095F6]"
+          aria-hidden="true"
+        />
+        <input
+          id={`${idPrefix}-calendar`}
+          name={`${idPrefix}Date`}
+          type="date"
+          required
+          value={isoValue}
+          max={disallowFuture ? todayIso : undefined}
+          onChange={(e) => handleDateChange(e.target.value)}
+          className="h-11 w-full min-w-0 cursor-pointer rounded-xl border border-border/60 bg-muted/60 pr-3 pl-9 font-mono text-xs font-semibold text-foreground tabular-nums outline-none transition-colors focus:border-[#0095F6] focus:bg-background sm:text-sm"
+        />
       </div>
     </div>
   )
@@ -1261,6 +1305,8 @@ type TimeSelectGroupProps = {
   onChange: (next: Time12Value) => void
   isManual?: boolean
   onResetToLive?: () => void
+  selectedDate?: DateValue
+  disallowFuture?: boolean
 }
 
 export function TimeSelectGroup({
@@ -1270,90 +1316,66 @@ export function TimeSelectGroup({
   onChange,
   isManual,
   onResetToLive,
+  selectedDate,
+  disallowFuture = true,
 }: TimeSelectGroupProps) {
+  const time24Value = time12To24(value)
+  const todayIso = getTodayIsoLocal()
+  const nowTime24 = getNowTime24Local()
+  const isTodaySelected = !selectedDate || dateValueToIso(selectedDate) >= todayIso
+
+  const handleTimeChange = (rawTime: string) => {
+    if (!rawTime) return
+    const clamped =
+      disallowFuture && isTodaySelected && rawTime > nowTime24 ? nowTime24 : rawTime
+    const converted = time24To12(clamped)
+    if (converted) {
+      onChange(converted)
+    }
+  }
+
   return (
-    <div className="flex min-w-0 flex-col gap-2" role="group" aria-labelledby={`${idPrefix}-label`}>
+    <div className="flex min-w-0 flex-col gap-1.5" role="group" aria-labelledby={`${idPrefix}-label`}>
       <div className="flex flex-wrap items-center justify-between gap-1.5">
-        <Label id={`${idPrefix}-label`} htmlFor={`${idPrefix}-hour`}>
+        <Label id={`${idPrefix}-label`} htmlFor={`${idPrefix}-clock`} className="text-xs">
           {label}
         </Label>
-        {onResetToLive && (
+        {onResetToLive ? (
           <button
             type="button"
             onClick={onResetToLive}
             className={cn(
               'inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold whitespace-nowrap transition-colors',
               isManual
-                ? 'text-lime hover:underline'
+                ? 'text-[#0077CC] hover:underline dark:text-[#0095F6]'
                 : 'text-muted-foreground/80 hover:text-foreground',
             )}
             title="Sync with current phone time"
           >
             <Clock className="size-3 shrink-0" aria-hidden="true" />
-            <span>{isManual ? 'Use Current Time' : 'Live Phone Time'}</span>
+            <span>{isManual ? 'Use Current Time' : 'Live Clock'}</span>
           </button>
+        ) : (
+          <span className="truncate font-mono text-[11px] font-semibold text-muted-foreground tabular-nums">
+            {value.hour}:{value.minute} {value.period}
+          </span>
         )}
       </div>
-      <div className="grid min-w-0 grid-cols-3 gap-1.5 sm:gap-2">
-        <div className="relative">
-          <label htmlFor={`${idPrefix}-hour`} className="sr-only">
-            Hour
-          </label>
-          <ThemeSelect
-            id={`${idPrefix}-hour`}
-            name={`${idPrefix}Hour`}
-            required
-            value={value.hour}
-            onChange={(e) => onChange({ ...value, hour: e.target.value })}
-            className={selectTriggerClassName}
-          >
-            {HOURS.map((hr) => (
-              <option key={hr} value={hr}>
-                {hr}
-              </option>
-            ))}
-          </ThemeSelect>
-        </div>
-
-        <div className="relative">
-          <label htmlFor={`${idPrefix}-minute`} className="sr-only">
-            Minute
-          </label>
-          <ThemeSelect
-            id={`${idPrefix}-minute`}
-            name={`${idPrefix}Minute`}
-            required
-            value={value.minute}
-            onChange={(e) => onChange({ ...value, minute: e.target.value })}
-            className={selectTriggerClassName}
-          >
-            {MINUTES.map((min) => (
-              <option key={min} value={min}>
-                {min}
-              </option>
-            ))}
-          </ThemeSelect>
-        </div>
-
-        <div className="relative">
-          <label htmlFor={`${idPrefix}-period`} className="sr-only">
-            AM or PM
-          </label>
-          <ThemeSelect
-            id={`${idPrefix}-period`}
-            name={`${idPrefix}Period`}
-            required
-            value={value.period}
-            onChange={(e) => onChange({ ...value, period: e.target.value as Meridiem })}
-            className={cn(selectTriggerClassName, 'font-semibold text-lime')}
-          >
-            {PERIODS.map((p) => (
-              <option key={p} value={p}>
-                {p}
-              </option>
-            ))}
-          </ThemeSelect>
-        </div>
+      <div className="relative flex min-w-0 items-center">
+        <Clock
+          className="pointer-events-none absolute left-3 size-4 shrink-0 text-[#0095F6]"
+          aria-hidden="true"
+        />
+        <input
+          id={`${idPrefix}-clock`}
+          name={`${idPrefix}Time`}
+          type="time"
+          required
+          value={time24Value}
+          max={disallowFuture && isTodaySelected ? nowTime24 : undefined}
+          onChange={(e) => handleTimeChange(e.target.value)}
+          className="h-11 w-full min-w-0 cursor-pointer rounded-xl border border-border/60 bg-muted/60 pr-3 pl-9 font-mono text-xs font-semibold text-foreground tabular-nums outline-none transition-colors focus:border-[#0095F6] focus:bg-background sm:text-sm"
+        />
       </div>
     </div>
   )
@@ -1420,12 +1442,14 @@ function LeaveApplicationForm({
   }, [isManualDateTime])
 
   const selectedDateString = `${departureDate.day} ${departureDate.month} ${departureDate.year}`
+  const selectedTimeString = `${departureTime.hour}:${departureTime.minute} ${departureTime.period}`
+  const isFutureSelected = isLeaveDateTimeInFuture(selectedDateString, selectedTimeString)
   const isLeaveBlocked = !isReRegister && isOnLeave
   const isOtherInvalid = showDetails && details.trim().length === 0
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (overLimit || !reason || isLeaveBlocked || isOtherInvalid) return
+    if (overLimit || !reason || isLeaveBlocked || isOtherInvalid || isFutureSelected) return
 
     const finalReason = showDetails ? details.trim() : reason
 
@@ -1435,7 +1459,7 @@ function LeaveApplicationForm({
       admissionNo: student.admissionNo,
       recordType: 'application',
       dateString: selectedDateString,
-      timeString: `${departureTime.hour}:${departureTime.minute} ${departureTime.period}`,
+      timeString: selectedTimeString,
       reason: finalReason,
       details: showDetails ? details.trim() : '',
       status: 'pending',
@@ -1454,17 +1478,22 @@ function LeaveApplicationForm({
       {latestApplicationEntry && isLeaveBlocked ? (
         <div
           role="alert"
-          className="flex items-start gap-3 rounded-xl border border-red-500/35 bg-red-500/10 p-3.5 text-xs leading-relaxed text-red-700 dark:text-red-300"
+          className="flex items-start gap-3 rounded-xl border border-border/60 bg-muted/45 p-3.5 text-xs leading-relaxed text-foreground"
         >
-          <AlertCircle className="mt-0.5 size-4 shrink-0 text-red-500 dark:text-red-400" aria-hidden="true" />
+          <AlertCircle className="mt-0.5 size-4 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
           <div className="min-w-0 space-y-1">
-            <p className="font-semibold text-red-800 dark:text-red-200">
-              Currently On Leave — Register Return First
-            </p>
-            <p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="font-semibold text-foreground">
+                Register Return First
+              </p>
+              <span className="rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold text-white uppercase">
+                On Leave
+              </span>
+            </div>
+            <p className="text-muted-foreground">
               Active leave registered for{' '}
-              <span className="font-semibold">{latestApplicationEntry.dateString}</span> at{' '}
-              <span className="font-semibold">{latestApplicationEntry.timeString}</span>. Register your
+              <span className="font-semibold text-foreground">{latestApplicationEntry.dateString}</span> at{' '}
+              <span className="font-semibold text-foreground">{latestApplicationEntry.timeString}</span>. Register your
               return to the academy before submitting a new leave.
             </p>
           </div>
@@ -1476,6 +1505,7 @@ function LeaveApplicationForm({
           idPrefix="departure-date"
           label="Departure date"
           value={departureDate}
+          disallowFuture
           onChange={(nextDate) => {
             setIsManualDateTime(true)
             setDepartureDate(nextDate)
@@ -1485,6 +1515,8 @@ function LeaveApplicationForm({
           idPrefix="departure-time"
           label="Departure time"
           value={departureTime}
+          selectedDate={departureDate}
+          disallowFuture
           isManual={isManualDateTime}
           onResetToLive={resetToLiveDateTime}
           onChange={(nextTime) => {
@@ -1493,6 +1525,12 @@ function LeaveApplicationForm({
           }}
         />
       </div>
+
+      {isFutureSelected ? (
+        <p className="rounded-xl bg-amber-500/12 px-3 py-2 text-xs font-semibold text-amber-700 dark:text-amber-300">
+          Future date or time cannot be selected for leave registration. Please select the current time or earlier.
+        </p>
+      ) : null}
 
       <div className="flex min-w-0 flex-col gap-2">
         <Label id="student-leave-reason-label">Select Leave Reason (Choose 1)</Label>
@@ -1568,7 +1606,7 @@ function LeaveApplicationForm({
 
       <Button
         type="submit"
-        disabled={!reason || isOtherInvalid || overLimit || isLeaveBlocked}
+        disabled={!reason || isOtherInvalid || overLimit || isLeaveBlocked || isFutureSelected}
         className="h-11 w-full rounded-full font-semibold sm:w-auto sm:self-end sm:px-8"
       >
         Submit Registration
@@ -1637,20 +1675,15 @@ function ReturnRegistryForm({
     selectedReturnTimeString,
     Date.now(),
   )
+  const isFutureReturnSelected = isLeaveDateTimeInFuture(
+    selectedReturnDateString,
+    selectedReturnTimeString,
+  )
 
-  const departureMs = activeLeaveEntry
-    ? parseDateTimeToMs(
-        activeLeaveEntry.dateString,
-        activeLeaveEntry.timeString,
-        activeLeaveEntry.createdAtMs,
-      )
-    : null
-
-  const isReturnAfterDeparture =
-    activeLeaveEntry !== null &&
-    (departureMs === null || selectedReturnMs >= departureMs - 60_000)
-
-  const canSubmitReturn = isReRegister || (Boolean(activeLeaveEntry) && isReturnAfterDeparture)
+  const returnCooldown = getLeaveReturnCooldownStatus(activeLeaveEntry, selectedReturnMs)
+  const canSubmitReturn =
+    !isFutureReturnSelected &&
+    (isReRegister || (Boolean(activeLeaveEntry) && returnCooldown.canReturn))
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -1692,7 +1725,7 @@ function ReturnRegistryForm({
           role="status"
           className={cn(
             'flex items-start gap-3 rounded-2xl p-3.5 text-xs leading-relaxed',
-            isReturnAfterDeparture
+            returnCooldown.canReturn
               ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-400'
               : 'bg-amber-500/12 text-amber-800 dark:text-amber-300',
           )}
@@ -1700,16 +1733,16 @@ function ReturnRegistryForm({
           <Clock className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
           <div className="space-y-1">
             <p className="font-semibold">
-              {isReturnAfterDeparture
+              {returnCooldown.canReturn
                 ? 'Ready to Register Campus Return'
-                : 'Return Time Must Be After Departure Time'}
+                : `Return unlocks in ${returnCooldown.remainingMinutes} min (after ${returnCooldown.unlockTimeLabel})`}
             </p>
             <p className="text-muted-foreground">
               Leave started on{' '}
               <span className="font-semibold text-foreground">
                 {activeLeaveEntry.dateString} at {activeLeaveEntry.timeString}
               </span>
-              . Select your return date and time to mark yourself back at the academy.
+              . Return can be registered starting 1 hour after leave departure.
             </p>
           </div>
         </div>
@@ -1720,6 +1753,7 @@ function ReturnRegistryForm({
           idPrefix="return-date"
           label="Return date"
           value={returnDate}
+          disallowFuture
           onChange={(nextDate) => {
             setIsManualDateTime(true)
             setReturnDate(nextDate)
@@ -1729,6 +1763,8 @@ function ReturnRegistryForm({
           idPrefix="return-time"
           label="Return time"
           value={returnTime}
+          selectedDate={returnDate}
+          disallowFuture
           isManual={isManualDateTime}
           onResetToLive={resetToLiveDateTime}
           onChange={(nextTime) => {
@@ -1738,6 +1774,12 @@ function ReturnRegistryForm({
         />
       </div>
 
+      {isFutureReturnSelected ? (
+        <p className="rounded-xl bg-amber-500/12 px-3 py-2 text-xs font-semibold text-amber-700 dark:text-amber-300">
+          Future date or time cannot be selected for return registration.
+        </p>
+      ) : null}
+
       {submitted ? <SuccessMessage message="Return registered. Welcome back to campus (At Academy)." /> : null}
 
       <Button
@@ -1745,7 +1787,11 @@ function ReturnRegistryForm({
         disabled={!canSubmitReturn}
         className="h-11 w-full rounded-full font-semibold sm:w-auto sm:self-end sm:px-8"
       >
-        {isReRegister ? 'Re-Register Return' : 'Register Return'}
+        {!returnCooldown.canReturn && activeLeaveEntry && !isReRegister
+          ? `Unlocks in ${returnCooldown.remainingMinutes} min`
+          : isReRegister
+            ? 'Re-Register Return'
+            : 'Register Return'}
       </Button>
     </form>
   )

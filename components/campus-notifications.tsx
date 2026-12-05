@@ -285,6 +285,7 @@ export function CampusNotificationBar({
       triggerSystemNotification(resolvedTitle, resolvedMessage, notif.href, {
         actorId: notif.actorId,
         actorAvatarUrl: notif.actorAvatarUrl,
+        timestamp: notif.createdAtMs,
       })
     }
 

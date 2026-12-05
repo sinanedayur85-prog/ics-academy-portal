@@ -471,7 +471,13 @@ export function buildClassSyllabusRows(
       (r) => r.id === deterministicId || r.admissionNo === periodLabel,
     )
     if (matchByPeriod) {
-      byId.set(matchByPeriod.id, matchByPeriod)
+      const assignedTeacher = findUsthadForTeacherName(slot.teacher)
+      byId.set(matchByPeriod.id, {
+        ...matchByPeriod,
+        title: slot.subject,
+        studentName: slot.teacher,
+        studentId: assignedTeacher?.id || matchByPeriod.studentId,
+      })
       return
     }
 
@@ -1827,6 +1833,7 @@ export function StudentAcademicHub({
                 const draft = syllabusEdits[row.id]
                 const fromChapterVal = draft?.fromChapter ?? parsedRange.fromChapter
                 const toChapterVal = draft?.toChapter ?? parsedRange.toChapter
+                const remarksVal = draft?.remarks ?? (row.remarks === 'Monthly syllabus tracking active.' ? '' : row.remarks || '')
                 const totalPagesVal = Number(draft?.totalPages ?? row.totalMarks ?? 0)
                 const completedPagesVal = Number(draft?.completedPages ?? row.obtainedMarks ?? 0)
                 const remainingPagesVal = Math.max(0, totalPagesVal - completedPagesVal)
@@ -1838,6 +1845,7 @@ export function StudentAcademicHub({
                 const fromRtl = getSyllabusFieldRtlProps(fromChapterVal)
                 const toRtl = getSyllabusFieldRtlProps(toChapterVal)
                 const titleRtl = getSyllabusFieldRtlProps(row.title)
+                const remarksRtl = getSyllabusFieldRtlProps(remarksVal)
 
                 return (
                   <div
@@ -1845,10 +1853,13 @@ export function StudentAcademicHub({
                     className="rounded-2xl bg-muted/40 p-4 sm:p-5"
                   >
                     <div className="flex flex-col justify-between gap-3 border-b border-border/40 pb-3.5 sm:flex-row sm:items-center">
-                      <div>
+                      <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="rounded-full bg-[#0095F6]/12 px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#0077CC] dark:text-[#0095F6]">
                             {row.admissionNo || 'Period'}
+                          </span>
+                          <span className="rounded-full bg-card px-2.5 py-0.5 font-mono text-[10px] font-semibold text-muted-foreground">
+                            الشهر · {selectedMonth}
                           </span>
                           <span className="text-xs font-semibold text-muted-foreground">
                             Usthad: <strong className="text-foreground">{row.studentName}</strong>
@@ -1888,43 +1899,71 @@ export function StudentAcademicHub({
                       </div>
                     </div>
 
-                    {/* Syllabus Portion Range Box */}
-                    <div className="mt-3 grid gap-2.5 rounded-xl bg-card/80 p-3 sm:grid-cols-2">
-                      <div>
-                        <span className="block text-[10px] font-bold tracking-wider text-[#0077CC] uppercase dark:text-[#0095F6]">
-                          From
-                        </span>
+                    {/* Arabic Kitab Monthly Progress Box: أين وصلنا & أين يجب أن نصل */}
+                    <div className="mt-3 grid gap-2.5 rounded-xl bg-card/85 p-3 sm:grid-cols-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-bold tracking-wider text-[#0077CC] uppercase dark:text-[#0095F6]">
+                            Where Reached
+                          </span>
+                          <span dir="rtl" lang="ar" className="font-arabic text-xs font-bold text-[#0077CC] dark:text-[#38BDF8]">
+                            أين وصلنا
+                          </span>
+                        </div>
                         <p
-                          dir={fromRtl.dir}
-                          lang={fromRtl.lang}
+                          dir={fromChapterVal ? fromRtl.dir : 'rtl'}
+                          lang={fromChapterVal ? fromRtl.lang : 'ar'}
                           className={cn(
-                            'mt-0.5 break-words font-semibold text-foreground',
-                            fromRtl.displayClass,
+                            'mt-1 break-words font-semibold text-foreground',
+                            fromChapterVal ? fromRtl.displayClass : 'font-arabic text-right text-sm text-muted-foreground',
                           )}
                         >
                           {fromChapterVal
                             ? renderMultilingualInline(fromChapterVal, fromRtl.isRtl)
-                            : 'Not recorded'}
+                            : 'لم يُسجّل بعد'}
                         </p>
                       </div>
-                      <div className="border-t border-border/40 pt-2 sm:border-t-0 sm:border-l sm:pl-3 sm:pt-0">
-                        <span className="block text-[10px] font-bold tracking-wider text-[#0077CC] uppercase dark:text-[#0095F6]">
-                          To
-                        </span>
+                      <div className="min-w-0 border-t border-border/40 pt-2 sm:border-t-0 sm:border-l sm:pl-3 sm:pt-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-bold tracking-wider text-emerald-700 uppercase dark:text-emerald-400">
+                            Monthly Target
+                          </span>
+                          <span dir="rtl" lang="ar" className="font-arabic text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                            أين يجب أن نصل
+                          </span>
+                        </div>
                         <p
-                          dir={toRtl.dir}
-                          lang={toRtl.lang}
+                          dir={toChapterVal ? toRtl.dir : 'rtl'}
+                          lang={toChapterVal ? toRtl.lang : 'ar'}
                           className={cn(
-                            'mt-0.5 break-words font-semibold text-foreground',
-                            toRtl.displayClass,
+                            'mt-1 break-words font-semibold text-foreground',
+                            toChapterVal ? toRtl.displayClass : 'font-arabic text-right text-sm text-muted-foreground',
                           )}
                         >
                           {toChapterVal
                             ? renderMultilingualInline(toChapterVal, toRtl.isRtl)
-                            : 'Not recorded'}
+                            : 'لم يُسجّل بعد'}
                         </p>
                       </div>
                     </div>
+
+                    {remarksVal ? (
+                      <div className="mt-2 rounded-xl bg-card/60 px-3 py-2 text-xs">
+                        <span dir="rtl" lang="ar" className="font-arabic block text-right text-[11px] font-bold text-muted-foreground">
+                          ملاحظات
+                        </span>
+                        <p
+                          dir={remarksRtl.dir}
+                          lang={remarksRtl.lang}
+                          className={cn(
+                            'mt-0.5 break-words text-foreground/90',
+                            remarksRtl.isRtl ? 'font-arabic text-right text-sm' : 'text-xs',
+                          )}
+                        >
+                          {remarksVal}
+                        </p>
+                      </div>
+                    ) : null}
 
                     {/* Progress bar */}
                     <div className="mt-3">
@@ -1946,12 +1985,15 @@ export function StudentAcademicHub({
                       <div className="mt-4 space-y-3 border-t border-border/40 pt-3.5">
                         <div className="grid gap-3 sm:grid-cols-2">
                           <div className="space-y-1">
-                            <Label className="text-[11px] font-semibold text-[#0077CC] dark:text-[#0095F6]">
-                              From
+                            <Label className="flex items-center justify-between text-[11px] font-semibold text-[#0077CC] dark:text-[#0095F6]">
+                              <span>Where Reached</span>
+                              <span dir="rtl" lang="ar" className="font-arabic text-xs font-bold">
+                                أين وصلنا (الموضع الحالي)
+                              </span>
                             </Label>
                             <Input
-                              dir={fromRtl.dir}
-                              lang={fromRtl.lang}
+                              dir="rtl"
+                              lang="ar"
                               value={fromChapterVal}
                               onChange={(e) =>
                                 setSyllabusEdits((prev) => ({
@@ -1961,22 +2003,25 @@ export function StudentAcademicHub({
                                     toChapter: toChapterVal,
                                     totalPages: totalPagesVal,
                                     completedPages: completedPagesVal,
-                                    remarks: draft?.remarks ?? row.remarks ?? '',
+                                    remarks: remarksVal,
                                   },
                                 }))
                               }
-                              placeholder="Start line / من قوله..."
-                              className={cn('h-9', fromRtl.inputClass)}
+                              placeholder="مثال: باب الوضوء — ص ٢٤"
+                              className="h-10 font-arabic text-right text-sm"
                             />
                           </div>
 
                           <div className="space-y-1">
-                            <Label className="text-[11px] font-semibold text-[#0077CC] dark:text-[#0095F6]">
-                              To
+                            <Label className="flex items-center justify-between text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                              <span>Target To Reach</span>
+                              <span dir="rtl" lang="ar" className="font-arabic text-xs font-bold">
+                                أين يجب أن نصل (المطلوب)
+                              </span>
                             </Label>
                             <Input
-                              dir={toRtl.dir}
-                              lang={toRtl.lang}
+                              dir="rtl"
+                              lang="ar"
                               value={toChapterVal}
                               onChange={(e) =>
                                 setSyllabusEdits((prev) => ({
@@ -1986,14 +2031,42 @@ export function StudentAcademicHub({
                                     toChapter: e.target.value,
                                     totalPages: totalPagesVal,
                                     completedPages: completedPagesVal,
-                                    remarks: draft?.remarks ?? row.remarks ?? '',
+                                    remarks: remarksVal,
                                   },
                                 }))
                               }
-                              placeholder="End line / إلى قوله..."
-                              className={cn('h-9', toRtl.inputClass)}
+                              placeholder="مثال: إلى نهاية كتاب الصلاة — ص ٥٠"
+                              className="h-10 font-arabic text-right text-sm"
                             />
                           </div>
+                        </div>
+
+                        <div className="space-y-1">
+                          <Label className="flex items-center justify-between text-[11px] text-muted-foreground">
+                            <span>Notes (Optional)</span>
+                            <span dir="rtl" lang="ar" className="font-arabic text-xs font-semibold">
+                              ملاحظات الكتاب
+                            </span>
+                          </Label>
+                          <Input
+                            dir="rtl"
+                            lang="ar"
+                            value={remarksVal}
+                            onChange={(e) =>
+                              setSyllabusEdits((prev) => ({
+                                ...prev,
+                                [row.id]: {
+                                  fromChapter: fromChapterVal,
+                                  toChapter: toChapterVal,
+                                  totalPages: totalPagesVal,
+                                  completedPages: completedPagesVal,
+                                  remarks: e.target.value,
+                                },
+                              }))
+                            }
+                            placeholder="مثال: تم المراجعة مع الأستاذ..."
+                            className="h-9 font-arabic text-right text-xs"
+                          />
                         </div>
 
                         <div className="grid gap-3 sm:grid-cols-12 sm:items-end">
@@ -2014,7 +2087,7 @@ export function StudentAcademicHub({
                                     toChapter: toChapterVal,
                                     totalPages: Math.max(0, Number(e.target.value) || 0),
                                     completedPages: completedPagesVal,
-                                    remarks: draft?.remarks ?? row.remarks ?? '',
+                                    remarks: remarksVal,
                                   },
                                 }))
                               }
@@ -2039,7 +2112,7 @@ export function StudentAcademicHub({
                                     toChapter: toChapterVal,
                                     totalPages: totalPagesVal,
                                     completedPages: Math.max(0, Number(e.target.value) || 0),
-                                    remarks: draft?.remarks ?? row.remarks ?? '',
+                                    remarks: remarksVal,
                                   },
                                 }))
                               }
@@ -3623,41 +3696,63 @@ export function UsthadAcademicHub({
                           </h5>
 
                           <div className="mt-2 grid gap-2 rounded-xl bg-muted/45 p-2.5 sm:grid-cols-2">
-                            <div>
-                              <span className="block text-[10px] font-bold tracking-wider text-[#0077CC] uppercase dark:text-[#0095F6]">
-                                From
-                              </span>
+                            <div className="min-w-0">
+                              <div className="flex items-center justify-between gap-1.5">
+                                <span className="text-[10px] font-bold tracking-wider text-[#0077CC] uppercase dark:text-[#0095F6]">
+                                  Reached
+                                </span>
+                                <span dir="rtl" lang="ar" className="font-arabic text-[11px] font-bold text-[#0077CC] dark:text-[#38BDF8]">
+                                  أين وصلنا
+                                </span>
+                              </div>
                               <p
-                                dir={fromRtl.dir}
-                                lang={fromRtl.lang}
+                                dir={parsedRange.fromChapter ? fromRtl.dir : 'rtl'}
+                                lang={parsedRange.fromChapter ? fromRtl.lang : 'ar'}
                                 className={cn(
                                   'mt-0.5 break-words font-semibold text-foreground',
-                                  fromRtl.displayClass,
+                                  parsedRange.fromChapter ? fromRtl.displayClass : 'font-arabic text-right text-xs text-muted-foreground',
                                 )}
                               >
                                 {parsedRange.fromChapter
                                   ? renderMultilingualInline(parsedRange.fromChapter, fromRtl.isRtl)
-                                  : 'Not recorded'}
+                                  : 'لم يُسجّل بعد'}
                               </p>
                             </div>
-                            <div className="border-t border-border/40 pt-1.5 sm:border-t-0 sm:border-l sm:pl-2.5 sm:pt-0">
-                              <span className="block text-[10px] font-bold tracking-wider text-[#0077CC] uppercase dark:text-[#0095F6]">
-                                To
-                              </span>
+                            <div className="min-w-0 border-t border-border/40 pt-1.5 sm:border-t-0 sm:border-l sm:pl-2.5 sm:pt-0">
+                              <div className="flex items-center justify-between gap-1.5">
+                                <span className="text-[10px] font-bold tracking-wider text-emerald-700 uppercase dark:text-emerald-400">
+                                  Target
+                                </span>
+                                <span dir="rtl" lang="ar" className="font-arabic text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                                  أين يجب أن نصل
+                                </span>
+                              </div>
                               <p
-                                dir={toRtl.dir}
-                                lang={toRtl.lang}
+                                dir={parsedRange.toChapter ? toRtl.dir : 'rtl'}
+                                lang={parsedRange.toChapter ? toRtl.lang : 'ar'}
                                 className={cn(
                                   'mt-0.5 break-words font-semibold text-foreground',
-                                  toRtl.displayClass,
+                                  parsedRange.toChapter ? toRtl.displayClass : 'font-arabic text-right text-xs text-muted-foreground',
                                 )}
                               >
                                 {parsedRange.toChapter
                                   ? renderMultilingualInline(parsedRange.toChapter, toRtl.isRtl)
-                                  : 'Not recorded'}
+                                  : 'لم يُسجّل بعد'}
                               </p>
                             </div>
                           </div>
+                          {row.remarks && row.remarks !== 'Monthly syllabus tracking active.' ? (
+                            <p
+                              dir={getSyllabusFieldRtlProps(row.remarks).dir}
+                              lang={getSyllabusFieldRtlProps(row.remarks).lang}
+                              className={cn(
+                                'mt-1.5 rounded-lg bg-muted/35 px-2.5 py-1.5 text-[11px] text-muted-foreground',
+                                getSyllabusFieldRtlProps(row.remarks).isRtl && 'font-arabic text-right text-xs',
+                              )}
+                            >
+                              {row.remarks}
+                            </p>
+                          ) : null}
 
                           <div className="mt-3 grid grid-cols-3 gap-2 text-center text-xs tabular-nums">
                             <div className="rounded-xl bg-muted/45 p-2">
@@ -3745,7 +3840,7 @@ export function UsthadAcademicHub({
                     <tr>
                       <th className="px-3.5 py-3">Kitab</th>
                       <th className="px-3.5 py-3">Usthad</th>
-                      <th className="px-3.5 py-3">Portion (From – To)</th>
+                      <th className="px-3.5 py-3">أين وصلنا / أين يجب أن نصل</th>
                       <th className="px-3.5 py-3">Target</th>
                       <th className="px-3.5 py-3">Done</th>
                       <th className="px-3.5 py-3">Left</th>
@@ -3790,33 +3885,39 @@ export function UsthadAcademicHub({
                             {row.studentName}
                           </td>
                           <td className="px-3.5 py-3 text-foreground">
-                            <div className="space-y-1 text-xs">
+                            <div className="space-y-1.5 text-xs">
                               <div>
-                                <span className="block text-[10px] font-semibold text-[#0077CC] uppercase dark:text-[#0095F6]">
-                                  From
+                                <span dir="rtl" lang="ar" className="font-arabic block text-right text-[11px] font-bold text-[#0077CC] dark:text-[#38BDF8]">
+                                  أين وصلنا
                                 </span>
                                 <p
-                                  dir={fromRtl.dir}
-                                  lang={fromRtl.lang}
-                                  className={cn('font-medium text-foreground', fromRtl.displayClass)}
+                                  dir={parsedRange.fromChapter ? fromRtl.dir : 'rtl'}
+                                  lang={parsedRange.fromChapter ? fromRtl.lang : 'ar'}
+                                  className={cn(
+                                    'font-medium text-foreground',
+                                    parsedRange.fromChapter ? fromRtl.displayClass : 'font-arabic text-right text-muted-foreground',
+                                  )}
                                 >
                                   {parsedRange.fromChapter
                                     ? renderMultilingualInline(parsedRange.fromChapter, fromRtl.isRtl)
-                                    : 'Not recorded'}
+                                    : 'لم يُسجّل بعد'}
                                 </p>
                               </div>
                               <div>
-                                <span className="block text-[10px] font-semibold text-[#0077CC] uppercase dark:text-[#0095F6]">
-                                  To
+                                <span dir="rtl" lang="ar" className="font-arabic block text-right text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                                  أين يجب أن نصل
                                 </span>
                                 <p
-                                  dir={toRtl.dir}
-                                  lang={toRtl.lang}
-                                  className={cn('font-medium text-foreground', toRtl.displayClass)}
+                                  dir={parsedRange.toChapter ? toRtl.dir : 'rtl'}
+                                  lang={parsedRange.toChapter ? toRtl.lang : 'ar'}
+                                  className={cn(
+                                    'font-medium text-foreground',
+                                    parsedRange.toChapter ? toRtl.displayClass : 'font-arabic text-right text-muted-foreground',
+                                  )}
                                 >
                                   {parsedRange.toChapter
                                     ? renderMultilingualInline(parsedRange.toChapter, toRtl.isRtl)
-                                    : 'Not recorded'}
+                                    : 'لم يُسجّل بعد'}
                                 </p>
                               </div>
                             </div>

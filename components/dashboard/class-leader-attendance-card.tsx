@@ -44,6 +44,7 @@ import {
   getClassLeadersForClass,
   getClassSemesterTimetable,
   getUsthadActiveLeaveForDate,
+  isClassOnOfficialHolidayNowOrDate,
   isNonTeachingTimetableSlot,
   loadActiveOnLeaveStudentsForClass,
   loadCustomNotices,
@@ -290,10 +291,29 @@ export function ClassLeaderAttendanceCard({
     activePeriod.teacher,
   ])
 
-  const dayHolidayStatus = useMemo(
-    () => getAttendanceDayHolidayStatus(selectedDate, leader.className, customNotices),
-    [selectedDate, leader.className, customNotices],
-  )
+  const dayHolidayStatus = useMemo(() => {
+    const base = getAttendanceDayHolidayStatus(selectedDate, leader.className, customNotices)
+    if (base.isHoliday) return base
+    const officialWindow = isClassOnOfficialHolidayNowOrDate(
+      leader.className,
+      selectedDate,
+      customNotices,
+    )
+    if (officialWindow.isHoliday && officialWindow.notice) {
+      return {
+        ...base,
+        isHoliday: true,
+        kind: 'official-leave' as const,
+        title: officialWindow.notice.title || 'Official Academy Leave',
+        subtitle:
+          officialWindow.notice.body ||
+          `Official holiday announced for ${leader.className}. Attendance marking is locked during this holiday period.`,
+        scheduleLabel: officialWindow.scheduleLabel,
+        notice: officialWindow.notice,
+      }
+    }
+    return base
+  }, [selectedDate, leader.className, customNotices])
 
   const isLockedByUsthadForLeader = useMemo(
     () => !isStaffViewer && isSubmissionRecordedByStaff(existingSubmission),

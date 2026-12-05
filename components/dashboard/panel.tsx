@@ -21,8 +21,8 @@ export function Panel({ id, title, eyebrow, icon: Icon, action, className, child
         className,
       )}
     >
-      <header className="mb-5 flex flex-wrap items-start justify-between gap-3 sm:items-center sm:gap-4">
-        <div className="flex min-w-0 max-w-full items-center gap-3.5">
+      <header className="mb-5 flex flex-wrap items-center justify-between gap-2.5 sm:gap-4">
+        <div className="flex min-w-0 max-w-full items-center gap-3">
           <span className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-[#0095F6]/12 text-[#0077CC] dark:text-[#0095F6]">
             <Icon className="size-5 stroke-[1.9]" aria-hidden="true" />
           </span>
@@ -40,7 +40,7 @@ export function Panel({ id, title, eyebrow, icon: Icon, action, className, child
             </h2>
           </div>
         </div>
-        {action ? <div className="w-full min-w-0 max-w-full sm:w-auto">{action}</div> : null}
+        {action ? <div className="min-w-0 max-w-full shrink-0">{action}</div> : null}
       </header>
       {children}
     </section>

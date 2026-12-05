@@ -5609,7 +5609,10 @@ export async function pullCampusStateFromServer(): Promise<void> {
     if (session.hasDeviceIdentity && session.actorId && combined.length > 0) {
       const deliveredSet = loadDeliveredNotifIdsForActor(session.actorId)
       const nowMs = Date.now()
-      const maxAgeMs = 12 * 60 * 60 * 1000 // 12 hours
+      // Only pop a foreground system tray alert for truly real-time arrivals (<= 90s old).
+      // Notifications sent while the app was closed were already pushed via FCM/WebPush at their true time
+      // and must not re-appear as "Now" when the user re-opens the app.
+      const maxAgeMs = 90 * 1000
       let setModified = false
       let notifToFire: CampusNotification | null = null
 
@@ -6372,7 +6375,9 @@ export function subscribeRealtimeCampusNotificationsAndDelivery(
           if ((session.hasDeviceIdentity || overrideStudentId) && effectiveActorId) {
             const deliveredSet = loadDeliveredNotifIdsForActor(effectiveActorId)
             const nowMs = Date.now()
-            const maxAgeMs = 12 * 60 * 60 * 1000
+            // Only pop a live foreground OS alert for real-time arrivals (<= 90s old)
+            // so notifications received while the app was closed never re-fire as "Now" on app open.
+            const maxAgeMs = 90 * 1000
             let modified = false
             const toFire: CampusNotification[] = []
 
@@ -6597,6 +6602,19 @@ export function loadActiveOnLeaveStudentsForClass(
       sinceTime: String(latest.timeString ?? latest.time ?? ''),
     }
   }
+  const notices = loadCustomNotices()
+  const holidayCheck = isClassOnOfficialHolidayNowOrDate(targetNorm, targetDateIso, notices)
+  if (holidayCheck.isHoliday) {
+    for (const stu of roster) {
+      if (!result[stu.id]) {
+        result[stu.id] = {
+          reason: holidayCheck.title || 'Official Holiday',
+          sinceDate: holidayCheck.sinceDate || targetDateIso || formatDateKey(new Date().getFullYear(), new Date().getMonth() + 1, new Date().getDate()),
+          sinceTime: holidayCheck.sinceTime || 'Official Notice',
+        }
+      }
+    }
+  }
   return result
 }
 
@@ -6630,6 +6648,8 @@ export interface ActiveUsthadLeaveInfo {
   details: string
   sinceDate: string
   sinceTime: string
+  createdAtMs?: number
+  isHolidayAuto?: boolean
   entry: UsthadLeaveEntry
 }
 
@@ -6742,45 +6762,515 @@ export function ensureUsthadLeavesRtdbSync(): void {
   }
 }
 
+export const MIN_LEAVE_RETURN_COOLDOWN_MS = 60 * 60 * 1000 // 1 hour
+
+const LEAVE_MONTH_NAMES_SHORT = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const
+
+export function parseLeaveDateTimeToMs(
+  dateString: string,
+  timeString: string,
+  fallbackMs: number = Date.now(),
+): number {
+  const cleanDate = String(dateString || '').trim()
+  const cleanTime = String(timeString || '').trim()
+  let year = Number.NaN
+  let monthIdx = -1
+  let day = Number.NaN
+
+  if (/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+    const [y, m, d] = cleanDate.split('-').map((n) => Number.parseInt(n, 10))
+    year = y
+    monthIdx = m - 1
+    day = d
+  } else {
+    const parts = cleanDate.split(/\s+/)
+    if (parts.length >= 3) {
+      day = Number.parseInt(parts[0], 10)
+      monthIdx = LEAVE_MONTH_NAMES_SHORT.findIndex(
+        (m) => m.toLowerCase() === parts[1].slice(0, 3).toLowerCase(),
+      )
+      year = Number.parseInt(parts[2], 10)
+    }
+  }
+
+  if (Number.isNaN(year) || monthIdx < 0 || Number.isNaN(day)) {
+    return fallbackMs
+  }
+
+  let hour = 0
+  let minute = 0
+  const time12Match = cleanTime.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i)
+  const time24Match = cleanTime.match(/^(\d{1,2}):(\d{2})$/)
+  if (time12Match) {
+    hour = Number.parseInt(time12Match[1], 10)
+    minute = Number.parseInt(time12Match[2], 10)
+    const mer = time12Match[3].toUpperCase()
+    if (mer === 'PM' && hour < 12) hour += 12
+    if (mer === 'AM' && hour === 12) hour = 0
+  } else if (time24Match) {
+    hour = Number.parseInt(time24Match[1], 10)
+    minute = Number.parseInt(time24Match[2], 10)
+  } else {
+    const fb = new Date(fallbackMs)
+    hour = fb.getHours()
+    minute = fb.getMinutes()
+  }
+
+  return new Date(year, monthIdx, day, hour, minute, 0, 0).getTime()
+}
+
+export function isLeaveDateTimeInFuture(
+  dateString: string,
+  timeString: string,
+  nowMs: number = Date.now(),
+): boolean {
+  const chosenMs = parseLeaveDateTimeToMs(dateString, timeString, nowMs)
+  // Allow 60s clock drift buffer for "current minute"
+  return chosenMs > nowMs + 60_000
+}
+
+export function getLeaveReturnCooldownStatus(
+  departureEntry:
+    | { dateString?: string; timeString?: string; createdAtMs?: number }
+    | null
+    | undefined,
+  returnMs: number = Date.now(),
+): {
+  canReturn: boolean
+  blocked: boolean
+  remainingMinutes: number
+  unlockAtMs: number
+  unlockTimeLabel: string
+  unlockAtFormatted: string
+} {
+  if (!departureEntry) {
+    return {
+      canReturn: true,
+      blocked: false,
+      remainingMinutes: 0,
+      unlockAtMs: returnMs,
+      unlockTimeLabel: '',
+      unlockAtFormatted: '',
+    }
+  }
+  const parsedDepMs =
+    departureEntry.dateString && departureEntry.timeString
+      ? parseLeaveDateTimeToMs(
+          departureEntry.dateString,
+          departureEntry.timeString,
+          departureEntry.createdAtMs || Date.now(),
+        )
+      : departureEntry.createdAtMs || Date.now()
+  // Use the effective departure timestamp (capped at createdAtMs if backdated or equal)
+  const effectiveDepMs = Math.min(parsedDepMs, departureEntry.createdAtMs || parsedDepMs)
+  const unlockAtMs = effectiveDepMs + MIN_LEAVE_RETURN_COOLDOWN_MS
+  const diffMs = unlockAtMs - returnMs
+  if (diffMs <= 0) {
+    return {
+      canReturn: true,
+      blocked: false,
+      remainingMinutes: 0,
+      unlockAtMs,
+      unlockTimeLabel: '',
+      unlockAtFormatted: '',
+    }
+  }
+  const remainingMinutes = Math.max(1, Math.ceil(diffMs / 60_000))
+  const unlockDate = new Date(unlockAtMs)
+  const h24 = unlockDate.getHours()
+  const mer = h24 >= 12 ? 'PM' : 'AM'
+  const h12 = h24 % 12 || 12
+  const unlockTimeLabel = `${String(h12).padStart(2, '0')}:${String(unlockDate.getMinutes()).padStart(2, '0')} ${mer}`
+  return {
+    canReturn: false,
+    blocked: true,
+    remainingMinutes,
+    unlockAtMs,
+    unlockTimeLabel,
+    unlockAtFormatted: unlockTimeLabel,
+  }
+}
+
+export function isClassOnOfficialHolidayNowOrDate(
+  className: string,
+  targetDateIso?: string,
+  noticesList?: Notice[],
+  nowMs: number = Date.now(),
+): {
+  isHoliday: boolean
+  title: string
+  sinceDate: string
+  sinceTime: string
+  returnLabel: string
+  scheduleLabel: string
+  notice: Notice | null
+} {
+  const notices = noticesList ?? loadCustomNotices()
+  const normClass = normalizeClassName(className)
+  const todayIso = formatDateKey(
+    new Date(nowMs).getFullYear(),
+    new Date(nowMs).getMonth() + 1,
+    new Date(nowMs).getDate(),
+  )
+  const effectiveDate = targetDateIso || todayIso
+
+  if (!targetDateIso || effectiveDate === todayIso) {
+    const closure = getActiveAcademyClosure(notices, normClass, nowMs)
+    if (closure.isClosed) {
+      const sinceDate = closure.primaryNotice?.holidayMeta?.departureDate || effectiveDate
+      const sinceTime = closure.primaryNotice?.holidayMeta?.departureTime || 'Official Notice'
+      const returnLabel = closure.returnLabel || closure.primaryNotice?.holidayMeta?.returnDate || ''
+      const scheduleLabel = returnLabel ? `${sinceDate} → ${returnLabel}` : sinceDate
+      return {
+        isHoliday: true,
+        title: closure.primaryNotice?.title || 'Official Holiday',
+        sinceDate,
+        sinceTime,
+        returnLabel,
+        scheduleLabel,
+        notice: closure.primaryNotice,
+      }
+    }
+  }
+
+  const dayStatus = getAttendanceDayHolidayStatus(effectiveDate, normClass, notices)
+  if (dayStatus.isHoliday && dayStatus.kind !== 'friday') {
+    const sinceDate = dayStatus.notice?.holidayMeta?.departureDate || effectiveDate
+    const sinceTime = dayStatus.notice?.holidayMeta?.departureTime || 'Official Notice'
+    const returnLabel = dayStatus.notice?.holidayMeta?.returnDate || ''
+    return {
+      isHoliday: true,
+      title: dayStatus.title || 'Official Holiday',
+      sinceDate,
+      sinceTime,
+      returnLabel,
+      scheduleLabel: dayStatus.scheduleLabel || (returnLabel ? `${sinceDate} → ${returnLabel}` : sinceDate),
+      notice: dayStatus.notice,
+    }
+  }
+
+  return {
+    isHoliday: false,
+    title: '',
+    sinceDate: '',
+    sinceTime: '',
+    returnLabel: '',
+    scheduleLabel: '',
+    notice: null,
+  }
+}
+
+/**
+ * Checks whether an Usthad is automatically On Leave due to an Official Holiday Notice.
+ * Smart timetable rule:
+ * - Inspects ALL classes where this Usthad teaches in the timetable (plus assigned classes).
+ * - If only SOME classes are on holiday and the Usthad still has classes in another non-holiday class,
+ *   returns `isOnHolidayLeave: false` so the Usthad is NOT marked On Leave!
+ * - Marks the Usthad On Leave ONLY when ALL of the Usthad's scheduled classes are covered by the holiday.
+ */
+export function getUsthadOfficialHolidayStatus(
+  usthad: ClassUsthad,
+  targetDateIso?: string,
+  noticesList?: Notice[],
+  nowMs: number = Date.now(),
+): {
+  isOnHolidayLeave: boolean
+  holidayTitle: string
+  sinceDate: string
+  sinceTime: string
+  closedClasses: string[]
+  openClasses: string[]
+  notice: Notice | null
+} {
+  const notices = noticesList ?? loadCustomNotices()
+  const todayIso = formatDateKey(
+    new Date(nowMs).getFullYear(),
+    new Date(nowMs).getMonth() + 1,
+    new Date(nowMs).getDate(),
+  )
+  const effectiveDate = targetDateIso || todayIso
+
+  const teachingClassesSet = new Set<string>()
+  const scheduledSlots = getUsthadScheduledPeriodsAcrossClasses(usthad, getActiveSemester())
+  for (const s of scheduledSlots) {
+    if (s.className) teachingClassesSet.add(normalizeClassName(s.className))
+  }
+  for (const assigned of getAssignedClassesForUsthad(usthad)) {
+    if (assigned) teachingClassesSet.add(normalizeClassName(assigned))
+  }
+  if (teachingClassesSet.size === 0 && usthad.className) {
+    teachingClassesSet.add(normalizeClassName(usthad.className))
+  }
+
+  const closedClasses: string[] = []
+  const openClasses: string[] = []
+  let firstHolidayTitle = ''
+  let firstSinceDate = ''
+  let firstSinceTime = ''
+  let firstNotice: Notice | null = null
+
+  for (const cls of teachingClassesSet) {
+    const check = isClassOnOfficialHolidayNowOrDate(cls, effectiveDate, notices, nowMs)
+    if (check.isHoliday) {
+      closedClasses.push(cls)
+      if (!firstHolidayTitle) {
+        firstHolidayTitle = check.title
+        firstSinceDate = check.sinceDate
+        firstSinceTime = check.sinceTime
+        firstNotice = check.notice
+      }
+    } else {
+      openClasses.push(cls)
+    }
+  }
+
+  const isOnHolidayLeave = closedClasses.length > 0 && openClasses.length === 0
+  return {
+    isOnHolidayLeave,
+    holidayTitle: firstHolidayTitle || 'Official Holiday',
+    sinceDate: firstSinceDate || effectiveDate,
+    sinceTime: firstSinceTime || 'Official Notice',
+    closedClasses,
+    openClasses,
+    notice: firstNotice,
+  }
+}
+
+export function formatDurationCompact(totalMinutes: number): string {
+  const safeMins = Math.max(0, Math.round(totalMinutes))
+  const days = Math.floor(safeMins / (24 * 60))
+  const hours = Math.floor((safeMins % (24 * 60)) / 60)
+  const mins = safeMins % 60
+  if (days > 0) {
+    return hours > 0 ? `${days}d ${hours}h` : `${days}d`
+  }
+  if (hours > 0) {
+    return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`
+  }
+  return `${mins}m`
+}
+
+export interface UsthadTimeStats {
+  usthadId: string
+  leaveMinutes: number
+  inCampusMinutes: number
+  leaveCount: number
+  isCurrentlyOnLeave: boolean
+  formattedLeaveDuration: string
+  formattedInCampusDuration: string
+  inCampusLabel: string
+  leaveLabel: string
+  inCampusPercent: number
+  leavePercent: number
+  monthLabel: string
+}
+
+export function computeUsthadTimeStats(
+  usthadId: string,
+  nowMs: number = Date.now(),
+): UsthadTimeStats {
+  const canonical = getCanonicalUsthadId(usthadId)
+  const entries = loadUsthadLeaveRecordsLocal(canonical)
+  const nowDate = new Date(nowMs)
+  const monthStartMs = new Date(nowDate.getFullYear(), nowDate.getMonth(), 1, 0, 0, 0, 0).getTime()
+  const totalElapsedMonthMs = Math.max(60_000, nowMs - monthStartMs)
+
+  // Sort oldest -> newest to pair departure & return intervals cleanly
+  const chronological = [...entries].sort((a, b) => {
+    const aMs = parseLeaveDateTimeToMs(a.dateString, a.timeString, a.createdAtMs || 0)
+    const bMs = parseLeaveDateTimeToMs(b.dateString, b.timeString, b.createdAtMs || 0)
+    return aMs - bMs
+  })
+
+  let leaveMsInMonth = 0
+  let leaveCount = 0
+  let openDepartureMs: number | null = null
+
+  for (const entry of chronological) {
+    const entryMs = parseLeaveDateTimeToMs(
+      entry.dateString,
+      entry.timeString,
+      entry.createdAtMs || nowMs,
+    )
+    if (entry.recordType === 'application') {
+      leaveCount += 1
+      if (openDepartureMs === null) {
+        openDepartureMs = entryMs
+      }
+    } else if (entry.recordType === 'return' && openDepartureMs !== null) {
+      const start = Math.max(openDepartureMs, monthStartMs)
+      const end = Math.min(Math.max(entryMs, openDepartureMs), nowMs)
+      if (end > start) {
+        leaveMsInMonth += end - start
+      }
+      openDepartureMs = null
+    }
+  }
+
+  const isCurrentlyOnLeave = openDepartureMs !== null
+  if (openDepartureMs !== null) {
+    const start = Math.max(openDepartureMs, monthStartMs)
+    const end = Math.max(nowMs, start)
+    leaveMsInMonth += end - start
+  }
+
+  const clampedLeaveMs = Math.min(leaveMsInMonth, totalElapsedMonthMs)
+  const inCampusMs = Math.max(0, totalElapsedMonthMs - clampedLeaveMs)
+  const leaveMinutes = Math.round(clampedLeaveMs / 60_000)
+  const inCampusMinutes = Math.round(inCampusMs / 60_000)
+  const inCampusPercent =
+    totalElapsedMonthMs > 0
+      ? Math.round((inCampusMs / totalElapsedMonthMs) * 1000) / 10
+      : 100
+  const leavePercent = Math.max(0, Math.round((100 - inCampusPercent) * 10) / 10)
+  const formattedLeaveDuration = formatDurationCompact(leaveMinutes)
+  const formattedInCampusDuration = formatDurationCompact(inCampusMinutes)
+  const monthLabel = nowDate.toLocaleDateString('en-US', { month: 'short' })
+
+  return {
+    usthadId: canonical,
+    leaveMinutes,
+    inCampusMinutes,
+    leaveCount,
+    isCurrentlyOnLeave,
+    formattedLeaveDuration,
+    formattedInCampusDuration,
+    inCampusLabel: formattedInCampusDuration,
+    leaveLabel: formattedLeaveDuration,
+    inCampusPercent,
+    leavePercent,
+    monthLabel,
+  }
+}
+
+export function formatNotificationElapsedTime(
+  createdAtMs: number,
+  nowMs: number = Date.now(),
+): string {
+  if (!Number.isFinite(createdAtMs) || createdAtMs <= 0) return ''
+  const diffMs = Math.max(0, nowMs - createdAtMs)
+  const totalMins = Math.floor(diffMs / 60_000)
+  if (totalMins < 1) return 'Just now'
+
+  const created = new Date(createdAtMs)
+  const now = new Date(nowMs)
+  const isSameDay =
+    created.getFullYear() === now.getFullYear() &&
+    created.getMonth() === now.getMonth() &&
+    created.getDate() === now.getDate()
+
+  const h24 = created.getHours()
+  const mer = h24 >= 12 ? 'PM' : 'AM'
+  const h12 = h24 % 12 || 12
+  const timeStr = `${String(h12).padStart(2, '0')}:${String(created.getMinutes()).padStart(2, '0')} ${mer}`
+
+  if (totalMins < 60) {
+    return `${totalMins}min ago`
+  }
+  if (isSameDay) {
+    const hrs = Math.floor(totalMins / 60)
+    const mins = totalMins % 60
+    return mins > 0 ? `${hrs}hr ${mins}min ago` : `${hrs}hr ago`
+  }
+
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)
+  const isYesterday =
+    created.getFullYear() === yesterday.getFullYear() &&
+    created.getMonth() === yesterday.getMonth() &&
+    created.getDate() === yesterday.getDate()
+  if (isYesterday) {
+    return `Yesterday · ${timeStr}`
+  }
+
+  const mon = LEAVE_MONTH_NAMES_SHORT[created.getMonth()] ?? 'Jan'
+  const dd = String(created.getDate()).padStart(2, '0')
+  return `${dd} ${mon} · ${timeStr}`
+}
+
 export function loadActiveOnLeaveUsthads(
   targetDateIso?: string,
+  noticesList?: Notice[],
 ): Record<string, ActiveUsthadLeaveInfo> {
   const result: Record<string, ActiveUsthadLeaveInfo> = {}
   if (typeof window === 'undefined') return result
+  const notices = noticesList ?? loadCustomNotices()
   const seen = new Set<string>()
   for (const u of OFFICIAL_CLASS_USTHADS) {
     const cid = getCanonicalUsthadId(u.id)
     if (seen.has(cid)) continue
     seen.add(cid)
-    const entries = loadUsthadLeaveRecordsLocal(cid)
-    if (entries.length === 0) continue
-    const latest = entries[0]
-    if (!latest || latest.recordType !== 'application') continue
 
-    const rawDate = String(latest.dateString ?? '').trim()
-    let leaveDateIso = ''
-    if (/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
-      leaveDateIso = rawDate
-    } else if (rawDate) {
-      const parsed = parseHolidayDateString(rawDate)
-      if (parsed) {
-        leaveDateIso = formatDateKey(parsed.year, parsed.month, parsed.day)
+    const entries = loadUsthadLeaveRecordsLocal(cid)
+    const latest = entries[0]
+    if (latest && latest.recordType === 'application') {
+      const rawDate = String(latest.dateString ?? '').trim()
+      let leaveDateIso = ''
+      if (/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
+        leaveDateIso = rawDate
+      } else if (rawDate) {
+        const parsed = parseHolidayDateString(rawDate)
+        if (parsed) {
+          leaveDateIso = formatDateKey(parsed.year, parsed.month, parsed.day)
+        }
+      }
+
+      if (!targetDateIso || !leaveDateIso || targetDateIso >= leaveDateIso) {
+        result[cid] = {
+          usthadId: cid,
+          usthadName: latest.usthadName || u.name,
+          staffId: latest.staffId || u.staffId,
+          reason: latest.reason?.trim() || 'On Leave',
+          details: latest.details?.trim() || '',
+          sinceDate: rawDate || leaveDateIso,
+          sinceTime: String(latest.timeString ?? ''),
+          createdAtMs: latest.createdAtMs,
+          isHolidayAuto: false,
+          entry: latest,
+        }
+        continue
       }
     }
 
-    if (targetDateIso && leaveDateIso && targetDateIso < leaveDateIso) {
-      continue
-    }
-
-    result[cid] = {
-      usthadId: cid,
-      usthadName: latest.usthadName || u.name,
-      staffId: latest.staffId || u.staffId,
-      reason: latest.reason?.trim() || 'On Leave',
-      details: latest.details?.trim() || '',
-      sinceDate: rawDate || leaveDateIso,
-      sinceTime: String(latest.timeString ?? ''),
-      entry: latest,
+    // Smart Official Holiday check: mark Usthad On Leave ONLY when ALL of their timetable classes are closed
+    const holidayStatus = getUsthadOfficialHolidayStatus(u, targetDateIso, notices)
+    if (holidayStatus.isOnHolidayLeave) {
+      const nowStamp = Date.now()
+      result[cid] = {
+        usthadId: cid,
+        usthadName: u.name,
+        staffId: u.staffId,
+        reason: holidayStatus.holidayTitle,
+        details: `Official Holiday (${holidayStatus.closedClasses.join(', ')})`,
+        sinceDate: holidayStatus.sinceDate,
+        sinceTime: holidayStatus.sinceTime,
+        createdAtMs: nowStamp,
+        isHolidayAuto: true,
+        entry: {
+          id: `holiday_${cid}_${targetDateIso || 'today'}`,
+          usthadId: cid,
+          usthadName: u.name,
+          staffId: u.staffId,
+          recordType: 'application',
+          dateString: holidayStatus.sinceDate,
+          timeString: holidayStatus.sinceTime,
+          reason: holidayStatus.holidayTitle,
+          details: 'Official Holiday Notice',
+          createdAtMs: nowStamp,
+        },
+      }
     }
   }
   return result

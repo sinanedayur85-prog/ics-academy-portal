@@ -538,6 +538,7 @@ export function triggerSystemNotification(
   meta?: {
     actorId?: string;
     actorAvatarUrl?: string;
+    timestamp?: number;
   },
 ): void {
   if (typeof window === 'undefined') return;
@@ -551,6 +552,10 @@ export function triggerSystemNotification(
   const safeHref = href || '#notices';
   const actorId = typeof meta?.actorId === 'string' ? meta.actorId.trim() : '';
   const rawAvatar = typeof meta?.actorAvatarUrl === 'string' ? meta.actorAvatarUrl.trim() : '';
+  const effectiveTimestamp =
+    typeof meta?.timestamp === 'number' && Number.isFinite(meta.timestamp) && meta.timestamp > 0
+      ? meta.timestamp
+      : Date.now();
   const safeAvatarUrl =
     rawAvatar &&
     rawAvatar.length <= 240 &&
@@ -568,7 +573,7 @@ export function triggerSystemNotification(
       title: cleanTitle,
       message: cleanMessage,
       href: safeHref,
-      timestamp: Date.now(),
+      timestamp: effectiveTimestamp,
     },
   ].slice(-10);
   saveQueuedPhoneNotifications(nextQueue);
@@ -626,14 +631,15 @@ export function triggerSystemNotification(
       !safeHref.includes('staff_group__') &&
       nextQueue.length === 1;
 
-    const notifOptions: NotificationOptions & { renotify?: boolean } = {
+    const notifOptions: NotificationOptions & { renotify?: boolean; timestamp?: number } = {
       body: groupedBody,
       icon: isDirectChat && safeAvatarUrl ? safeAvatarUrl : '/icons/icon-192.png',
       badge: '/images/ics-mark-transparent.png',
       tag: GROUPED_NOTIFICATION_TAG,
       renotify: isFirstInGroup,
       silent: !isFirstInGroup,
-      data: { href: latestHref },
+      timestamp: effectiveTimestamp,
+      data: { href: latestHref, timestamp: effectiveTimestamp },
     };
 
     try {

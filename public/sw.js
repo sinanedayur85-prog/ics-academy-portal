@@ -1,5 +1,5 @@
 // ICS Academy Service Worker for Instant Black Launch, Offline Support & Real-Time Web Push (Android + iOS Home Screen PWA)
-const CACHE_NAME = 'ics-academy-pwa-v37';
+const CACHE_NAME = 'ics-academy-pwa-v38';
 const RTDB_BASE_URL = 'https://ics-academy-push-default-rtdb.asia-southeast1.firebasedatabase.app';
 const PRECACHE_URLS = [
   '/',
@@ -203,6 +203,7 @@ self.addEventListener('push', (event) => {
     callerSubtitle: '',
     roomId: '',
     requireInteraction: false,
+    createdAtMs: Date.now(),
   };
 
   if (event.data) {
@@ -235,6 +236,10 @@ self.addEventListener('push', (event) => {
           callerSubtitle: typeof parsed.callerSubtitle === 'string' ? parsed.callerSubtitle.trim() : '',
           roomId: typeof parsed.roomId === 'string' ? parsed.roomId.trim() : '',
           requireInteraction: Boolean(parsed.requireInteraction),
+          createdAtMs:
+            typeof parsed.createdAtMs === 'number' && Number.isFinite(parsed.createdAtMs) && parsed.createdAtMs > 0
+              ? parsed.createdAtMs
+              : Date.now(),
         };
       }
     } catch {
@@ -340,6 +345,7 @@ self.addEventListener('push', (event) => {
         icon: payload.icon || '/icons/icon-192.png',
         badge: '/images/ics-mark-transparent.png',
         tag: payload.tag || `ics-push-${payload.notificationId || Date.now()}`,
+        timestamp: payload.createdAtMs || Date.now(),
         renotify: true,
         silent: false,
         requireInteraction: payload.requireInteraction || payload.type === 'call' || isClassAlarm,
@@ -353,6 +359,7 @@ self.addEventListener('push', (event) => {
           type: payload.type,
           callId: payload.callId,
           roomId: payload.roomId,
+          createdAtMs: payload.createdAtMs || Date.now(),
         },
       };
 
