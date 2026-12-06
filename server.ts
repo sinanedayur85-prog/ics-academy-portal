@@ -2845,9 +2845,17 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
       title: string
       body: string
       href: string
+      hrefYes?: string
+      hrefNo?: string
       tag: string
       notificationId: string
       type: string
+      alarmKind?: string
+      classLabel?: string
+      periodLabel?: string
+      subject?: string
+      timeRange?: string
+      durationSeconds?: number
       requireInteraction?: boolean
     },
     urgency: 'normal' | 'high' = 'normal',
@@ -2910,9 +2918,17 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
       title: string
       body: string
       href: string
+      hrefYes?: string
+      hrefNo?: string
       tag: string
       notificationId: string
       type: string
+      alarmKind?: string
+      classLabel?: string
+      periodLabel?: string
+      subject?: string
+      timeRange?: string
+      durationSeconds?: number
       senderId?: string
       senderName?: string
       senderAvatarUrl?: string
@@ -2932,9 +2948,17 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
             title: cleanNotificationTitle(payloadObj.title),
             body: payloadObj.body,
             href: payloadObj.href,
+            hrefYes: payloadObj.hrefYes || payloadObj.href,
+            hrefNo: payloadObj.hrefNo || '',
             tag: payloadObj.tag,
             notificationId: payloadObj.notificationId,
             type: payloadObj.type,
+            alarmKind: payloadObj.alarmKind || '',
+            classLabel: payloadObj.classLabel || '',
+            periodLabel: payloadObj.periodLabel || '',
+            subject: payloadObj.subject || '',
+            timeRange: payloadObj.timeRange || '',
+            durationSeconds: String(payloadObj.durationSeconds || 30),
             senderId: payloadObj.senderId || '',
             senderName: payloadObj.senderName || '',
             senderAvatarUrl: sanitizeShortAvatarUrl(payloadObj.senderAvatarUrl),
@@ -3495,11 +3519,19 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
     returnMs: number
     targetClasses: string[]
   }
+  interface ServerSyncedAlarmSettings {
+    classAlarmEnabled: boolean
+    tenMinOrbitVoiceEnabled: boolean
+    fivePmArabicCheckEnabled: boolean
+    durationSeconds: 15 | 30 | 45
+    onLeaveDateKey?: string
+  }
   interface ServerSyncedUsthadSchedule {
     actorId: string
     actorName: string
     slots: ServerSyncedAlarmSlot[]
     holidays: ServerSyncedHolidayWindow[]
+    settings: ServerSyncedAlarmSettings
     updatedAtMs: number
   }
 
@@ -3510,7 +3542,7 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
   app.post('/api/push/sync-usthad-alarm-schedule', (req, res) => {
     res.setHeader('Content-Type', 'application/json')
     try {
-      const { actorId, actorName, slots, holidays } = req.body ?? {}
+      const { actorId, actorName, slots, holidays, settings } = req.body ?? {}
       if (!isValidPushActorId(actorId)) {
         res.status(400).json({ error: 'Valid Usthad actorId is required.' })
         return
@@ -3566,6 +3598,19 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
             }))
         : []
 
+      const rawSettings = settings && typeof settings === 'object' ? settings : {}
+      const rawDur = Number(rawSettings.durationSeconds)
+      const cleanSettings: ServerSyncedAlarmSettings = {
+        classAlarmEnabled: rawSettings.classAlarmEnabled !== false,
+        tenMinOrbitVoiceEnabled: rawSettings.tenMinOrbitVoiceEnabled !== false,
+        fivePmArabicCheckEnabled: rawSettings.fivePmArabicCheckEnabled !== false,
+        durationSeconds: rawDur === 15 || rawDur === 45 ? rawDur : 30,
+        ...(typeof rawSettings.onLeaveDateKey === 'string' &&
+        /^\d{4}-\d{2}-\d{2}$/.test(rawSettings.onLeaveDateKey.trim())
+          ? { onLeaveDateKey: rawSettings.onLeaveDateKey.trim() }
+          : {}),
+      }
+
       usthadAlarmSchedulesByActorId.set(actorId, {
         actorId,
         actorName:
@@ -3574,6 +3619,7 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
             : 'Usthad',
         slots: cleanSlots,
         holidays: cleanHolidays,
+        settings: cleanSettings,
         updatedAtMs: Date.now(),
       })
 
@@ -3616,6 +3662,77 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
     }
   }
 
+  function dispatchServerAlarmEvent(
+    schedule: ServerSyncedUsthadSchedule,
+    eventData: {
+      alarmKind: 'class-start' | 'ten-min-reminder' | 'five-pm-arabic'
+      notifId: string
+      title: string
+      body: string
+      href: string
+      hrefYes?: string
+      hrefNo?: string
+      classLabel: string
+      periodLabel: string
+      subject: string
+      timeRange: string
+      durationSeconds: number
+    },
+  ) {
+    const matchingWebSubs = Array.from(pushSubscriptionsByEndpoint.values()).filter(
+      (sub) => sub.actorId === schedule.actorId,
+    )
+    for (const sub of matchingWebSubs) {
+      void sendWebPushToSubscription(
+        sub,
+        {
+          title: eventData.title,
+          body: eventData.body,
+          href: eventData.href,
+          hrefYes: eventData.hrefYes || eventData.href,
+          hrefNo: eventData.hrefNo || '',
+          tag: eventData.notifId,
+          notificationId: eventData.notifId,
+          type: 'class-alarm',
+          alarmKind: eventData.alarmKind,
+          classLabel: eventData.classLabel,
+          periodLabel: eventData.periodLabel,
+          subject: eventData.subject,
+          timeRange: eventData.timeRange,
+          durationSeconds: eventData.durationSeconds,
+          requireInteraction: true,
+        },
+        'high',
+      )
+    }
+
+    const matchingFcmTokens = Array.from(fcmDevicesByToken.values())
+      .filter((dev) => dev.actorId === schedule.actorId)
+      .map((dev) => dev.token)
+    if (matchingFcmTokens.length > 0) {
+      void sendFcmMulticast(
+        matchingFcmTokens,
+        {
+          title: eventData.title,
+          body: eventData.body,
+          href: eventData.href,
+          hrefYes: eventData.hrefYes || eventData.href,
+          hrefNo: eventData.hrefNo || '',
+          tag: eventData.notifId,
+          notificationId: eventData.notifId,
+          type: 'class-alarm',
+          alarmKind: eventData.alarmKind,
+          classLabel: eventData.classLabel,
+          periodLabel: eventData.periodLabel,
+          subject: eventData.subject,
+          timeRange: eventData.timeRange,
+          durationSeconds: eventData.durationSeconds,
+        },
+        'high',
+      )
+    }
+  }
+
   setInterval(() => {
     if (usthadAlarmSchedulesByActorId.size === 0) return
     const ist = getCurrentIstClockParts()
@@ -3627,12 +3744,10 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
     if (ist.weekday === 'Fri') return
 
     for (const schedule of usthadAlarmSchedulesByActorId.values()) {
-      for (const slot of schedule.slots) {
-        if (slot.startMinutes !== ist.minuteOfDay) continue
-        const dedupKey = `${ist.dateKey}__${schedule.actorId}__${slot.startMinutes}`
-        if (firedServerAlarmKeys.has(dedupKey)) continue
+      if (schedule.settings?.onLeaveDateKey === ist.dateKey) continue
+      const activeDayClasses: (ServerSyncedAlarmSlot['classes'][number] & { timeRange: string })[] = []
 
-        // Auto-skip classes currently inside an Official Academy Holiday window
+      for (const slot of schedule.slots) {
         const activeClasses = slot.classes.filter((cls) => {
           const normCls = cls.className.trim().toUpperCase()
           return !schedule.holidays.some(
@@ -3644,57 +3759,103 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
                 h.targetClasses.includes(normCls)),
           )
         })
-        if (activeClasses.length === 0) {
-          firedServerAlarmKeys.add(dedupKey)
-          continue
+        for (const c of activeClasses) {
+          activeDayClasses.push({ ...c, timeRange: slot.timeRange })
         }
 
-        firedServerAlarmKeys.add(dedupKey)
-        const primary = activeClasses[0]
-        const classLabel =
-          activeClasses.length > 1
-            ? activeClasses.map((c) => c.className).join(' & ')
-            : primary.className
-        const notifId = `class_alarm_${schedule.actorId}_${ist.dateKey}_${slot.startMinutes}`
-        const href = `#usthad-attendance?class=${encodeURIComponent(primary.className)}&period=${primary.periodIndex}`
-        const title = `Class Time • ${classLabel} (${primary.periodLabel})`
-        const body = `${primary.subject} • ${slot.timeRange}`
-
-        const matchingWebSubs = Array.from(pushSubscriptionsByEndpoint.values()).filter(
-          (sub) => sub.actorId === schedule.actorId,
-        )
-        for (const sub of matchingWebSubs) {
-          void sendWebPushToSubscription(
-            sub,
-            {
-              title,
-              body,
-              href,
-              tag: notifId,
-              notificationId: notifId,
-              type: 'class-alarm',
-              requireInteraction: true,
-            },
-            'high',
-          )
+        // 1) Exact Class Start Alarm
+        if (schedule.settings.classAlarmEnabled && slot.startMinutes === ist.minuteOfDay) {
+          const dedupKey = `${ist.dateKey}__${schedule.actorId}__${slot.startMinutes}`
+          if (!firedServerAlarmKeys.has(dedupKey)) {
+            firedServerAlarmKeys.add(dedupKey)
+            if (activeClasses.length > 0) {
+              const primary = activeClasses[0]
+              const classLabel =
+                activeClasses.length > 1
+                  ? activeClasses.map((c) => c.className).join(' & ')
+                  : primary.className
+              const notifId = `class_alarm_${schedule.actorId}_${ist.dateKey}_${slot.startMinutes}`
+              const href = `#usthad-attendance?class=${encodeURIComponent(primary.className)}&period=${primary.periodIndex}&action=mark&alarmPopup=1&alarmKind=class-start`
+              const hrefNo = `#usthad-attendance?class=${encodeURIComponent(primary.className)}&period=${primary.periodIndex}&action=not_held`
+              dispatchServerAlarmEvent(schedule, {
+                alarmKind: 'class-start',
+                notifId,
+                title: `Class Time • ${classLabel} (${primary.periodLabel})`,
+                body: `${primary.subject} • ${slot.timeRange}`,
+                href,
+                hrefYes: href,
+                hrefNo,
+                classLabel,
+                periodLabel: primary.periodLabel,
+                subject: primary.subject,
+                timeRange: slot.timeRange,
+                durationSeconds: schedule.settings.durationSeconds || 30,
+              })
+            }
+          }
         }
 
-        const matchingFcmTokens = Array.from(fcmDevicesByToken.values())
-          .filter((dev) => dev.actorId === schedule.actorId)
-          .map((dev) => dev.token)
-        if (matchingFcmTokens.length > 0) {
-          void sendFcmMulticast(
-            matchingFcmTokens,
-            {
-              title,
-              body,
-              href,
-              tag: notifId,
-              notificationId: notifId,
-              type: 'class-alarm',
-            },
-            'high',
-          )
+        // 2) +10 Min Attendance Reminder Alarm
+        if (schedule.settings.tenMinOrbitVoiceEnabled && slot.startMinutes + 10 === ist.minuteOfDay) {
+          const dedupTenKey = `${ist.dateKey}__${schedule.actorId}__tenmin_${slot.startMinutes}`
+          if (!firedServerAlarmKeys.has(dedupTenKey)) {
+            firedServerAlarmKeys.add(dedupTenKey)
+            if (activeClasses.length > 0) {
+              const primary = activeClasses[0]
+              const classLabel =
+                activeClasses.length > 1
+                  ? activeClasses.map((c) => c.className).join(' & ')
+                  : primary.className
+              const notifId = `tenmin_alarm_${schedule.actorId}_${ist.dateKey}_${slot.startMinutes}`
+              const href = `#usthad-attendance?class=${encodeURIComponent(primary.className)}&period=${primary.periodIndex}&action=mark&alarmPopup=1&alarmKind=ten-min-reminder`
+              const hrefNo = `#usthad-attendance?class=${encodeURIComponent(primary.className)}&period=${primary.periodIndex}&action=not_held`
+              dispatchServerAlarmEvent(schedule, {
+                alarmKind: 'ten-min-reminder',
+                notifId,
+                title: `تذكير الحضور • ${classLabel} (${primary.periodLabel})`,
+                body: `هل سجّلت حضور الطلاب؟ • ${primary.subject} (${slot.timeRange})`,
+                href,
+                hrefYes: href,
+                hrefNo,
+                classLabel,
+                periodLabel: primary.periodLabel,
+                subject: primary.subject,
+                timeRange: slot.timeRange,
+                durationSeconds: 15,
+              })
+            }
+          }
+        }
+      }
+
+      // 3) 5:00 PM Daily Arabic Pending-Attendance Check (هل أخذت الدرس اليوم؟ — نعم / لا)
+      if (
+        schedule.settings.fivePmArabicCheckEnabled &&
+        ist.minuteOfDay === 17 * 60 &&
+        activeDayClasses.length > 0
+      ) {
+        const dedupFivePmKey = `${ist.dateKey}__${schedule.actorId}__fivepm`
+        if (!firedServerAlarmKeys.has(dedupFivePmKey)) {
+          firedServerAlarmKeys.add(dedupFivePmKey)
+          const primary = activeDayClasses[0]
+          const classLabel = Array.from(new Set(activeDayClasses.map((c) => c.className))).join(' · ')
+          const notifId = `fivepm_alarm_${schedule.actorId}_${ist.dateKey}`
+          const hrefYes = `#usthad-attendance?class=${encodeURIComponent(primary.className)}&period=${primary.periodIndex}&action=mark&alarmPopup=1&alarmKind=five-pm-arabic`
+          const hrefNo = `#usthad-attendance?class=${encodeURIComponent(primary.className)}&period=${primary.periodIndex}&action=not_held&alarmPopup=1&alarmKind=five-pm-arabic`
+          dispatchServerAlarmEvent(schedule, {
+            alarmKind: 'five-pm-arabic',
+            notifId,
+            title: 'هل أخذت الدرس اليوم؟',
+            body: `${classLabel} — ${primary.subject} • اضغط نعم لتسجيل الحضور أو لا لتحديد (Not Held)`,
+            href: hrefYes,
+            hrefYes,
+            hrefNo,
+            classLabel,
+            periodLabel: primary.periodLabel,
+            subject: primary.subject,
+            timeRange: '5:00 PM Daily Check',
+            durationSeconds: 30,
+          })
         }
       }
     }

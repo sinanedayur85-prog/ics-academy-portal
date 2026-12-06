@@ -829,12 +829,26 @@ export function sanitizeAlarmSchedulePayload(raw) {
         }))
     : []
 
+  const rawSettings = raw?.settings && typeof raw.settings === 'object' ? raw.settings : {}
+  const rawDuration = Number(rawSettings.durationSeconds)
+  const settings = {
+    classAlarmEnabled: rawSettings.classAlarmEnabled !== false,
+    tenMinOrbitVoiceEnabled: rawSettings.tenMinOrbitVoiceEnabled !== false,
+    fivePmArabicCheckEnabled: rawSettings.fivePmArabicCheckEnabled !== false,
+    durationSeconds: rawDuration === 15 || rawDuration === 45 ? rawDuration : 30,
+    ...(typeof rawSettings.onLeaveDateKey === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(rawSettings.onLeaveDateKey.trim())
+      ? { onLeaveDateKey: rawSettings.onLeaveDateKey.trim() }
+      : {}),
+  }
+
   return {
     actorId: canonicalizeAlarmActorId(actorId),
     originalActorId: actorId,
     actorName,
     slots,
     holidays,
+    settings,
     updatedAtMs: Date.now(),
   }
 }
@@ -881,12 +895,22 @@ export async function listUsthadAlarmSchedules() {
       if (!value || typeof value !== 'object') continue
       if (!isValidUsthadOrPrincipalActorId(value.actorId)) continue
       if (!Array.isArray(value.slots) || value.slots.length === 0) continue
+      const rawSettings = value.settings && typeof value.settings === 'object' ? value.settings : {}
+      const rawDuration = Number(rawSettings.durationSeconds)
       schedules.push({
         actorId: canonicalizeAlarmActorId(value.actorId),
         originalActorId: typeof value.originalActorId === 'string' ? value.originalActorId : value.actorId,
         actorName: typeof value.actorName === 'string' ? value.actorName : 'Usthad',
         slots: value.slots,
         holidays: Array.isArray(value.holidays) ? value.holidays : [],
+        settings: {
+          classAlarmEnabled: rawSettings.classAlarmEnabled !== false,
+          tenMinOrbitVoiceEnabled: rawSettings.tenMinOrbitVoiceEnabled !== false,
+          fivePmArabicCheckEnabled: rawSettings.fivePmArabicCheckEnabled !== false,
+          durationSeconds: rawDuration === 15 || rawDuration === 45 ? rawDuration : 30,
+          onLeaveDateKey:
+            typeof rawSettings.onLeaveDateKey === 'string' ? rawSettings.onLeaveDateKey.trim() : '',
+        },
         updatedAtMs: Number(value.updatedAtMs || 0),
       })
     }
@@ -1044,9 +1068,17 @@ export async function dispatchFcmClassAlarm(targets, payload, ttlSeconds = 180) 
             title: String(payload.title || 'ICS Academy Class Time'),
             body: String(payload.body || ''),
             href: String(payload.href || '#usthad-attendance'),
+            hrefYes: String(payload.hrefYes || payload.href || '#usthad-attendance'),
+            hrefNo: String(payload.hrefNo || ''),
             tag: String(payload.tag || ''),
             notificationId: String(payload.notificationId || ''),
             type: 'class-alarm',
+            alarmKind: String(payload.alarmKind || 'class-start'),
+            classLabel: String(payload.classLabel || ''),
+            periodLabel: String(payload.periodLabel || ''),
+            subject: String(payload.subject || ''),
+            timeRange: String(payload.timeRange || ''),
+            durationSeconds: String(payload.durationSeconds || 30),
             senderId: '',
             senderName: 'ICS Academy Alarm',
             senderAvatarUrl: '',

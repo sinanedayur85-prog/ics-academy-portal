@@ -70,7 +70,6 @@ import { exportUsthadDailyAttendanceVectorPdf } from '@/components/dashboard/dai
 import { exportNoticeAsPdf, printOfficialNotice } from '@/components/dashboard/notice-pdf'
 import {
   ABSENT_REASONS,
-  ACADEMY_PRINCIPAL,
   ALL_ACADEMY_CLASS_NAMES,
   ATTENDANCE_LEAVE_REASONS,
   BS_DEGREE_CLASS_NAMES,
@@ -136,9 +135,7 @@ import {
   students,
   syncExistingLocalCampusDataToFirestore,
   toMonthId,
-  verifyCampusGpsLocation,
   type AttendanceOverrideMap,
-  type CampusGpsVerificationResult,
   type ClassUsthad,
   type Notice,
   type OfficialHolidayMeta,
@@ -147,7 +144,6 @@ import {
   type UsthadLeaveEntry,
   type UsthadEffectivePeriodSlot,
 } from '@/components/dashboard/data'
-import { CampusGpsStatusBanner } from '@/components/dashboard/campus-gps-banner'
 import { LeavePermissionControls } from '@/components/dashboard/leave-permission-controls'
 import { ClassLeaderAttendanceCard } from '@/components/dashboard/class-leader-attendance-card'
 import { StaffSecretaryPanel } from '@/components/dashboard/staff-secretary-panel'
@@ -776,37 +772,6 @@ export function UsthadDashboard() {
     })
   }, [myActiveUsthadLeaveToday, usthadLeaveVersion])
 
-  const isPrincipalActor =
-    Boolean(liveBaseUsthad.isPrincipalRole) ||
-    getCanonicalUsthadId(liveBaseUsthad.id) ===
-      getCanonicalUsthadId(ACADEMY_PRINCIPAL.usthadId || 'usthad-07')
-  const [campusGpsStatus, setCampusGpsStatus] = useState<CampusGpsVerificationResult | null>(null)
-  const [campusGpsChecking, setCampusGpsChecking] = useState(false)
-  const [principalRemoteOverride, setPrincipalRemoteOverride] = useState(false)
-
-  async function handleVerifyCampusGps(): Promise<CampusGpsVerificationResult> {
-    setCampusGpsChecking(true)
-    const result = await verifyCampusGpsLocation()
-    setCampusGpsStatus(result)
-    setCampusGpsChecking(false)
-    return result
-  }
-
-  async function ensureCampusGpsAllowed(showToast: (msg: string) => void): Promise<boolean> {
-    if (isPrincipalActor && principalRemoteOverride) {
-      return true
-    }
-    const fresh =
-      campusGpsStatus?.allowed && Date.now() - campusGpsStatus.checkedAtMs <= 120_000
-        ? campusGpsStatus
-        : await handleVerifyCampusGps()
-    if (!fresh.allowed) {
-      showToast(fresh.message)
-      return false
-    }
-    return true
-  }
-
   async function recordMyUsthadLeaveOrReturn(
     targetUsthad: Pick<ClassUsthad, 'id' | 'name' | 'staffId'>,
     recordType: 'application' | 'return',
@@ -814,12 +779,6 @@ export function UsthadDashboard() {
     detailsText: string,
     overrideDateTime?: { dateString: string; timeString: string },
   ): Promise<boolean> {
-    const gpsOk = await ensureCampusGpsAllowed((msg) => {
-      setMyLeaveToast(msg)
-      window.setTimeout(() => setMyLeaveToast(null), 5500)
-    })
-    if (!gpsOk) return false
-
     const canonicalId = getCanonicalUsthadId(targetUsthad.id)
     const { dateString, timeString } = overrideDateTime ?? formatNowParts()
 
@@ -885,7 +844,7 @@ export function UsthadDashboard() {
 
   async function handleSubmitMyUsthadLeave(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (myHolidayStatus.isOnHolidayLeave || campusGpsChecking) return
+    if (myHolidayStatus.isOnHolidayLeave) return
     if (myLeaveActionType === 'application' && myActiveUsthadLeaveToday) return
     if (myLeaveActionType === 'return' && !myActiveUsthadLeaveToday) return
     if (
@@ -1349,12 +1308,6 @@ export function UsthadDashboard() {
       activeSemester,
     )
     if (!canManageTargetStudent) return
-
-    const gpsOk = await ensureCampusGpsAllowed((msg) => {
-      setLeaveSavedToast(msg)
-      window.setTimeout(() => setLeaveSavedToast(null), 5500)
-    })
-    if (!gpsOk) return
 
     const classHoliday = isClassOnOfficialHolidayNowOrDate(
       targetStudent.className,
@@ -3529,16 +3482,6 @@ export function UsthadDashboard() {
                     ) : null}
                   </div>
 
-                  <CampusGpsStatusBanner
-                    gpsStatus={campusGpsStatus}
-                    gpsChecking={campusGpsChecking}
-                    onVerify={() => void handleVerifyCampusGps()}
-                    allowPrincipalOverride={isPrincipalActor}
-                    principalOverrideActive={principalRemoteOverride}
-                    onTogglePrincipalOverride={setPrincipalRemoteOverride}
-                    compact
-                  />
-
                   <div className="flex min-w-0 flex-col gap-1.5">
                     <Label htmlFor="usthad-leave-student" className="text-xs">
                       {hasInstitutionWideLeave
@@ -3773,17 +3716,6 @@ export function UsthadDashboard() {
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                   On Leave ({leaveScopeOnLeave.length})
                 </h3>
-                <div className="mb-3">
-                  <CampusGpsStatusBanner
-                    gpsStatus={campusGpsStatus}
-                    gpsChecking={campusGpsChecking}
-                    onVerify={() => void handleVerifyCampusGps()}
-                    allowPrincipalOverride={isPrincipalActor}
-                    principalOverrideActive={principalRemoteOverride}
-                    onTogglePrincipalOverride={setPrincipalRemoteOverride}
-                    compact
-                  />
-                </div>
                 {leaveScopeOnLeave.length === 0 ? (
                   <div className="mt-2.5 flex items-center gap-2.5 rounded-2xl bg-emerald-500/12 p-4 text-xs text-emerald-700 dark:text-emerald-400">
                     <UserCheck className="size-4 shrink-0" aria-hidden="true" />
@@ -4064,7 +3996,7 @@ export function UsthadDashboard() {
                   <Button
                     type="button"
                     size="sm"
-                    disabled={myReturnCooldown.blocked || campusGpsChecking}
+                    disabled={myReturnCooldown.blocked}
                     onClick={() =>
                       void recordMyUsthadLeaveOrReturn(
                         liveBaseUsthad,
@@ -4092,16 +4024,6 @@ export function UsthadDashboard() {
                   <h3 className="text-sm font-semibold text-foreground">
                     Register My Leave / Campus Return
                   </h3>
-
-                  <CampusGpsStatusBanner
-                    gpsStatus={campusGpsStatus}
-                    gpsChecking={campusGpsChecking}
-                    onVerify={() => void handleVerifyCampusGps()}
-                    allowPrincipalOverride={isPrincipalActor}
-                    principalOverrideActive={principalRemoteOverride}
-                    onTogglePrincipalOverride={setPrincipalRemoteOverride}
-                    compact
-                  />
 
                   <div className="grid grid-cols-2 gap-1.5 rounded-full bg-popover p-1">
                     <button
@@ -4320,7 +4242,7 @@ export function UsthadDashboard() {
                           ) : (
                             <button
                               type="button"
-                              disabled={infoCooldown.blocked || campusGpsChecking}
+                              disabled={infoCooldown.blocked}
                               onClick={() =>
                                 void recordMyUsthadLeaveOrReturn(
                                   {

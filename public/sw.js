@@ -1,5 +1,5 @@
 // ICS Academy Service Worker for Instant Black Launch, Offline Support & Real-Time Web Push (Android + iOS Home Screen PWA)
-const CACHE_NAME = 'ics-academy-pwa-v38';
+const CACHE_NAME = 'ics-academy-pwa-v39';
 const RTDB_BASE_URL = 'https://ics-academy-push-default-rtdb.asia-southeast1.firebasedatabase.app';
 const PRECACHE_URLS = [
   '/',
@@ -190,9 +190,17 @@ self.addEventListener('push', (event) => {
     title: 'ICS Academy',
     body: 'You have a new campus update.',
     href: '#notices',
+    hrefYes: '',
+    hrefNo: '',
     tag: 'ics-academy-push',
     notificationId: '',
     type: 'notice',
+    alarmKind: '',
+    classLabel: '',
+    periodLabel: '',
+    subject: '',
+    timeRange: '',
+    durationSeconds: 30,
     icon: '/icons/icon-192.png',
     messageId: '',
     recipientId: '',
@@ -223,9 +231,20 @@ self.addEventListener('push', (event) => {
             : 'ICS Academy',
           body: typeof parsed.body === 'string' ? parsed.body.trim() : '',
           href: typeof parsed.href === 'string' && parsed.href.trim() ? parsed.href.trim() : '#notices',
+          hrefYes: typeof parsed.hrefYes === 'string' ? parsed.hrefYes.trim() : '',
+          hrefNo: typeof parsed.hrefNo === 'string' ? parsed.hrefNo.trim() : '',
           tag: typeof parsed.tag === 'string' && parsed.tag.trim() ? parsed.tag.trim() : 'ics-academy-push',
           notificationId: typeof parsed.notificationId === 'string' ? parsed.notificationId : '',
           type: typeof parsed.type === 'string' ? parsed.type : 'notice',
+          alarmKind: typeof parsed.alarmKind === 'string' ? parsed.alarmKind.trim() : '',
+          classLabel: typeof parsed.classLabel === 'string' ? parsed.classLabel.trim() : '',
+          periodLabel: typeof parsed.periodLabel === 'string' ? parsed.periodLabel.trim() : '',
+          subject: typeof parsed.subject === 'string' ? parsed.subject.trim() : '',
+          timeRange: typeof parsed.timeRange === 'string' ? parsed.timeRange.trim() : '',
+          durationSeconds:
+            typeof parsed.durationSeconds === 'number' && Number.isFinite(parsed.durationSeconds)
+              ? parsed.durationSeconds
+              : 30,
           icon: parsedIcon,
           messageId: typeof parsed.messageId === 'string' ? parsed.messageId.trim() : '',
           recipientId: typeof parsed.recipientId === 'string' ? parsed.recipientId.trim() : '',
@@ -298,6 +317,14 @@ self.addEventListener('push', (event) => {
               title: payload.title,
               body: payload.body,
               href: payload.href,
+              hrefYes: payload.hrefYes,
+              hrefNo: payload.hrefNo,
+              alarmKind: payload.alarmKind || 'class-start',
+              classLabel: payload.classLabel,
+              periodLabel: payload.periodLabel,
+              subject: payload.subject,
+              timeRange: payload.timeRange,
+              durationSeconds: payload.durationSeconds,
               notificationId: payload.notificationId,
             });
           }
@@ -340,6 +367,7 @@ self.addEventListener('push', (event) => {
       }
 
       const isClassAlarm = payload.type === 'class-alarm';
+      const isFivePmArabic = isClassAlarm && payload.alarmKind === 'five-pm-arabic';
       const notifOptions = {
         body: payload.body || 'Open ICS Academy to view details.',
         icon: payload.icon || '/icons/icon-192.png',
@@ -351,12 +379,22 @@ self.addEventListener('push', (event) => {
         requireInteraction: payload.requireInteraction || payload.type === 'call' || isClassAlarm,
         vibrate:
           payload.type === 'call' || isClassAlarm
-            ? [550, 250, 550, 250, 550, 250, 550]
+            ? [650, 220, 650, 220, 650, 220, 650, 220, 650]
             : [180, 90, 180],
         data: {
           href: payload.href,
+          hrefYes: payload.hrefYes || payload.href,
+          hrefNo: payload.hrefNo || '',
           notificationId: payload.notificationId,
           type: payload.type,
+          alarmKind: payload.alarmKind || '',
+          classLabel: payload.classLabel || '',
+          periodLabel: payload.periodLabel || '',
+          subject: payload.subject || '',
+          timeRange: payload.timeRange || '',
+          durationSeconds: payload.durationSeconds || 30,
+          title: payload.title,
+          body: payload.body,
           callId: payload.callId,
           roomId: payload.roomId,
           createdAtMs: payload.createdAtMs || Date.now(),
@@ -368,6 +406,11 @@ self.addEventListener('push', (event) => {
           { action: 'accept', title: 'Accept Call' },
           { action: 'decline', title: 'Decline' },
         ];
+      } else if (isFivePmArabic && !isApplePushEndpoint) {
+        notifOptions.actions = [
+          { action: 'yes', title: 'نعم — أخذت الدرس' },
+          { action: 'no', title: 'لا — Not Held' },
+        ];
       } else if (isClassAlarm && !isApplePushEndpoint) {
         notifOptions.actions = [
           { action: 'open-attendance', title: 'Open Class Attendance' },
@@ -378,14 +421,24 @@ self.addEventListener('push', (event) => {
       try {
         await self.registration.showNotification(payload.title, notifOptions);
       } catch {
-        // Ultra-safe WebKit fallback
+        // Ultra-safe WebKit fallback (iPhone iOS Home Screen PWA)
         await self.registration.showNotification(payload.title || 'ICS Academy', {
           body: payload.body || 'Open ICS Academy to view details.',
           icon: '/icons/icon-192.png',
           data: {
             href: payload.href,
+            hrefYes: payload.hrefYes || payload.href,
+            hrefNo: payload.hrefNo || '',
             notificationId: payload.notificationId,
             type: payload.type,
+            alarmKind: payload.alarmKind || '',
+            classLabel: payload.classLabel || '',
+            periodLabel: payload.periodLabel || '',
+            subject: payload.subject || '',
+            timeRange: payload.timeRange || '',
+            durationSeconds: payload.durationSeconds || 30,
+            title: payload.title,
+            body: payload.body,
             callId: payload.callId,
             roomId: payload.roomId,
           },
@@ -405,9 +458,13 @@ self.addEventListener('notificationclick', (event) => {
   const notifData = event.notification.data || {};
   let targetHref = notifData.href || '#notices';
   if (event.action === 'yes' && notifData.hrefYes) {
-    targetHref = notifData.hrefYes;
+    targetHref = notifData.hrefYes.replace(/[&?]alarmPopup=1/g, '');
   } else if (event.action === 'no' && notifData.hrefNo) {
-    targetHref = notifData.hrefNo;
+    targetHref = notifData.hrefNo.replace(/[&?]alarmPopup=1/g, '');
+  } else if (event.action === 'open-attendance') {
+    targetHref = targetHref.replace(/[&?]alarmPopup=1/g, '');
+  } else if (notifData.type === 'class-alarm' && !targetHref.includes('alarmPopup=1')) {
+    targetHref += `${targetHref.includes('?') ? '&' : '?'}alarmPopup=1&alarmKind=${encodeURIComponent(notifData.alarmKind || 'class-start')}`;
   }
   if (
     (event.action === 'accept' || event.action === 'decline') &&
@@ -436,7 +493,23 @@ self.addEventListener('notificationclick', (event) => {
         client.postMessage({ type: 'ICS_CLEAR_GROUPED_NOTIFICATIONS', href: targetHref });
         if ('focus' in client) {
           await client.focus();
-          if (targetHref.startsWith('#')) {
+          if (notifData.type === 'class-alarm' && !event.action) {
+            client.postMessage({
+              type: 'ICS_CLASS_ALARM_PUSH',
+              title: notifData.title || '',
+              body: notifData.body || '',
+              href: targetHref,
+              hrefYes: notifData.hrefYes || targetHref,
+              hrefNo: notifData.hrefNo || '',
+              alarmKind: notifData.alarmKind || 'class-start',
+              classLabel: notifData.classLabel || '',
+              periodLabel: notifData.periodLabel || '',
+              subject: notifData.subject || '',
+              timeRange: notifData.timeRange || '',
+              durationSeconds: notifData.durationSeconds || 30,
+              notificationId: notifData.notificationId || '',
+            });
+          } else if (targetHref.startsWith('#')) {
             client.postMessage({ type: 'ICS_NAVIGATE_HASH', href: targetHref });
           }
           return;

@@ -111,126 +111,265 @@ export default async function handler(req, res) {
     let webPushSentTotal = 0
     const triggeredDetails = []
 
+    async function dispatchAlarmEvent(schedule, eventData) {
+      const matchingWebSubs = allWebSubs.filter((sub) =>
+        doesActorIdMatch(sub.actorId, schedule.actorId),
+      )
+
+      const tokenSet = new Set()
+      for (const rec of allFcmTokens) {
+        if (doesActorIdMatch(rec.actorId, schedule.actorId)) {
+          tokenSet.add(rec.token)
+        }
+      }
+      const topicSet = new Set()
+      const canonicalTopic = sanitizeActorTopicName(schedule.actorId)
+      if (canonicalTopic) topicSet.add(canonicalTopic)
+      const originalTopic = sanitizeActorTopicName(schedule.originalActorId)
+      if (originalTopic) topicSet.add(originalTopic)
+      if (schedule.actorId === 'usthad-07') {
+        topicSet.add('ics_actor_principal-01')
+      }
+
+      const fcmTargets = [
+        ...Array.from(tokenSet).map((tok) => ({ token: tok })),
+        ...Array.from(topicSet).map((topic) => ({ topic })),
+      ]
+
+      const [webResults, fcmResult] = await Promise.all([
+        Promise.allSettled(
+          matchingWebSubs.map((sub) =>
+            sendWebPushNotification(
+              sub,
+              {
+                title: eventData.title,
+                body: eventData.body,
+                href: eventData.href,
+                hrefYes: eventData.hrefYes || eventData.href,
+                hrefNo: eventData.hrefNo || '',
+                tag: eventData.notifId,
+                notificationId: eventData.notifId,
+                type: 'class-alarm',
+                alarmKind: eventData.alarmKind,
+                classLabel: eventData.classLabel,
+                periodLabel: eventData.periodLabel,
+                subject: eventData.subject,
+                timeRange: eventData.timeRange,
+                durationSeconds: eventData.durationSeconds,
+                requireInteraction: true,
+              },
+              'high',
+              180,
+            ),
+          ),
+        ),
+        dispatchFcmClassAlarm(
+          fcmTargets,
+          {
+            title: eventData.title,
+            body: eventData.body,
+            href: eventData.href,
+            hrefYes: eventData.hrefYes || eventData.href,
+            hrefNo: eventData.hrefNo || '',
+            tag: eventData.notifId,
+            notificationId: eventData.notifId,
+            alarmKind: eventData.alarmKind,
+            classLabel: eventData.classLabel,
+            periodLabel: eventData.periodLabel,
+            subject: eventData.subject,
+            timeRange: eventData.timeRange,
+            durationSeconds: eventData.durationSeconds,
+            recipientId: schedule.actorId,
+          },
+          180,
+        ),
+      ])
+
+      const webSent = webResults.filter((r) => r.status === 'fulfilled' && r.value === true).length
+      webPushSentTotal += webSent
+      fcmSentTotal += fcmResult.sent
+      alarmsTriggered += 1
+      triggeredDetails.push({
+        actorId: schedule.actorId,
+        alarmKind: eventData.alarmKind,
+        classLabel: eventData.classLabel,
+        fcmSent: fcmResult.sent,
+        webPushSent: webSent,
+      })
+    }
+
+    function filterActiveClassesForToday(rawClasses, holidays) {
+      return (Array.isArray(rawClasses) ? rawClasses : []).filter((cls) => {
+        if (cls?.onlyForDateKey && cls.onlyForDateKey !== ist.dateKey) {
+          return false
+        }
+        const normCls = normalizeClassLabel(cls?.className || '')
+        if (!normCls) return false
+        return !(holidays || []).some(
+          (h) =>
+            ist.nowMs >= Number(h.departureMs) &&
+            ist.nowMs <= Number(h.returnMs) &&
+            (!Array.isArray(h.targetClasses) ||
+              h.targetClasses.length === 0 ||
+              h.targetClasses.includes('ALL') ||
+              h.targetClasses.includes(normCls)),
+        )
+      })
+    }
+
     for (const schedule of schedules) {
+      const settings = schedule.settings || {
+        classAlarmEnabled: true,
+        tenMinOrbitVoiceEnabled: true,
+        fivePmArabicCheckEnabled: true,
+        durationSeconds: 30,
+        onLeaveDateKey: '',
+      }
+      // Skip all alarms if Usthad is on registered leave today
+      if (settings.onLeaveDateKey && settings.onLeaveDateKey === ist.dateKey) {
+        continue
+      }
+
+      const activeDayClasses = []
+
       for (const slot of schedule.slots) {
         const startMin = Number(slot?.startMinutes)
         if (!Number.isFinite(startMin)) continue
 
-        const diffMinutes = ist.minuteOfDay - startMin
-        if (diffMinutes < 0 || diffMinutes > ALARM_CATCHUP_WINDOW_MINUTES) continue
-
-        const dedupKey = `${ist.dateKey}__${schedule.actorId}__${startMin}`
-        if (firedSet.has(dedupKey)) continue
-
-        const rawClasses = Array.isArray(slot.classes) ? slot.classes : []
-        // Filter out one-day substitute slots from other dates AND classes inside an Official Holiday window
-        const activeClasses = rawClasses.filter((cls) => {
-          if (cls?.onlyForDateKey && cls.onlyForDateKey !== ist.dateKey) {
-            return false
-          }
-          const normCls = normalizeClassLabel(cls?.className || '')
-          if (!normCls) return false
-          return !(schedule.holidays || []).some(
-            (h) =>
-              ist.nowMs >= Number(h.departureMs) &&
-              ist.nowMs <= Number(h.returnMs) &&
-              (!Array.isArray(h.targetClasses) ||
-                h.targetClasses.length === 0 ||
-                h.targetClasses.includes('ALL') ||
-                h.targetClasses.includes(normCls)),
-          )
-        })
-
-        // Mark deduplication key first so concurrent cron ticks never double-fire
-        firedSet.add(dedupKey)
-        await markClassAlarmFired(ist.dateKey, dedupKey, {
-          actorId: schedule.actorId,
-          startMinutes: startMin,
-          activeClassCount: activeClasses.length,
-        })
-
-        if (activeClasses.length === 0) continue
-
-        const primary = activeClasses[0]
-        const classLabel =
-          activeClasses.length > 1
-            ? activeClasses.map((c) => c.className).join(' & ')
-            : primary.className
-        const notifId = `class_alarm_${schedule.actorId}_${ist.dateKey}_${startMin}`
-        const href = `#usthad-attendance?class=${encodeURIComponent(primary.className)}&period=${primary.periodIndex}`
-        const title = `Class Time • ${classLabel} (${primary.periodLabel})`
-        const body = `${primary.subject} • ${slot.timeRange || ''}`.trim()
-
-        // 1. Collect matching Web Push subscriptions (iPhone PWA / Safari / Chrome)
-        const matchingWebSubs = allWebSubs.filter((sub) =>
-          doesActorIdMatch(sub.actorId, schedule.actorId),
-        )
-
-        // 2. Collect matching Android APK FCM device tokens + canonical actor topics
-        const tokenSet = new Set()
-        for (const rec of allFcmTokens) {
-          if (doesActorIdMatch(rec.actorId, schedule.actorId)) {
-            tokenSet.add(rec.token)
+        const activeClasses = filterActiveClassesForToday(slot.classes, schedule.holidays)
+        if (activeClasses.length > 0) {
+          for (const c of activeClasses) {
+            activeDayClasses.push({ ...c, timeRange: slot.timeRange || '' })
           }
         }
-        const topicSet = new Set()
-        const canonicalTopic = sanitizeActorTopicName(schedule.actorId)
-        if (canonicalTopic) topicSet.add(canonicalTopic)
-        const originalTopic = sanitizeActorTopicName(schedule.originalActorId)
-        if (originalTopic) topicSet.add(originalTopic)
-        if (schedule.actorId === 'usthad-07') {
-          topicSet.add('ics_actor_principal-01')
+
+        // 1) Exact Class Start Alarm
+        const diffStart = ist.minuteOfDay - startMin
+        if (
+          settings.classAlarmEnabled !== false &&
+          diffStart >= 0 &&
+          diffStart <= ALARM_CATCHUP_WINDOW_MINUTES
+        ) {
+          const dedupKey = `${ist.dateKey}__${schedule.actorId}__${startMin}`
+          if (!firedSet.has(dedupKey)) {
+            firedSet.add(dedupKey)
+            await markClassAlarmFired(ist.dateKey, dedupKey, {
+              actorId: schedule.actorId,
+              alarmKind: 'class-start',
+              startMinutes: startMin,
+              activeClassCount: activeClasses.length,
+            })
+
+            if (activeClasses.length > 0) {
+              const primary = activeClasses[0]
+              const classLabel =
+                activeClasses.length > 1
+                  ? activeClasses.map((c) => c.className).join(' & ')
+                  : primary.className
+              const notifId = `class_alarm_${schedule.actorId}_${ist.dateKey}_${startMin}`
+              const href = `#usthad-attendance?class=${encodeURIComponent(primary.className)}&period=${primary.periodIndex}&action=mark&alarmPopup=1&alarmKind=class-start`
+              const hrefNo = `#usthad-attendance?class=${encodeURIComponent(primary.className)}&period=${primary.periodIndex}&action=not_held`
+              await dispatchAlarmEvent(schedule, {
+                alarmKind: 'class-start',
+                notifId,
+                title: `Class Time • ${classLabel} (${primary.periodLabel})`,
+                body: `${primary.subject} • ${slot.timeRange || ''}`.trim(),
+                href,
+                hrefYes: href,
+                hrefNo,
+                classLabel,
+                periodLabel: primary.periodLabel || 'Period',
+                subject: primary.subject || 'Class',
+                timeRange: slot.timeRange || '',
+                durationSeconds: settings.durationSeconds || 30,
+              })
+            }
+          }
         }
 
-        const fcmTargets = [
-          ...Array.from(tokenSet).map((tok) => ({ token: tok })),
-          ...Array.from(topicSet).map((topic) => ({ topic })),
-        ]
+        // 2) +10 Min Attendance Reminder Alarm
+        const diffTenMin = ist.minuteOfDay - (startMin + 10)
+        if (
+          settings.tenMinOrbitVoiceEnabled !== false &&
+          diffTenMin >= 0 &&
+          diffTenMin <= ALARM_CATCHUP_WINDOW_MINUTES
+        ) {
+          const dedupTenKey = `${ist.dateKey}__${schedule.actorId}__tenmin_${startMin}`
+          if (!firedSet.has(dedupTenKey)) {
+            firedSet.add(dedupTenKey)
+            await markClassAlarmFired(ist.dateKey, dedupTenKey, {
+              actorId: schedule.actorId,
+              alarmKind: 'ten-min-reminder',
+              startMinutes: startMin + 10,
+              activeClassCount: activeClasses.length,
+            })
 
-        const [webResults, fcmResult] = await Promise.all([
-          Promise.allSettled(
-            matchingWebSubs.map((sub) =>
-              sendWebPushNotification(
-                sub,
-                {
-                  title,
-                  body,
-                  href,
-                  tag: notifId,
-                  notificationId: notifId,
-                  type: 'class-alarm',
-                  requireInteraction: true,
-                },
-                'high',
-                180,
-              ),
-            ),
-          ),
-          dispatchFcmClassAlarm(
-            fcmTargets,
-            {
-              title,
-              body,
-              href,
-              tag: notifId,
-              notificationId: notifId,
-              recipientId: schedule.actorId,
-            },
-            180,
-          ),
-        ])
+            if (activeClasses.length > 0) {
+              const primary = activeClasses[0]
+              const classLabel =
+                activeClasses.length > 1
+                  ? activeClasses.map((c) => c.className).join(' & ')
+                  : primary.className
+              const notifId = `tenmin_alarm_${schedule.actorId}_${ist.dateKey}_${startMin}`
+              const href = `#usthad-attendance?class=${encodeURIComponent(primary.className)}&period=${primary.periodIndex}&action=mark&alarmPopup=1&alarmKind=ten-min-reminder`
+              const hrefNo = `#usthad-attendance?class=${encodeURIComponent(primary.className)}&period=${primary.periodIndex}&action=not_held`
+              await dispatchAlarmEvent(schedule, {
+                alarmKind: 'ten-min-reminder',
+                notifId,
+                title: `تذكير الحضور • ${classLabel} (${primary.periodLabel})`,
+                body: `هل سجّلت حضور الطلاب؟ • ${primary.subject} (${slot.timeRange || ''})`,
+                href,
+                hrefYes: href,
+                hrefNo,
+                classLabel,
+                periodLabel: primary.periodLabel || 'Period',
+                subject: primary.subject || 'Class',
+                timeRange: slot.timeRange || '',
+                durationSeconds: 15,
+              })
+            }
+          }
+        }
+      }
 
-        const webSent = webResults.filter((r) => r.status === 'fulfilled' && r.value === true).length
-        webPushSentTotal += webSent
-        fcmSentTotal += fcmResult.sent
-        alarmsTriggered += 1
-        triggeredDetails.push({
-          actorId: schedule.actorId,
-          classLabel,
-          startMinutes: startMin,
-          fcmSent: fcmResult.sent,
-          webPushSent: webSent,
-        })
+      // 3) 5:00 PM Daily Arabic Attendance Check (هل أخذت الدرس اليوم؟ — نعم / لا) with 30s Alarm
+      const diffFivePm = ist.minuteOfDay - 17 * 60
+      if (
+        settings.fivePmArabicCheckEnabled !== false &&
+        diffFivePm >= 0 &&
+        diffFivePm <= 12 &&
+        activeDayClasses.length > 0
+      ) {
+        const dedupFivePmKey = `${ist.dateKey}__${schedule.actorId}__fivepm`
+        if (!firedSet.has(dedupFivePmKey)) {
+          firedSet.add(dedupFivePmKey)
+          await markClassAlarmFired(ist.dateKey, dedupFivePmKey, {
+            actorId: schedule.actorId,
+            alarmKind: 'five-pm-arabic',
+            startMinutes: 17 * 60,
+            activeClassCount: activeDayClasses.length,
+          })
+
+          const primary = activeDayClasses[0]
+          const classLabel = Array.from(new Set(activeDayClasses.map((c) => c.className))).join(' · ')
+          const notifId = `fivepm_alarm_${schedule.actorId}_${ist.dateKey}`
+          const hrefYes = `#usthad-attendance?class=${encodeURIComponent(primary.className)}&period=${primary.periodIndex}&action=mark&alarmPopup=1&alarmKind=five-pm-arabic`
+          const hrefNo = `#usthad-attendance?class=${encodeURIComponent(primary.className)}&period=${primary.periodIndex}&action=not_held&alarmPopup=1&alarmKind=five-pm-arabic`
+          await dispatchAlarmEvent(schedule, {
+            alarmKind: 'five-pm-arabic',
+            notifId,
+            title: 'هل أخذت الدرس اليوم؟',
+            body: `${classLabel} — ${primary.subject} • اضغط نعم لتسجيل الحضور أو لا لتحديد (Not Held)`,
+            href: hrefYes,
+            hrefYes,
+            hrefNo,
+            classLabel,
+            periodLabel: primary.periodLabel || 'Today',
+            subject: primary.subject || 'Daily Attendance Check',
+            timeRange: '5:00 PM Daily Check',
+            durationSeconds: 30,
+          })
+        }
       }
     }
 

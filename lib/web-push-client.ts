@@ -472,15 +472,25 @@ export interface ServerHolidayWindowPayload {
   targetClasses: string[]
 }
 
+export interface ServerUsthadAlarmSettingsPayload {
+  classAlarmEnabled: boolean
+  tenMinOrbitVoiceEnabled: boolean
+  fivePmArabicCheckEnabled: boolean
+  durationSeconds: 15 | 30 | 45
+  onLeaveDateKey?: string
+}
+
 /**
- * Syncs an Usthad's live period schedule + active official holiday windows to the push server
- * so high-priority Web Push / FCM class-time alerts also arrive when the phone is locked or closed.
+ * Syncs an Usthad's live period schedule, alarm settings & active official holiday windows
+ * to the push server so high-priority Web Push / FCM class-time, +10m, and 5:00 PM Arabic
+ * alarms arrive with full-screen alarm popups even when the app is completely closed.
  */
 export async function syncUsthadAlarmScheduleToServer(input: {
   actorId: string
   actorName: string
   slots: ServerUsthadAlarmSlotPayload[]
   holidays: ServerHolidayWindowPayload[]
+  settings?: ServerUsthadAlarmSettingsPayload
 }): Promise<void> {
   if (typeof window === 'undefined' || !input.actorId) return
   const bases = cachedVapidInfo
@@ -491,6 +501,7 @@ export async function syncUsthadAlarmScheduleToServer(input: {
     actorName: input.actorName,
     slots: input.slots,
     holidays: input.holidays,
+    ...(input.settings ? { settings: input.settings } : {}),
   })
   for (const base of Array.from(new Set(bases))) {
     try {

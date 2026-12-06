@@ -1150,7 +1150,8 @@ export function UsthadClassAlarmManager() {
     }
   }, [startRingingAlarm, triggerTenMinOrbitReminder])
 
-  // Sync live Usthad schedule + holiday windows to push server (respecting leave & classAlarmEnabled)
+  // Sync live Usthad schedule + alarm preferences + holiday windows to push server
+  // so Class Start, +10m Reminder, and 5:00 PM Arabic Check fire when app is closed
   useEffect(() => {
     const eligible = resolveEligibleUsthadForCurrentDevice()
     if (!eligible) return
@@ -1160,12 +1161,11 @@ export function UsthadClassAlarmManager() {
     const settings = loadUsthadAlarmSettings(canonicalId)
     const isOnLeaveToday = Boolean(getUsthadActiveLeaveForDate(usthad, todayKey))
 
-    const rawSlots =
-      !settings.classAlarmEnabled || isOnLeaveToday
-        ? []
-        : getUsthadEffectivePeriodsForDate(usthad, todayKey, CURRENT_SEMESTER).filter(
-            (s) => !s.substitutedToUsthad,
-          )
+    const rawSlots = isOnLeaveToday
+      ? []
+      : getUsthadEffectivePeriodsForDate(usthad, todayKey, CURRENT_SEMESTER).filter(
+          (s) => !s.substitutedToUsthad,
+        )
     const grouped: ServerUsthadAlarmSlotPayload[] = groupPeriodsByStartMinute(rawSlots).map(
       (g) => ({
         startMinutes: g.startMinutes,
@@ -1198,6 +1198,13 @@ export function UsthadClassAlarmManager() {
       actorName: usthad.name,
       slots: grouped,
       holidays,
+      settings: {
+        classAlarmEnabled: settings.classAlarmEnabled,
+        tenMinOrbitVoiceEnabled: settings.tenMinOrbitVoiceEnabled,
+        fivePmArabicCheckEnabled: settings.fivePmArabicCheckEnabled,
+        durationSeconds: settings.durationSeconds,
+        ...(isOnLeaveToday ? { onLeaveDateKey: todayKey } : {}),
+      },
     })
   }, [scheduleVersion])
 
@@ -1343,23 +1350,194 @@ export function UsthadClassAlarmManager() {
       }
     }
 
+    const triggerPushAlarmPopup = (rawPayload?: {
+      alarmKind?: string
+      classLabel?: string
+      periodLabel?: string
+      subject?: string
+      timeRange?: string
+      href?: string
+      durationSeconds?: number
+      notificationId?: string
+    }) => {
+      const eligible = resolveEligibleUsthadForCurrentDevice()
+      if (!eligible) {
+        evaluateNow()
+        return
+      }
+      const { usthad, roleHint } = eligible
+      const canonicalId = getCanonicalUsthadId(usthad.id)
+      const settings = loadUsthadAlarmSettings(canonicalId)
+      const now = new Date()
+      const dateKey = getLocalDateKey(now)
+      const scheduled = getUsthadEffectivePeriodsForDate(usthad, dateKey, CURRENT_SEMESTER).filter(
+        (s) => !s.substitutedToUsthad,
+      )
+      const submissions = loadPeriodAttendanceSubmissions()
+      const rawKind = (rawPayload?.alarmKind || '').trim()
+
+      // Extract class & period hints from href if present
+      let hintClass = ''
+      let hintPeriod = 0
+      const hrefStr = rawPayload?.href || ''
+      const qIdx = hrefStr.indexOf('?')
+      if (qIdx >= 0) {
+        const params = new URLSearchParams(hrefStr.slice(qIdx + 1))
+        hintClass = (params.get('class') || '').trim()
+        hintPeriod = Number.parseInt(params.get('period') || '0', 10) || 0
+      }
+
+      if (rawKind === 'five-pm-arabic') {
+        const pendingSlots = scheduled.filter((clsSlot) => {
+          const subKey = `${dateKey}__${clsSlot.className}__${clsSlot.periodIndex}`
+          return !submissions[subKey]
+        })
+        const classesForPopup: UsthadEffectivePeriodSlot[] =
+          pendingSlots.length > 0
+            ? pendingSlots
+            : scheduled.length > 0
+              ? scheduled
+              : [
+                  {
+                    className: hintClass || usthad.className || 'BS 3',
+                    periodIndex: hintPeriod || 1,
+                    periodLabel: rawPayload?.periodLabel || 'Today',
+                    time: rawPayload?.timeRange || '5:00 PM Daily Check',
+                    subject: rawPayload?.subject || 'Daily Attendance Check',
+                    teacher: usthad.shortName || usthad.name,
+                    isSubstituteSlot: false,
+                  },
+                ]
+        startRingingAlarm(
+          {
+            kind: 'five-pm-arabic',
+            slotKey: rawPayload?.notificationId || `push_fivepm_${dateKey}_${Date.now()}`,
+            usthadId: canonicalId,
+            usthadStaffId: usthad.staffId || '',
+            usthadName: usthad.name,
+            roleHint,
+            startMinutes: 17 * 60,
+            timeRange: '5:00 PM Daily Check',
+            classes: classesForPopup,
+            startedAtMs: Date.now(),
+            durationSeconds: 30,
+          },
+          settings,
+        )
+        return
+      }
+
+      const matchedSlot =
+        scheduled.find(
+          (s) =>
+            (!hintClass || s.className.toLowerCase() === hintClass.toLowerCase()) &&
+            (!hintPeriod || s.periodIndex === hintPeriod),
+        ) ||
+        scheduled[0] || {
+          className: hintClass || rawPayload?.classLabel || usthad.className || 'BS 3',
+          periodIndex: hintPeriod || 1,
+          periodLabel: rawPayload?.periodLabel || 'Period 1',
+          time: rawPayload?.timeRange || 'Class Time',
+          subject: rawPayload?.subject || 'Scheduled Class',
+          teacher: usthad.shortName || usthad.name,
+          isSubstituteSlot: false,
+        }
+
+      if (rawKind === 'ten-min-reminder') {
+        triggerTenMinOrbitReminder({
+          slotKey: rawPayload?.notificationId || `push_tenmin_${dateKey}_${Date.now()}`,
+          usthadId: canonicalId,
+          usthadStaffId: usthad.staffId || '',
+          usthadName: usthad.name,
+          roleHint,
+          slot: matchedSlot,
+          settings,
+        })
+        return
+      }
+
+      startRingingAlarm(
+        {
+          kind: 'class-start',
+          slotKey: rawPayload?.notificationId || `push_class_${dateKey}_${Date.now()}`,
+          usthadId: canonicalId,
+          usthadStaffId: usthad.staffId || '',
+          usthadName: usthad.name,
+          roleHint,
+          startMinutes: parseTimetableStartMinutes(matchedSlot.time) || now.getHours() * 60 + now.getMinutes(),
+          timeRange: rawPayload?.timeRange || matchedSlot.time || 'Class Time',
+          classes: [matchedSlot],
+          startedAtMs: Date.now(),
+          durationSeconds:
+            rawPayload?.durationSeconds && rawPayload.durationSeconds >= 10
+              ? rawPayload.durationSeconds
+              : settings.durationSeconds,
+        },
+        settings,
+      )
+    }
+
+    const inspectHashForAlarmPopup = () => {
+      if (typeof window === 'undefined') return
+      const hash = window.location.hash || ''
+      if (!hash.includes('alarmPopup=1')) return
+      const qIdx = hash.indexOf('?')
+      if (qIdx < 0) return
+      const params = new URLSearchParams(hash.slice(qIdx + 1))
+      if (params.get('alarmPopup') !== '1') return
+      const alarmKind = params.get('alarmKind') || 'class-start'
+      // Remove alarmPopup flag from URL hash so refreshing doesn't re-trigger
+      params.delete('alarmPopup')
+      params.delete('alarmKind')
+      const cleanQuery = params.toString()
+      const cleanHash = `${hash.slice(0, qIdx)}${cleanQuery ? `?${cleanQuery}` : ''}`
+      try {
+        window.history.replaceState(null, '', cleanHash || '#usthad-attendance')
+      } catch {
+        // Ignore history errors
+      }
+      triggerPushAlarmPopup({
+        alarmKind,
+        href: hash,
+      })
+    }
+
+    const onClassAlarmPush = (ev: Event) => {
+      const detail = (ev as CustomEvent<{
+        alarmKind?: string
+        classLabel?: string
+        periodLabel?: string
+        subject?: string
+        timeRange?: string
+        href?: string
+        durationSeconds?: number
+        notificationId?: string
+      }>).detail
+      if (detail && (detail.alarmKind || detail.href || detail.subject)) {
+        triggerPushAlarmPopup(detail)
+      } else {
+        evaluateNow()
+      }
+    }
+
     evaluateNow()
+    inspectHashForAlarmPopup()
     const intervalId = window.setInterval(evaluateNow, 1000)
     const onWake = () => {
       if (document.visibilityState === 'visible') {
         evaluateNow()
+        inspectHashForAlarmPopup()
       }
     }
-    const onClassAlarmPush = () => {
-      evaluateNow()
-    }
     window.addEventListener('focus', onWake)
+    window.addEventListener('hashchange', inspectHashForAlarmPopup)
     document.addEventListener('visibilitychange', onWake)
     window.addEventListener('ics-class-alarm-push', onClassAlarmPush)
 
     return () => {
       window.clearInterval(intervalId)
       window.removeEventListener('focus', onWake)
+      window.removeEventListener('hashchange', inspectHashForAlarmPopup)
       document.removeEventListener('visibilitychange', onWake)
       window.removeEventListener('ics-class-alarm-push', onClassAlarmPush)
     }

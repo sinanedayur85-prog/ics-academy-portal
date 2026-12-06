@@ -28,7 +28,6 @@ import {
   Loader2,
   Lock,
   LogOut,
-  MapPin,
   Megaphone,
   MessageCircle,
   Pencil,
@@ -151,9 +150,7 @@ import {
   syncExistingLocalCampusDataToFirestore,
   toMonthId,
   updateStudentByPrincipal,
-  verifyCampusGpsLocation,
   type AttendanceOverrideMap,
-  type CampusGpsVerificationResult,
   type ClassSemesterTimetable,
   type ClassUsthad,
   type Notice,
@@ -161,10 +158,6 @@ import {
   type PeriodAttendanceSubmission,
   type Student,
 } from '@/components/dashboard/data'
-import {
-  CampusGeofenceSettingsCard,
-  CampusGpsStatusBanner,
-} from '@/components/dashboard/campus-gps-banner'
 import { StaffSecretaryPanel } from '@/components/dashboard/staff-secretary-panel'
 import { LeavePermissionControls } from '@/components/dashboard/leave-permission-controls'
 import { parseNotificationHref, type ParsedNotificationTarget } from '@/lib/mobile-pdf'
@@ -1375,37 +1368,6 @@ export function PrincipalDashboard() {
     window.setTimeout(() => setAttendanceSavedToast(null), 4000)
   }
 
-  const [campusGpsStatus, setCampusGpsStatus] = useState<CampusGpsVerificationResult | null>(null)
-  const [campusGpsChecking, setCampusGpsChecking] = useState(false)
-  const [principalRemoteOverride, setPrincipalRemoteOverride] = useState(false)
-  const [geofenceSettingsOpen, setGeofenceSettingsOpen] = useState(false)
-
-  async function handleVerifyCampusGps(): Promise<CampusGpsVerificationResult> {
-    setCampusGpsChecking(true)
-    const result = await verifyCampusGpsLocation()
-    setCampusGpsStatus(result)
-    setCampusGpsChecking(false)
-    return result
-  }
-
-  async function ensurePrincipalCampusGpsAllowed(): Promise<boolean> {
-    if (principalRemoteOverride) {
-      return true
-    }
-    const fresh =
-      campusGpsStatus?.allowed && Date.now() - campusGpsStatus.checkedAtMs <= 120_000
-        ? campusGpsStatus
-        : await handleVerifyCampusGps()
-    if (!fresh.allowed) {
-      setLeaveSavedToast(
-        `${fresh.message} Enable Principal Emergency Override to allow remotely.`,
-      )
-      window.setTimeout(() => setLeaveSavedToast(null), 6000)
-      return false
-    }
-    return true
-  }
-
   async function recordPrincipalLeaveOrReturn(
     targetStudent: Student,
     recordType: 'application' | 'return',
@@ -1413,9 +1375,6 @@ export function PrincipalDashboard() {
     detailsText: string,
     overrideDateTime?: { dateString: string; timeString: string },
   ): Promise<boolean> {
-    const gpsOk = await ensurePrincipalCampusGpsAllowed()
-    if (!gpsOk) return false
-
     const classHoliday = isClassOnOfficialHolidayNowOrDate(
       targetStudent.className,
       undefined,
@@ -1528,7 +1487,7 @@ export function PrincipalDashboard() {
 
   async function handleSubmitLeaveForm(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (isPrincipalLeaveActionDuplicate || campusGpsChecking) return
+    if (isPrincipalLeaveActionDuplicate) return
     const st = students.find((s) => s.id === leaveStudentId) ?? students[0]
     if (!st) return
     const classHoliday = isClassOnOfficialHolidayNowOrDate(st.className, undefined, customNotices)
@@ -2152,16 +2111,6 @@ export function PrincipalDashboard() {
               >
                 <CalendarClock className="mr-1 size-3.5" aria-hidden="true" />
                 Holiday
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => setGeofenceSettingsOpen(true)}
-                className="h-9 rounded-full px-3 text-xs font-semibold"
-              >
-                <MapPin className="mr-1 size-3.5 text-[#0095F6]" aria-hidden="true" />
-                Campus GPS
               </Button>
             </div>
           </div>
@@ -4392,27 +4341,6 @@ export function PrincipalDashboard() {
                       actorRole="principal"
                       classFilterOptions={ALL_ACADEMY_CLASS_NAMES}
                     />
-                    <div className="mt-3 flex flex-col gap-2">
-                      <CampusGpsStatusBanner
-                        gpsStatus={campusGpsStatus}
-                        gpsChecking={campusGpsChecking}
-                        onVerify={() => void handleVerifyCampusGps()}
-                        allowPrincipalOverride
-                        principalOverrideActive={principalRemoteOverride}
-                        onTogglePrincipalOverride={setPrincipalRemoteOverride}
-                        compact
-                      />
-                      <div className="flex justify-end">
-                        <button
-                          type="button"
-                          onClick={() => setGeofenceSettingsOpen(true)}
-                          className="inline-flex items-center gap-1.5 rounded-full bg-muted/65 px-3 py-1 text-[11px] font-semibold text-foreground transition-colors hover:bg-muted"
-                        >
-                          <MapPin className="size-3 text-[#0095F6]" aria-hidden="true" />
-                          Configure Campus GPS Radius &amp; Location
-                        </button>
-                      </div>
-                    </div>
                     {(() => {
                       const targetStudent = students.find((s) => s.id === leaveStudentId) ?? students[0]
                       const targetHoliday = targetStudent
@@ -6308,39 +6236,6 @@ export function PrincipalDashboard() {
           })}
         </div>
       </nav>
-
-      {geofenceSettingsOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Campus GPS Geofence Settings"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 backdrop-blur-xs sm:p-5"
-          onClick={() => setGeofenceSettingsOpen(false)}
-        >
-          <div
-            className="relative max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-3xl bg-background p-2 shadow-2xl ring-1 ring-border/70"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between px-3 pt-2 pb-1">
-              <span className="text-xs font-bold tracking-wider text-muted-foreground uppercase">
-                Principal Location Controls
-              </span>
-              <button
-                type="button"
-                onClick={() => setGeofenceSettingsOpen(false)}
-                aria-label="Close Campus GPS Settings"
-                className="flex size-8 items-center justify-center rounded-full bg-muted text-muted-foreground hover:text-foreground"
-              >
-                <X className="size-4" aria-hidden="true" />
-              </button>
-            </div>
-            <CampusGeofenceSettingsCard
-              principalName={principal.name}
-              className="border-0 bg-transparent shadow-none"
-            />
-          </div>
-        </div>
-      )}
 
       <ParentReportModal
         student={pdfReportStudent}
