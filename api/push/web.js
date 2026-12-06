@@ -108,7 +108,9 @@ export default async function handler(req, res) {
       }
 
       const safeRole =
-        actorRole === 'principal' || actorRole === 'usthad' ? actorRole : 'student'
+        actorRole === 'principal' || actorRole === 'usthad' || actorRole === 'manager'
+          ? actorRole
+          : 'student'
       const safeName =
         typeof actorName === 'string' && actorName.trim()
           ? actorName.trim().slice(0, 120)
@@ -226,7 +228,9 @@ export default async function handler(req, res) {
       }
 
       const safeRole =
-        actorRole === 'principal' || actorRole === 'usthad' ? actorRole : 'student'
+        actorRole === 'principal' || actorRole === 'usthad' || actorRole === 'manager'
+          ? actorRole
+          : 'student'
       const safeName =
         typeof actorName === 'string' && actorName.trim()
           ? actorName.trim().slice(0, 120)

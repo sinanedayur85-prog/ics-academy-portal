@@ -2498,6 +2498,8 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
     targetClasses?: string[]
     targetStudentId?: string
     targetRecipientId?: string
+    targetRecipientIds?: string[]
+    targetPrincipalAndManagerOnly?: boolean
     targetStaffOnly?: boolean
     actorId?: string
     actorName?: string
@@ -2534,7 +2536,7 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
       auth: string
     }
     actorId: string
-    actorRole: 'student' | 'usthad' | 'principal'
+    actorRole: 'student' | 'usthad' | 'principal' | 'manager'
     actorName: string
     className: string
     assignedClasses: string[]
@@ -2591,7 +2593,7 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
       typeof raw === 'string' &&
       raw.length >= 4 &&
       raw.length <= 64 &&
-      /^(st[d]?|student|usthad|principal)-[a-zA-Z0-9_-]+$/.test(raw)
+      /^(st[d]?|student|usthad|principal|manager)-[a-zA-Z0-9_-]+$/.test(raw)
     )
   }
 
@@ -2653,7 +2655,7 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
   interface StoredFcmDevice {
     token: string
     actorId: string
-    actorRole: 'student' | 'usthad' | 'principal'
+    actorRole: 'student' | 'usthad' | 'principal' | 'manager'
     actorName: string
     className: string
     assignedClasses: string[]
@@ -2691,7 +2693,9 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
               token: item.token,
               actorId: item.actorId,
               actorRole:
-                item.actorRole === 'principal' || item.actorRole === 'usthad'
+                item.actorRole === 'principal' ||
+                item.actorRole === 'usthad' ||
+                item.actorRole === 'manager'
                   ? item.actorRole
                   : 'student',
               actorName: typeof item.actorName === 'string' ? item.actorName.slice(0, 120) : 'Campus Member',
@@ -2748,8 +2752,9 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
   ): boolean {
     const myActorId = sub.actorId
     const myActorName = sub.actorName
-    const isStaff = sub.actorRole === 'usthad' || sub.actorRole === 'principal'
     const isPrincipal = sub.actorRole === 'principal'
+    const isManager = sub.actorRole === 'manager' || sub.actorId.startsWith('manager-')
+    const isStaff = isPrincipal || isManager || sub.actorRole === 'usthad'
 
     // 1. Never push back to the sender
     if (notif.actorId && myActorId && notif.actorId === myActorId) {
@@ -2767,6 +2772,18 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
     // 2. Direct 1-on-1 Chat / Specific Recipient / Call Target
     if (notif.targetRecipientId) {
       return notif.targetRecipientId === myActorId
+    }
+
+    // 2b. Private Usthad Leave alerts: Strictly Principal & Institution Manager ONLY
+    if (notif.targetPrincipalAndManagerOnly || notif.category === 'usthad-leave-private') {
+      if (isPrincipal || isManager) return true
+      if (Array.isArray(notif.targetRecipientIds) && notif.targetRecipientIds.length > 0) {
+        return notif.targetRecipientIds.includes(myActorId)
+      }
+      return false
+    }
+    if (Array.isArray(notif.targetRecipientIds) && notif.targetRecipientIds.length > 0) {
+      return notif.targetRecipientIds.includes(myActorId)
     }
 
     const normMyClass = normalizePushClassLabel(sub.className)
@@ -3126,6 +3143,27 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
       const t = sanitizeFcmActorTopic(notif.targetRecipientId)
       return t ? [{ topic: t }] : []
     }
+    if (
+      notif.targetPrincipalAndManagerOnly ||
+      notif.category === 'usthad-leave-private' ||
+      (Array.isArray(notif.targetRecipientIds) && notif.targetRecipientIds.length > 0)
+    ) {
+      const rawIds =
+        Array.isArray(notif.targetRecipientIds) && notif.targetRecipientIds.length > 0
+          ? notif.targetRecipientIds
+          : ['principal-01', 'usthad-07', 'manager-naeem-saqafi']
+      const uniqueTopics = Array.from(
+        new Set(
+          rawIds
+            .filter((rid) => typeof rid === 'string' && rid.trim() && rid.trim() !== notif.actorId)
+            .map((rid) => sanitizeFcmActorTopic(rid))
+            .filter(Boolean),
+        ),
+      )
+      return uniqueTopics.map((topic) =>
+        senderTopic ? { condition: excludeSender(`'${topic}' in topics`) } : { topic },
+      )
+    }
     if (notif.targetStudentId) {
       if (notif.actorId && notif.targetStudentId === notif.actorId) return []
       const t = sanitizeFcmActorTopic(notif.targetStudentId)
@@ -3333,8 +3371,10 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
         return
       }
 
-      const safeRole: 'student' | 'usthad' | 'principal' =
-        actorRole === 'principal' || actorRole === 'usthad' ? actorRole : 'student'
+      const safeRole: 'student' | 'usthad' | 'principal' | 'manager' =
+        actorRole === 'principal' || actorRole === 'usthad' || actorRole === 'manager'
+          ? actorRole
+          : 'student'
       const safeName =
         typeof actorName === 'string' && actorName.trim()
           ? actorName.trim().slice(0, 120)
@@ -3414,8 +3454,10 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
         return
       }
 
-      const safeRole: 'student' | 'usthad' | 'principal' =
-        actorRole === 'principal' || actorRole === 'usthad' ? actorRole : 'student'
+      const safeRole: 'student' | 'usthad' | 'principal' | 'manager' =
+        actorRole === 'principal' || actorRole === 'usthad' || actorRole === 'manager'
+          ? actorRole
+          : 'student'
       const safeName =
         typeof actorName === 'string' && actorName.trim()
           ? actorName.trim().slice(0, 120)
@@ -3763,8 +3805,12 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
           activeDayClasses.push({ ...c, timeRange: slot.timeRange })
         }
 
-        // 1) Exact Class Start Alarm
-        if (schedule.settings.classAlarmEnabled && slot.startMinutes === ist.minuteOfDay) {
+        // 1) Exact Class Start Alarm (with 3-minute drift guard)
+        if (
+          schedule.settings.classAlarmEnabled &&
+          ist.minuteOfDay >= slot.startMinutes &&
+          ist.minuteOfDay < slot.startMinutes + 3
+        ) {
           const dedupKey = `${ist.dateKey}__${schedule.actorId}__${slot.startMinutes}`
           if (!firedServerAlarmKeys.has(dedupKey)) {
             firedServerAlarmKeys.add(dedupKey)
@@ -3795,8 +3841,12 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
           }
         }
 
-        // 2) +10 Min Attendance Reminder Alarm
-        if (schedule.settings.tenMinOrbitVoiceEnabled && slot.startMinutes + 10 === ist.minuteOfDay) {
+        // 2) +10 Min Attendance Reminder Alarm (with 3-minute drift guard)
+        if (
+          schedule.settings.tenMinOrbitVoiceEnabled &&
+          ist.minuteOfDay >= slot.startMinutes + 10 &&
+          ist.minuteOfDay < slot.startMinutes + 13
+        ) {
           const dedupTenKey = `${ist.dateKey}__${schedule.actorId}__tenmin_${slot.startMinutes}`
           if (!firedServerAlarmKeys.has(dedupTenKey)) {
             firedServerAlarmKeys.add(dedupTenKey)
@@ -3828,10 +3878,11 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
         }
       }
 
-      // 3) 5:00 PM Daily Arabic Pending-Attendance Check (هل أخذت الدرس اليوم؟ — نعم / لا)
+      // 3) 5:00 PM Daily Arabic Pending-Attendance Check (with 10-minute drift guard)
       if (
         schedule.settings.fivePmArabicCheckEnabled &&
-        ist.minuteOfDay === 17 * 60 &&
+        ist.minuteOfDay >= 17 * 60 &&
+        ist.minuteOfDay < 17 * 60 + 10 &&
         activeDayClasses.length > 0
       ) {
         const dedupFivePmKey = `${ist.dateKey}__${schedule.actorId}__fivepm`
@@ -4110,6 +4161,12 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
               : undefined,
             targetStudentId: incomingNotif.targetStudentId,
             targetRecipientId: incomingNotif.targetRecipientId,
+            targetRecipientIds: Array.isArray(incomingNotif.targetRecipientIds)
+              ? incomingNotif.targetRecipientIds
+              : undefined,
+            targetPrincipalAndManagerOnly:
+              Boolean(incomingNotif.targetPrincipalAndManagerOnly) ||
+              incomingNotif.category === 'usthad-leave-private',
             targetStaffOnly: Boolean(incomingNotif.targetStaffOnly),
             actorId: incomingNotif.actorId,
             actorName: incomingNotif.actorName,

@@ -1796,10 +1796,9 @@ export function isUsthadAssignedClassUsthadOfBatch(
 }
 
 /**
- * Principal, Swadr (Usthad Hafiz Fazlul Abid Naeemi, UST-05), and the Manager-appointed
- * Staff Secretary hold institution-wide leave/return direct registration & student permission
- * authority across ALL 11 classes. All other Class Usthads can manage leaves only for their
- * own assigned Class Usthad class(es).
+ * Strictly ONLY the Institution Manager-appointed Principal, Swadr, and Staff Secretary
+ * hold authority to register student leave/return and grant student leave permissions
+ * across all classes in ICS Academy Manhappatta.
  */
 export function hasInstitutionWideLeaveAuthority(
   usthad?: Pick<
@@ -1813,21 +1812,14 @@ export function hasInstitutionWideLeaveAuthority(
   if (canonicalId && canonicalId === getCanonicalUsthadId(ACADEMY_PRINCIPAL.usthadId)) {
     return true
   }
-  if (usthad.institutionalRole === 'Swadr') return true
-  if (canonicalId === 'usthad-05') return true
-  const staffKey = normalizeAdmissionKey(usthad.staffId)
-  if (staffKey === 'UST05') return true
-  const lowerName = String(usthad.name || '').toLowerCase()
-  if (lowerName.includes('fazl') && lowerName.includes('naeemi')) {
-    return true
-  }
+  if (isUsthadSwadr(usthad)) return true
   if (isUsthadStaffSecretary(usthad)) return true
   return false
 }
 
 /**
  * Compatibility alias delegating to institution-wide leave authority
- * (Principal, Swadr, and Staff Secretary).
+ * (Manager-appointed Principal, Swadr, and Staff Secretary).
  */
 export function hasExtendedTeachingClassLeaveAuthority(
   usthad?: Pick<
@@ -1846,7 +1838,7 @@ export function getUsthadLeaveAuthorizedClasses(
   if (hasInstitutionWideLeaveAuthority(usthad)) {
     return [...ALL_ACADEMY_CLASS_NAMES]
   }
-  return getAssignedClassesForUsthad(usthad)
+  return []
 }
 
 export function canUsthadManageLeaveForClass(
@@ -1855,8 +1847,7 @@ export function canUsthadManageLeaveForClass(
   _semester: 1 | 2 = CURRENT_SEMESTER,
 ): boolean {
   if (!usthad || !className) return false
-  if (hasInstitutionWideLeaveAuthority(usthad)) return true
-  return isUsthadAssignedClassUsthadOfBatch(usthad, className)
+  return hasInstitutionWideLeaveAuthority(usthad)
 }
 
 export function findUsthadByStaffId(identifier: string): ClassUsthad | undefined {
@@ -3402,6 +3393,8 @@ export type CampusNotification = {
   targetClasses?: string[]
   targetStudentId?: string
   targetRecipientId?: string
+  targetRecipientIds?: string[]
+  targetPrincipalAndManagerOnly?: boolean
   targetStaffOnly?: boolean
   actorId?: string
   actorName?: string
@@ -3741,17 +3734,44 @@ export function isNotificationVisibleForStudent(
     return Boolean(myActorId && notif.targetRecipientId === myActorId)
   }
 
+  // 2b. Private Usthad Leave Alerts: Strictly Principal & Institution Manager ONLY (never students or other Usthads)
+  if (notif.targetPrincipalAndManagerOnly || notif.category === 'usthad-leave-private') {
+    if (studentId) return false
+    const isManagerViewer =
+      session.role === 'institution' ||
+      myActorId === ACADEMY_MANAGER.id ||
+      String(myActorId || '').startsWith('manager-')
+    const isPrincipalViewer =
+      session.isPrincipal ||
+      session.role === 'principal' ||
+      myActorId === ACADEMY_PRINCIPAL.id ||
+      (myActorId ? getCanonicalUsthadId(myActorId) === getCanonicalUsthadId(ACADEMY_PRINCIPAL.usthadId) : false)
+    return isPrincipalViewer || isManagerViewer
+  }
+
+  if (Array.isArray(notif.targetRecipientIds) && notif.targetRecipientIds.length > 0) {
+    if (!myActorId) return false
+    const canonicalMe = myActorId.startsWith('usthad-') ? getCanonicalUsthadId(myActorId) : myActorId
+    return notif.targetRecipientIds.some((rid) => {
+      const canonicalTarget = rid.startsWith('usthad-') ? getCanonicalUsthadId(rid) : rid
+      return rid === myActorId || canonicalTarget === canonicalMe
+    })
+  }
+
   // 3. Staff Room Group Targeting (Usthads & Principal only)
   if (notif.targetStaffOnly) {
     if (studentId || !session.isStaff) return false
-    // Leave/Return permission requests belong strictly to that class's assigned Class Usthad & Principal
+    // Leave/Return permission requests belong strictly to Principal, Swadr, and Staff Secretary
     if (
       notif.type === 'leave' &&
       normTargetClass &&
       normTargetClass !== 'ALL' &&
       !session.isPrincipal
     ) {
-      return normAssignedClasses.includes(normTargetClass)
+      const sessionUsthad = OFFICIAL_CLASS_USTHADS.find(
+        (u) => getCanonicalUsthadId(u.id) === getCanonicalUsthadId(myActorId),
+      )
+      return hasInstitutionWideLeaveAuthority(sessionUsthad)
     }
     return true
   }
@@ -3884,6 +3904,8 @@ export function createAndStoreCampusNotification(input: {
   targetClasses?: string[]
   targetStudentId?: string
   targetRecipientId?: string
+  targetRecipientIds?: string[]
+  targetPrincipalAndManagerOnly?: boolean
   targetStaffOnly?: boolean
   actorId?: string
   actorName?: string
@@ -3901,17 +3923,21 @@ export function createAndStoreCampusNotification(input: {
       rawAvatar.startsWith('https://'))
       ? rawAvatar
       : undefined
+  const isPrivatePrincipalManager =
+    Boolean(input.targetPrincipalAndManagerOnly) || input.category === 'usthad-leave-private'
   const notif: CampusNotification = {
     id: input.id || `notif_${now.getTime()}_${Math.random().toString(36).slice(2, 7)}`,
     type: input.type,
     title: input.title,
     message: input.message,
-    category: input.category,
+    category: isPrivatePrincipalManager ? 'usthad-leave-private' : input.category,
     targetClass: input.targetClass,
     targetClasses: input.targetClasses,
     targetStudentId: input.targetStudentId,
     targetRecipientId: input.targetRecipientId,
-    targetStaffOnly: input.targetStaffOnly,
+    targetRecipientIds: input.targetRecipientIds,
+    targetPrincipalAndManagerOnly: isPrivatePrincipalManager || undefined,
+    targetStaffOnly: isPrivatePrincipalManager ? true : input.targetStaffOnly,
     actorId: input.actorId || session.actorId || undefined,
     actorName: input.actorName || session.actorName || undefined,
     actorAvatarUrl: safeShortAvatar,
@@ -3949,6 +3975,8 @@ export function publishCampusNotification(input: {
   targetClasses?: string[]
   targetStudentId?: string
   targetRecipientId?: string
+  targetRecipientIds?: string[]
+  targetPrincipalAndManagerOnly?: boolean
   targetStaffOnly?: boolean
   actorId?: string
   actorName?: string
@@ -4021,10 +4049,13 @@ export type AcademyAdminConfig = {
   semesterSyncVersion?: number
   /** Appointed by Manager (Institution Portal): Usthad ID serving as active Principal */
   principalUsthadId?: string
+  /** Appointed by Manager (Institution Portal): Usthad ID serving as active Swadr */
+  swadrUsthadId?: string
   /** Appointed by Manager (Institution Portal): Usthad ID serving as Staff Secretary */
   staffSecretaryUsthadId?: string
 }
 
+export let ACTIVE_SWADR_USTHAD_ID = 'usthad-05'
 export let ACTIVE_STAFF_SECRETARY_USTHAD_ID = ''
 
 export const ACADEMY_ADMIN_CONFIG_STORAGE_KEY = 'ics_academy_admin_config_v1'
@@ -4284,23 +4315,36 @@ export function applyAcademyAdminConfig(config: AcademyAdminConfig): void {
     }),
   ]
 
-  // Apply Manager-appointed Principal & Staff Secretary dynamically
+  // Apply Manager-appointed Principal, Swadr & Staff Secretary dynamically
   const targetPrincipalId = getCanonicalUsthadId(config.principalUsthadId || 'usthad-07')
+  ACTIVE_SWADR_USTHAD_ID =
+    typeof config.swadrUsthadId === 'string'
+      ? config.swadrUsthadId
+        ? getCanonicalUsthadId(config.swadrUsthadId)
+        : ''
+      : 'usthad-05'
   ACTIVE_STAFF_SECRETARY_USTHAD_ID = config.staffSecretaryUsthadId
     ? getCanonicalUsthadId(config.staffSecretaryUsthadId)
     : ''
 
   for (const u of basePlusAddedUsthads) {
-    const isNowPrincipal = getCanonicalUsthadId(u.id) === targetPrincipalId
+    const cid = getCanonicalUsthadId(u.id)
+    const isNowPrincipal = cid === targetPrincipalId
+    const isNowSwadr = Boolean(ACTIVE_SWADR_USTHAD_ID) && cid === ACTIVE_SWADR_USTHAD_ID
     u.isPrincipalRole = isNowPrincipal
     if (isNowPrincipal) {
       u.institutionalRole = 'Principal'
       if (!u.designation.toLowerCase().includes('principal')) {
         u.designation = 'Principal & Class Usthad'
       }
-    } else if (u.institutionalRole === 'Principal') {
-      u.institutionalRole = 'Class Usthad'
+    } else if (isNowSwadr) {
+      u.institutionalRole = 'Swadr'
       if (u.designation === 'Principal & Class Usthad') {
+        u.designation = 'Swadr & Class Usthad'
+      }
+    } else if (u.institutionalRole === 'Principal' || u.institutionalRole === 'Swadr') {
+      u.institutionalRole = 'Class Usthad'
+      if (u.designation === 'Principal & Class Usthad' || u.designation === 'Swadr & Class Usthad') {
         u.designation = 'Class Usthad'
       }
     }
@@ -4991,6 +5035,25 @@ const RTDB_GOVERNANCE_PATH = 'campusChatMeta/__governance'
 const RTDB_STAFF_MEETINGS_PATH = 'campusChatMeta/__staffMeetings'
 const STAFF_MEETINGS_STORAGE_KEY = 'ics_staff_meetings_v1'
 
+export function getActiveSwadrUsthadId(): string {
+  return ACTIVE_SWADR_USTHAD_ID
+}
+
+export function getActiveSwadrUsthad(): ClassUsthad | undefined {
+  if (!ACTIVE_SWADR_USTHAD_ID) return undefined
+  return OFFICIAL_CLASS_USTHADS.find(
+    (u) => getCanonicalUsthadId(u.id) === ACTIVE_SWADR_USTHAD_ID,
+  )
+}
+
+export function isUsthadSwadr(
+  usthad?: Pick<ClassUsthad, 'id' | 'staffId'> | string | null,
+): boolean {
+  if (!ACTIVE_SWADR_USTHAD_ID || !usthad) return false
+  const id = typeof usthad === 'string' ? usthad : usthad.id
+  return getCanonicalUsthadId(id) === ACTIVE_SWADR_USTHAD_ID
+}
+
 export function getActiveStaffSecretaryUsthadId(): string {
   return ACTIVE_STAFF_SECRETARY_USTHAD_ID
 }
@@ -5012,6 +5075,7 @@ export function isUsthadStaffSecretary(
 
 function mirrorGovernanceToRtdb(payload: {
   principalUsthadId: string
+  swadrUsthadId: string
   staffSecretaryUsthadId: string
   updatedAtMs: number
 }) {
@@ -5037,6 +5101,38 @@ export function setPrincipalByManager(usthadId: string): ClassUsthad | undefined
   )
   mirrorGovernanceToRtdb({
     principalUsthadId: canonicalId,
+    swadrUsthadId:
+      typeof updated.swadrUsthadId === 'string' ? updated.swadrUsthadId : ACTIVE_SWADR_USTHAD_ID,
+    staffSecretaryUsthadId: updated.staffSecretaryUsthadId || ACTIVE_STAFF_SECRETARY_USTHAD_ID || '',
+    updatedAtMs: updated.updatedAtMs,
+  })
+  return target
+}
+
+export function setSwadrByManager(usthadId: string): ClassUsthad | undefined {
+  const canonicalId = usthadId ? getCanonicalUsthadId(usthadId) : ''
+  const target = canonicalId
+    ? OFFICIAL_CLASS_USTHADS.find((u) => getCanonicalUsthadId(u.id) === canonicalId)
+    : undefined
+
+  const current = loadAcademyAdminConfig()
+  const updated = saveAcademyAdminConfig(
+    {
+      ...current,
+      swadrUsthadId: target ? canonicalId : '',
+    },
+    {
+      title: target
+        ? `Swadr Appointed • ${target.name}`
+        : 'Swadr Assignment Cleared',
+      message: target
+        ? `${ACADEMY_MANAGER.arabicName} (Manager) has appointed ${target.name} (${target.staffId}) as Swadr of ICS Academy Manhappatta.`
+        : `${ACADEMY_MANAGER.arabicName} (Manager) cleared the active Swadr assignment.`,
+    },
+  )
+  mirrorGovernanceToRtdb({
+    principalUsthadId: updated.principalUsthadId || ACADEMY_PRINCIPAL.usthadId || 'usthad-07',
+    swadrUsthadId: target ? canonicalId : '',
     staffSecretaryUsthadId: updated.staffSecretaryUsthadId || ACTIVE_STAFF_SECRETARY_USTHAD_ID || '',
     updatedAtMs: updated.updatedAtMs,
   })
@@ -5060,12 +5156,14 @@ export function setStaffSecretaryByManager(usthadId: string): ClassUsthad | unde
         ? `Staff Secretary Appointed • ${target.name}`
         : 'Staff Secretary Assignment Cleared',
       message: target
-        ? `${ACADEMY_MANAGER.arabicName} (Manager) has appointed ${target.name} (${target.staffId}) as Staff Secretary for Jamiathul Hind Syllabus & Staff Meetings.`
+        ? `${ACADEMY_MANAGER.arabicName} (Manager) has appointed ${target.name} (${target.staffId}) as Staff Secretary for Jamiathul Hind Syllabus, Student Leave Authority & Staff Meetings.`
         : `${ACADEMY_MANAGER.arabicName} (Manager) cleared the active Staff Secretary assignment.`,
     },
   )
   mirrorGovernanceToRtdb({
     principalUsthadId: updated.principalUsthadId || ACADEMY_PRINCIPAL.usthadId || 'usthad-07',
+    swadrUsthadId:
+      typeof updated.swadrUsthadId === 'string' ? updated.swadrUsthadId : ACTIVE_SWADR_USTHAD_ID,
     staffSecretaryUsthadId: target ? canonicalId : '',
     updatedAtMs: updated.updatedAtMs,
   })
@@ -5082,6 +5180,7 @@ export function ensureGovernanceRtdbSync(): void {
       (snapshot) => {
         const val = snapshot.val() as {
           principalUsthadId?: string
+          swadrUsthadId?: string
           staffSecretaryUsthadId?: string
           updatedAtMs?: number
         } | null
@@ -5090,6 +5189,12 @@ export function ensureGovernanceRtdbSync(): void {
         const nextPrincipal = val.principalUsthadId
           ? getCanonicalUsthadId(val.principalUsthadId)
           : local.principalUsthadId
+        const nextSwadr =
+          typeof val.swadrUsthadId === 'string'
+            ? val.swadrUsthadId
+              ? getCanonicalUsthadId(val.swadrUsthadId)
+              : ''
+            : local.swadrUsthadId
         const nextSecretary =
           typeof val.staffSecretaryUsthadId === 'string'
             ? val.staffSecretaryUsthadId
@@ -5098,11 +5203,13 @@ export function ensureGovernanceRtdbSync(): void {
             : local.staffSecretaryUsthadId
         const changed =
           nextPrincipal !== local.principalUsthadId ||
+          nextSwadr !== local.swadrUsthadId ||
           nextSecretary !== local.staffSecretaryUsthadId
         if (changed && (val.updatedAtMs || 0) >= (local.updatedAtMs || 0)) {
           const merged: AcademyAdminConfig = {
             ...local,
             principalUsthadId: nextPrincipal,
+            swadrUsthadId: nextSwadr,
             staffSecretaryUsthadId: nextSecretary,
             updatedAtMs: val.updatedAtMs || local.updatedAtMs || Date.now(),
           }
@@ -5309,7 +5416,7 @@ function saveDeliveredNotifIdsForActor(actorId: string, ids: Set<string>): void 
 
 function isValidPortalActorIdForFirestore(id?: string): id is string {
   if (!id || typeof id !== 'string') return false
-  return /^(st[d]?|usthad|principal)-[a-zA-Z0-9_\-]+$/.test(id)
+  return /^(st[d]?|usthad|principal|manager)-[a-zA-Z0-9_\-]+$/.test(id)
 }
 
 export async function writeNotificationToFirestore(
@@ -6327,12 +6434,13 @@ export function subscribeRealtimeCampusNotificationsAndDelivery(
           snapshot.forEach((docSnap) => {
             const raw = docSnap.data() as Record<string, unknown>
             if (!raw || typeof raw.id !== 'string' || typeof raw.title !== 'string') return
+            const itemCategory = typeof raw.category === 'string' ? raw.category : undefined
             const item: CampusNotification = {
               id: raw.id,
               type: (raw.type as CampusNotificationType) || 'notice',
               title: String(raw.title),
               message: String(raw.message || ''),
-              category: typeof raw.category === 'string' ? raw.category : undefined,
+              category: itemCategory,
               targetClass: typeof raw.targetClass === 'string' ? raw.targetClass : undefined,
               targetClasses: Array.isArray(raw.targetClasses)
                 ? raw.targetClasses.map(String)
@@ -6341,6 +6449,8 @@ export function subscribeRealtimeCampusNotificationsAndDelivery(
                 typeof raw.targetStudentId === 'string' ? raw.targetStudentId : undefined,
               targetRecipientId:
                 typeof raw.targetRecipientId === 'string' ? raw.targetRecipientId : undefined,
+              targetPrincipalAndManagerOnly:
+                itemCategory === 'usthad-leave-private' ? true : undefined,
               targetStaffOnly:
                 typeof raw.targetStaffOnly === 'boolean' ? raw.targetStaffOnly : undefined,
               actorId: typeof raw.actorId === 'string' ? raw.actorId : undefined,
@@ -7315,39 +7425,80 @@ export function getUsthadActiveLeaveForDate(
 
 export function getUsthadWeekendExemptionStatus(
   usthad: Pick<ClassUsthad, 'id' | 'isPrincipalRole'>,
-  nowInput?: Date,
+  _nowInput?: Date,
 ): {
   isPrincipal: boolean
   isExemptNow: boolean
   shortBadge: string
   scheduleNote: string
 } {
-  const now = nowInput ?? new Date()
-  const day = now.getDay() // 0=Sun ... 4=Thu, 5=Fri, 6=Sat
-  const hour = now.getHours()
   const cid = getCanonicalUsthadId(usthad.id)
-  const isPrincipal = Boolean(usthad.isPrincipalRole) || cid === 'usthad-07'
+  const isPrincipal = Boolean(usthad.isPrincipalRole) || cid === getCanonicalUsthadId(ACADEMY_PRINCIPAL.usthadId)
 
-  if (isPrincipal) {
-    const isExemptNow = day === 6
-    return {
-      isPrincipal: true,
-      isExemptNow,
-      shortBadge: isExemptNow ? 'Weekly Off (Saturday)' : 'Principal Leave',
-      scheduleNote:
-        'Principal weekly leave is every Saturday (registration not required on Saturday). Register leave here when going on any other day.',
+  return {
+    isPrincipal,
+    isExemptNow: false,
+    shortBadge: isPrincipal ? 'Principal Leave' : 'Usthad Leave',
+    scheduleNote:
+      'Every Usthad (including Principal) must register leave whenever going home or leaving campus, and confirm return upon arriving back. Notifications are sent strictly to the Principal and Institution Manager only.',
+  }
+}
+
+export interface PairedLeaveCycle<
+  T extends { id: string; recordType: 'application' | 'return'; createdAtMs: number },
+> {
+  cycleId: string
+  personKey: string
+  departure?: T
+  returnEntry?: T
+  latestAtMs: number
+  isReturned: boolean
+}
+
+/**
+ * Pairs each Leave Departure (`recordType === 'application'`) with its corresponding
+ * Campus Return (`recordType === 'return'`) for the same person into ONE unified log card,
+ * sorted newest-first by latest activity timestamp.
+ */
+export function pairLeaveAndReturnCycles<
+  T extends { id: string; recordType: 'application' | 'return'; createdAtMs: number },
+>(entries: T[], getPersonKey: (entry: T) => string): PairedLeaveCycle<T>[] {
+  const ascending = [...entries].sort((a, b) => (a.createdAtMs || 0) - (b.createdAtMs || 0))
+  const openByPerson = new Map<string, PairedLeaveCycle<T>>()
+  const cycles: PairedLeaveCycle<T>[] = []
+
+  for (const entry of ascending) {
+    const key = getPersonKey(entry) || entry.id
+    if (entry.recordType === 'application') {
+      const cycle: PairedLeaveCycle<T> = {
+        cycleId: entry.id,
+        personKey: key,
+        departure: entry,
+        latestAtMs: entry.createdAtMs || 0,
+        isReturned: false,
+      }
+      cycles.push(cycle)
+      openByPerson.set(key, cycle)
+    } else {
+      const open = openByPerson.get(key)
+      if (open && !open.returnEntry) {
+        open.returnEntry = entry
+        open.isReturned = true
+        open.latestAtMs = Math.max(open.latestAtMs, entry.createdAtMs || 0)
+        openByPerson.delete(key)
+      } else {
+        cycles.push({
+          cycleId: entry.id,
+          personKey: key,
+          returnEntry: entry,
+          latestAtMs: entry.createdAtMs || 0,
+          isReturned: true,
+        })
+      }
     }
   }
 
-  // Other Usthads: Thursday after classes (~4:00 PM) through Friday until Saturday first class (~8:00 AM)
-  const isExemptNow = (day === 4 && hour >= 16) || day === 5 || (day === 6 && hour < 8)
-  return {
-    isPrincipal: false,
-    isExemptNow,
-    shortBadge: isExemptNow ? 'Weekly Home Visit Window' : 'Register When Away',
-    scheduleNote:
-      'Leaving after Thursday classes and returning for Saturday 1st class does not require leave registration. Register leave here when away on other days/times.',
-  }
+  return cycles.sort((a, b) => b.latestAtMs - a.latestAtMs)
 }
 
 export function getLocalTodayIsoDate(nowInput?: Date): string {

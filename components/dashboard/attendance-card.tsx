@@ -40,17 +40,26 @@ export function AttendanceCard({ student }: { student: Student }) {
       setCustomNotices(loadCustomNotices())
       setLiveTick((t) => t + 1)
     }
+    const handleExternalFilter = (ev: Event) => {
+      const next = (ev as CustomEvent<{ filter?: 'all' | 'has-absent' | 'has-leave' }>).detail
+        ?.filter
+      if (next === 'all' || next === 'has-absent' || next === 'has-leave') {
+        setMonthFilterType(next)
+      }
+    }
     syncAll()
     window.addEventListener('ics-attendance-updated', syncAll)
     window.addEventListener('ics-period-attendance-updated', syncAll)
     window.addEventListener('ics-notices-updated', syncAll)
     window.addEventListener('ics-academy-config-updated', syncAll)
+    window.addEventListener('ics-student-attendance-filter', handleExternalFilter)
     window.addEventListener('storage', syncAll)
     return () => {
       window.removeEventListener('ics-attendance-updated', syncAll)
       window.removeEventListener('ics-period-attendance-updated', syncAll)
       window.removeEventListener('ics-notices-updated', syncAll)
       window.removeEventListener('ics-academy-config-updated', syncAll)
+      window.removeEventListener('ics-student-attendance-filter', handleExternalFilter)
       window.removeEventListener('storage', syncAll)
     }
   }, [])
@@ -199,30 +208,48 @@ export function AttendanceCard({ student }: { student: Student }) {
             </div>
           </div>
 
-          {metrics.map((metric) => (
-            <div key={metric.label}>
-              <div className="mb-1.5 flex items-center justify-between text-xs sm:text-sm">
-                <dt className="flex items-center gap-2 text-muted-foreground">
-                  <span className={`size-2 rounded-full ${metric.dot}`} aria-hidden="true" />
-                  {metric.label}
-                </dt>
-                <dd className="font-semibold tabular-nums text-foreground">
-                  {metric.value}{' '}
-                  <span className="font-normal text-muted-foreground">
-                    {metric.value === 1 ? 'day' : 'days'}
-                  </span>
-                </dd>
-              </div>
-              <div className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-                <div
-                  className={`h-full rounded-full transition-[width] duration-700 ease-out ${metric.bar}`}
-                  style={{
-                    width: `${totalWorkingDays > 0 ? (metric.value / totalWorkingDays) * 100 : 0}%`,
-                  }}
-                />
-              </div>
-            </div>
-          ))}
+          {metrics.map((metric) => {
+            const targetFilter: 'all' | 'has-absent' | 'has-leave' =
+              metric.label === 'Absent'
+                ? 'has-absent'
+                : metric.label === 'Leave'
+                  ? 'has-leave'
+                  : 'all'
+            return (
+              <button
+                key={metric.label}
+                type="button"
+                onClick={() => {
+                  setMonthFilterType(targetFilter)
+                  document
+                    .getElementById('student-attendance-breakdown')
+                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                }}
+                className="w-full rounded-xl px-1.5 py-1 text-left transition-colors hover:bg-muted/50 active:scale-[0.99]"
+              >
+                <div className="mb-1.5 flex items-center justify-between text-xs sm:text-sm">
+                  <dt className="flex items-center gap-2 text-muted-foreground">
+                    <span className={`size-2 rounded-full ${metric.dot}`} aria-hidden="true" />
+                    {metric.label}
+                  </dt>
+                  <dd className="font-semibold tabular-nums text-foreground">
+                    {metric.value}{' '}
+                    <span className="font-normal text-muted-foreground">
+                      {metric.value === 1 ? 'day' : 'days'}
+                    </span>
+                  </dd>
+                </div>
+                <div className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                  <div
+                    className={`h-full rounded-full transition-[width] duration-700 ease-out ${metric.bar}`}
+                    style={{
+                      width: `${totalWorkingDays > 0 ? (metric.value / totalWorkingDays) * 100 : 0}%`,
+                    }}
+                  />
+                </div>
+              </button>
+            )
+          })}
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
             <p>
@@ -241,7 +268,7 @@ export function AttendanceCard({ student }: { student: Student }) {
       </div>
 
       {/* Month-by-Month Breakdown Table for the Selected Year */}
-      <div className="mt-6 border-t border-border/40 pt-4">
+      <div id="student-attendance-breakdown" className="mt-6 border-t border-border/40 pt-4">
         <div className="mb-3 flex flex-col justify-between gap-2.5 sm:flex-row sm:items-center">
           <div>
             <h3 className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">

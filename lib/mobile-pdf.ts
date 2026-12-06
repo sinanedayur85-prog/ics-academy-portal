@@ -32,6 +32,7 @@ export interface ICSNativeBridgeInterface {
   ) => void;
   canUseFullScreenIntent?: () => boolean;
   openFullScreenIntentSettings?: () => void;
+  scheduleUsthadAlarms?: (scheduleJson: string) => void;
 }
 
 declare global {
@@ -90,6 +91,18 @@ export function syncNativeAndroidNotificationIdentity(identity: {
     );
   } catch {
     // Ignore on older APK builds without syncNotificationIdentity
+  }
+}
+
+export function syncNativeAndroidUsthadAlarms(payload: unknown): void {
+  if (typeof window === 'undefined') return;
+  if (!payload || typeof payload !== 'object') return;
+  try {
+    if (typeof window.ICSNativeBridge?.scheduleUsthadAlarms === 'function') {
+      window.ICSNativeBridge.scheduleUsthadAlarms(JSON.stringify(payload));
+    }
+  } catch {
+    // Ignore on older APK builds without native AlarmManager scheduler
   }
 }
 

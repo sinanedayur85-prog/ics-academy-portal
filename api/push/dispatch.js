@@ -18,7 +18,7 @@ function isValidActorId(raw) {
     typeof raw === 'string' &&
     raw.length >= 4 &&
     raw.length <= 64 &&
-    /^(st[d]?|student|usthad|principal)-[a-zA-Z0-9_-]+$/.test(raw.trim())
+    /^(st[d]?|student|usthad|principal|manager)-[a-zA-Z0-9_-]+$/.test(raw.trim())
   )
 }
 
@@ -219,6 +219,29 @@ function buildFcmTargetsForNotification(notif) {
     if (notif.actorId && notif.targetRecipientId === notif.actorId) return []
     const recipientTopic = sanitizeActorTopic(notif.targetRecipientId)
     return recipientTopic ? [{ topic: recipientTopic }] : []
+  }
+
+  // 1b. Private multi-recipient targeting (e.g., Usthad Leave -> Principal & Manager ONLY)
+  if (
+    notif.targetPrincipalAndManagerOnly ||
+    notif.category === 'usthad-leave-private' ||
+    (Array.isArray(notif.targetRecipientIds) && notif.targetRecipientIds.length > 0)
+  ) {
+    const rawIds =
+      Array.isArray(notif.targetRecipientIds) && notif.targetRecipientIds.length > 0
+        ? notif.targetRecipientIds
+        : ['principal-01', 'usthad-07', 'manager-naeem-saqafi']
+    const uniqueTopics = Array.from(
+      new Set(
+        rawIds
+          .filter((rid) => typeof rid === 'string' && rid.trim() && rid.trim() !== notif.actorId)
+          .map((rid) => sanitizeActorTopic(rid))
+          .filter(Boolean),
+      ),
+    )
+    return uniqueTopics.map((topic) =>
+      senderTopic ? { condition: excludeSender(`'${topic}' in topics`) } : { topic },
+    )
   }
 
   // 2. Personal student attendance / leave / direct student alert
@@ -521,6 +544,11 @@ export default async function handler(req, res) {
         type: safeType,
         senderId: payload.senderId,
         targetRecipientId: typeof n.targetRecipientId === 'string' ? n.targetRecipientId.trim() : '',
+        targetRecipientIds: Array.isArray(n.targetRecipientIds)
+          ? n.targetRecipientIds.filter((x) => typeof x === 'string' && x.trim())
+          : [],
+        targetPrincipalAndManagerOnly:
+          Boolean(n.targetPrincipalAndManagerOnly) || n.category === 'usthad-leave-private',
         targetStudentId: typeof n.targetStudentId === 'string' ? n.targetStudentId.trim() : '',
         targetStaffOnly: Boolean(n.targetStaffOnly),
         targetClass: typeof n.targetClass === 'string' ? n.targetClass.trim() : '',

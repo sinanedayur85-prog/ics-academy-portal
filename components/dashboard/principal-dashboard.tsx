@@ -2121,7 +2121,15 @@ export function PrincipalDashboard() {
               type="button"
               onClick={() => {
                 setPeopleSubTab('students')
+                setDirectoryClassFilter('ALL')
+                setDirectoryStatusFilter('all')
+                setStudentToolPanel(null)
                 setActiveTab('people')
+                window.setTimeout(() => {
+                  document
+                    .getElementById('principal-student-directory')
+                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                }, 80)
               }}
               className="min-w-0 rounded-2xl bg-muted/45 p-2.5 text-left transition-colors hover:bg-muted/70 active:scale-[0.98] sm:p-3"
             >
@@ -2139,8 +2147,16 @@ export function PrincipalDashboard() {
             <button
               type="button"
               onClick={() => {
-                setActiveTab('monitor')
-                setMonitorView('classes')
+                setPeopleSubTab('students')
+                setDirectoryClassFilter('ALL')
+                setDirectoryStatusFilter('academy')
+                setStudentToolPanel(null)
+                setActiveTab('people')
+                window.setTimeout(() => {
+                  document
+                    .getElementById('principal-student-directory')
+                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                }, 80)
               }}
               className="min-w-0 rounded-2xl bg-emerald-500/12 p-2.5 text-left transition-colors hover:bg-emerald-500/18 active:scale-[0.98] sm:p-3"
             >
@@ -2159,8 +2175,15 @@ export function PrincipalDashboard() {
               type="button"
               onClick={() => {
                 setPeopleSubTab('students')
-                setStudentToolPanel('leave')
+                setDirectoryClassFilter('ALL')
+                setDirectoryStatusFilter('leave')
+                setStudentToolPanel(null)
                 setActiveTab('people')
+                window.setTimeout(() => {
+                  document
+                    .getElementById('principal-student-directory')
+                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                }, 80)
               }}
               className="min-w-0 rounded-2xl bg-red-500/12 p-2.5 text-left transition-colors hover:bg-red-500/20 active:scale-[0.98] sm:p-3"
             >
@@ -2171,7 +2194,7 @@ export function PrincipalDashboard() {
                 {campusMetrics.onLeaveNow}
               </p>
               <p className="truncate text-[10px] text-muted-foreground">
-                Leave Log
+                Tap to Filter
               </p>
             </button>
 
@@ -4538,7 +4561,9 @@ export function PrincipalDashboard() {
                                 ? `Unlocks in ${targetReturnCooldown.remainingMinutes} min`
                                 : isPrincipalLeaveActionDuplicate
                                   ? 'Already Recorded ✓'
-                                  : 'Save Leave'}
+                                  : leaveActionType === 'return'
+                                    ? 'Confirm Student Return'
+                                    : 'Submit Leave Outpass'}
                             </Button>
                           </div>
                         </>
@@ -4645,11 +4670,6 @@ export function PrincipalDashboard() {
                                 <p className="break-words text-sm font-bold leading-snug text-foreground">
                                   {item.student.name}
                                 </p>
-                                {item.isOnLeave && (
-                                  <span className="shrink-0 rounded-full bg-red-600 px-2 py-0.5 text-[9px] font-bold text-white uppercase">
-                                    On Leave
-                                  </span>
-                                )}
                               </div>
                               <p className="mt-0.5 font-mono text-[11px] text-muted-foreground tabular-nums">
                                 {item.student.className} · {item.student.admissionNo}
@@ -4696,17 +4716,24 @@ export function PrincipalDashboard() {
                             </button>
                             <button
                               type="button"
-                              title="Leave / Attendance"
-                              aria-label={`Leave for ${item.student.name}`}
+                              title={item.isOnLeave ? 'Mark Returned (Select Date & Time)' : 'Grant Leave'}
+                              aria-label={`${item.isOnLeave ? 'Mark Returned' : 'Leave'} for ${item.student.name}`}
                               onClick={() => {
                                 setSelectedStudentId(item.student.id)
                                 setLeaveStudentId(item.student.id)
+                                setLeaveActionType(item.isOnLeave ? 'return' : 'application')
+                                resetPrincipalLeaveDateTimeToLive()
                                 setStudentToolPanel('leave')
+                                window.setTimeout(() => {
+                                  document
+                                    .getElementById('principal-leave-control')
+                                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                                }, 80)
                               }}
                               className="flex h-8 items-center gap-1 rounded-xl bg-card px-2.5 text-[11px] font-semibold text-foreground active:scale-95"
                             >
                               <ClipboardCheck className="size-3.5" aria-hidden="true" />
-                              Leave
+                              {item.isOnLeave ? 'Return' : 'Leave'}
                             </button>
                             <button
                               type="button"

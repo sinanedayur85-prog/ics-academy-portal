@@ -85,11 +85,14 @@ export function CampusNotificationBar({
       syncNativeAndroidNotificationIdentity({
         actorId: resolvedActorId,
         actorName: currentSession.actorName || '',
-        role: currentSession.isPrincipal
-          ? 'principal'
-          : currentSession.isStaff
-            ? 'usthad'
-            : 'student',
+        role:
+          currentSession.role === 'institution' || resolvedActorId.startsWith('manager-')
+            ? 'manager'
+            : currentSession.isPrincipal
+              ? 'principal'
+              : currentSession.isStaff
+                ? 'usthad'
+                : 'student',
         className: classNameFilter || currentSession.className || '',
         assignedClasses: currentSession.assignedClasses || [],
       })

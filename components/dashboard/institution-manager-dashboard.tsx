@@ -29,32 +29,45 @@ import {
   ALL_ACADEMY_CLASS_NAMES,
   CLASS_LEADERS,
   CLASS_USTHADS,
+  LEAVE_RECORDS_UPDATED_EVENT,
   OFFICIAL_CLASS_USTHADS,
   SHAIKHUNA_HAMZA_USTHAD,
+  USTHAD_LEAVE_RECORDS_UPDATED_EVENT,
   ensureGovernanceRtdbSync,
+  ensureStudentLeavesRtdbSync,
+  ensureUsthadLeavesRtdbSync,
   getActiveSemester,
   getActiveStaffSecretaryUsthad,
   getActiveStaffSecretaryUsthadId,
+  getActiveSwadrUsthad,
+  getActiveSwadrUsthadId,
   getCanonicalUsthadId,
   getClassLeadersForClass,
   getClassSemesterTimetableByClassName,
   getEffectiveStudentAttendance,
   isHsMergedSchoolClass,
   isNonTeachingTimetableSlot,
+  loadActiveOnLeaveStudentsForClass,
+  loadActiveOnLeaveUsthads,
+  loadAllUsthadLeaveRecordsLocal,
   loadAttendanceOverrides,
   loadCustomNotices,
   loadPeriodAttendanceSubmissions,
   normalizeArabicTimetableText,
   normalizeClassName,
   notices as defaultNotices,
+  pairLeaveAndReturnCycles,
   pullCampusStateFromServer,
   sanitizeTimetableTeacher,
   setPrincipalByManager,
   setStaffSecretaryByManager,
+  setSwadrByManager,
   students,
+  type ActiveUsthadLeaveInfo,
   type AttendanceOverrideMap,
   type Notice,
   type PeriodAttendanceSubmission,
+  type UsthadLeaveEntry,
 } from '@/components/dashboard/data'
 import { Panel } from '@/components/dashboard/panel'
 import { StaffSecretaryPanel } from '@/components/dashboard/staff-secretary-panel'
@@ -95,6 +108,10 @@ export function InstitutionManagerDashboard() {
   const [selectedTtClass, setSelectedTtClass] = useState<string>('BS 5')
   const [studentQuery, setStudentQuery] = useState<string>('')
   const [directoryClassFilter, setDirectoryClassFilter] = useState<string>('ALL')
+  const [directoryStatusFilter, setDirectoryStatusFilter] = useState<'all' | 'academy' | 'leave'>('all')
+  const [activeOnLeaveUsthads, setActiveOnLeaveUsthads] = useState<Record<string, ActiveUsthadLeaveInfo>>({})
+  const [usthadLeaveLog, setUsthadLeaveLog] = useState<UsthadLeaveEntry[]>([])
+  const [leaveTick, setLeaveTick] = useState(0)
   const [pdfBusy, setPdfBusy] = useState<string | null>(null)
   const [govToast, setGovToast] = useState<string | null>(null)
   const scrollAreaRef = useRef<HTMLDivElement>(null)
@@ -103,18 +120,27 @@ export function InstitutionManagerDashboard() {
   const [selectedPrincipalId, setSelectedPrincipalId] = useState<string>(() =>
     getCanonicalUsthadId(ACADEMY_PRINCIPAL.usthadId || 'usthad-07'),
   )
+  const [selectedSwadrId, setSelectedSwadrId] = useState<string>(() =>
+    getActiveSwadrUsthadId(),
+  )
   const [selectedSecretaryId, setSelectedSecretaryId] = useState<string>(() =>
     getActiveStaffSecretaryUsthadId(),
   )
 
   useEffect(() => {
     ensureGovernanceRtdbSync()
+    ensureStudentLeavesRtdbSync()
+    ensureUsthadLeavesRtdbSync()
     function syncAll() {
       setOverrides(loadAttendanceOverrides())
       setCustomNotices(loadCustomNotices())
       setPeriodSubs(loadPeriodAttendanceSubmissions())
       setSelectedPrincipalId(getCanonicalUsthadId(ACADEMY_PRINCIPAL.usthadId || 'usthad-07'))
+      setSelectedSwadrId(getActiveSwadrUsthadId())
       setSelectedSecretaryId(getActiveStaffSecretaryUsthadId())
+      setActiveOnLeaveUsthads(loadActiveOnLeaveUsthads())
+      setUsthadLeaveLog(loadAllUsthadLeaveRecordsLocal())
+      setLeaveTick((t) => t + 1)
       setConfigTick((t) => t + 1)
     }
     syncAll()
@@ -124,17 +150,22 @@ export function InstitutionManagerDashboard() {
     window.addEventListener('ics-attendance-updated', syncAll)
     window.addEventListener('ics-period-attendance-updated', syncAll)
     window.addEventListener('ics-notices-updated', syncAll)
+    window.addEventListener(LEAVE_RECORDS_UPDATED_EVENT, syncAll)
+    window.addEventListener(USTHAD_LEAVE_RECORDS_UPDATED_EVENT, syncAll)
     window.addEventListener('storage', syncAll)
     return () => {
       window.removeEventListener('ics-academy-config-updated', syncAll)
       window.removeEventListener('ics-attendance-updated', syncAll)
       window.removeEventListener('ics-period-attendance-updated', syncAll)
       window.removeEventListener('ics-notices-updated', syncAll)
+      window.removeEventListener(LEAVE_RECORDS_UPDATED_EVENT, syncAll)
+      window.removeEventListener(USTHAD_LEAVE_RECORDS_UPDATED_EVENT, syncAll)
       window.removeEventListener('storage', syncAll)
     }
   }, [])
 
   const activeSemester = getActiveSemester()
+  const activeSwadr = getActiveSwadrUsthad()
   const activeSecretary = getActiveStaffSecretaryUsthad()
 
   const allNotices = useMemo(() => {
@@ -143,6 +174,18 @@ export function InstitutionManagerDashboard() {
     for (const n of customNotices) byId.set(n.id, n)
     return Array.from(byId.values())
   }, [customNotices])
+
+  const studentOnLeaveMap = useMemo(() => {
+    void leaveTick
+    const combined: Record<string, { reason: string; sinceDate: string; sinceTime: string }> = {}
+    for (const cls of ALL_ACADEMY_CLASS_NAMES) {
+      const clsMap = loadActiveOnLeaveStudentsForClass(cls, selectedDate)
+      for (const [sid, info] of Object.entries(clsMap)) {
+        combined[sid] = info
+      }
+    }
+    return combined
+  }, [leaveTick, selectedDate, allNotices])
 
   const classOverviewRows = useMemo(() => {
     return ALL_ACADEMY_CLASS_NAMES.map((className) => {
@@ -160,19 +203,8 @@ export function InstitutionManagerDashboard() {
         const tracked = eff.attendance.present + eff.attendance.absent + eff.attendance.leave
         const pct = tracked > 0 ? Math.round((eff.attendance.present / tracked) * 100) : 100
         totalPct += pct
-        const leaveKey = `ics_leave_records_v2_${st.id.replace(/[^a-zA-Z0-9_-]/g, '')}`
-        if (typeof window !== 'undefined') {
-          try {
-            const raw = window.localStorage.getItem(leaveKey)
-            if (raw) {
-              const parsed = JSON.parse(raw) as Array<{ status?: string }>
-              if (Array.isArray(parsed) && parsed.some((e) => e.status === 'Out')) {
-                onLeave += 1
-              }
-            }
-          } catch {
-            // Ignore
-          }
+        if (studentOnLeaveMap[st.id]) {
+          onLeave += 1
         }
       }
       const avgAttendance =
@@ -204,11 +236,20 @@ export function InstitutionManagerDashboard() {
         notHeldToday,
       }
     })
-  }, [activeSemester, overrides, allNotices, periodSubs, selectedDate])
+  }, [activeSemester, overrides, allNotices, periodSubs, selectedDate, studentOnLeaveMap])
 
   const totalOnLeave = classOverviewRows.reduce((s, r) => s + r.onLeave, 0)
+  const totalInCampus = Math.max(0, students.length - totalOnLeave)
   const totalConductedToday = classOverviewRows.reduce((s, r) => s + r.conductedToday, 0)
   const totalTeachingToday = classOverviewRows.reduce((s, r) => s + r.teachingPeriods, 0)
+  const activeOnLeaveUsthadsList = useMemo(
+    () => Object.values(activeOnLeaveUsthads),
+    [activeOnLeaveUsthads],
+  )
+  const pairedUsthadLeaveLog = useMemo(
+    () => pairLeaveAndReturnCycles(usthadLeaveLog, (e) => getCanonicalUsthadId(e.usthadId)),
+    [usthadLeaveLog],
+  )
 
   const filteredStudents = useMemo(() => {
     const q = studentQuery.trim().toLowerCase()
@@ -219,6 +260,9 @@ export function InstitutionManagerDashboard() {
       ) {
         return false
       }
+      const isLeave = Boolean(studentOnLeaveMap[st.id])
+      if (directoryStatusFilter === 'leave' && !isLeave) return false
+      if (directoryStatusFilter === 'academy' && isLeave) return false
       if (!q) return true
       return (
         st.name.toLowerCase().includes(q) ||
@@ -226,7 +270,7 @@ export function InstitutionManagerDashboard() {
         st.className.toLowerCase().includes(q)
       )
     })
-  }, [studentQuery, directoryClassFilter])
+  }, [studentQuery, directoryClassFilter, directoryStatusFilter, studentOnLeaveMap])
 
   function handleSavePrincipalChange() {
     const updated = setPrincipalByManager(selectedPrincipalId)
@@ -237,15 +281,40 @@ export function InstitutionManagerDashboard() {
     }
   }
 
+  function handleSaveSwadrChange() {
+    const updated = setSwadrByManager(selectedSwadrId)
+    setConfigTick((t) => t + 1)
+    setGovToast(
+      updated
+        ? `Swadr appointed: ${updated.name} (${updated.staffId}). All-Class Student Leave & Return Registration authority is now active on their dashboard.`
+        : 'Swadr assignment cleared.',
+    )
+    setTimeout(() => setGovToast(null), 5000)
+  }
+
   function handleSaveStaffSecretaryChange() {
     const updated = setStaffSecretaryByManager(selectedSecretaryId)
     setConfigTick((t) => t + 1)
     setGovToast(
       updated
-        ? `Staff Secretary appointed: ${updated.name} (${updated.staffId}). All-Class Jamiathul Hind Syllabus & Staff Meeting Attendance are now enabled on their Usthad dashboard.`
+        ? `Staff Secretary appointed: ${updated.name} (${updated.staffId}). All-Class Student Leave Registration, Jamiathul Hind Syllabus & Staff Meeting Attendance are now enabled on their Usthad dashboard.`
         : 'Staff Secretary assignment cleared.',
     )
     setTimeout(() => setGovToast(null), 5000)
+  }
+
+  function jumpToSection(tab: InstitutionTab, sectionId?: string) {
+    setActiveTab(tab)
+    if (sectionId) {
+      window.setTimeout(() => {
+        const el = document.getElementById(sectionId)
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        }
+      }, 90)
+    } else {
+      handleSelectTab(tab)
+    }
   }
 
   async function handleMasterTimetablePdf(mode: 'download' | 'print') {
@@ -468,67 +537,123 @@ export function InstitutionManagerDashboard() {
             </div>
           </div>
 
-          {/* 4-Column Executive KPI Strip */}
+          {/* Executive KPI Strip (All Cards Clickable -> Filtered Lists) */}
           <div
             className={cn(
-              'grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4',
+              'grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-6',
               activeTab !== 'governance' && activeTab !== 'overview' && 'hidden lg:grid',
             )}
           >
-            <div className="min-w-0 rounded-2xl bg-card p-3.5 sm:p-4">
+            <button
+              type="button"
+              onClick={() => jumpToSection('governance', 'manager-principal-appointment')}
+              className="min-w-0 rounded-2xl bg-card p-3.5 text-left transition-all hover:bg-card/80 hover:ring-1 hover:ring-[#0095F6]/40 active:scale-[0.98] sm:p-4"
+            >
               <p className="text-[11px] font-medium text-muted-foreground sm:text-xs">
-                Active Principal
+                Principal
               </p>
-              <p className="mt-1 truncate font-display text-sm font-bold text-foreground sm:text-lg">
+              <p className="mt-1 truncate font-display text-sm font-bold text-foreground sm:text-base">
                 {ACADEMY_PRINCIPAL.name}
               </p>
-              <p className="mt-0.5 truncate font-mono text-[10.5px] font-semibold text-[#0077CC] dark:text-[#0095F6] sm:text-[11px]">
-                {ACADEMY_PRINCIPAL.usthadStaffId} · {ACADEMY_PRINCIPAL.assignedClassesLabel}
+              <p className="mt-0.5 truncate font-mono text-[10.5px] font-semibold text-[#0077CC] dark:text-[#0095F6]">
+                {ACADEMY_PRINCIPAL.usthadStaffId} · Tap to edit
               </p>
-            </div>
+            </button>
 
-            <div className="min-w-0 rounded-2xl bg-card p-3.5 sm:p-4">
+            <button
+              type="button"
+              onClick={() => jumpToSection('governance', 'manager-swadr-appointment')}
+              className="min-w-0 rounded-2xl bg-card p-3.5 text-left transition-all hover:bg-card/80 hover:ring-1 hover:ring-amber-500/40 active:scale-[0.98] sm:p-4"
+            >
+              <p className="text-[11px] font-medium text-muted-foreground sm:text-xs">
+                Swadr
+              </p>
+              <p className="mt-1 truncate font-display text-sm font-bold text-foreground sm:text-base">
+                {activeSwadr ? activeSwadr.name : 'Not Appointed'}
+              </p>
+              <p className="mt-0.5 truncate font-mono text-[10.5px] font-semibold text-amber-600 dark:text-amber-400">
+                {activeSwadr ? `${activeSwadr.staffId} · Leave Auth` : 'Select in Lead tab'}
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => jumpToSection('governance', 'manager-staff-secretary-appointment')}
+              className="min-w-0 rounded-2xl bg-card p-3.5 text-left transition-all hover:bg-card/80 hover:ring-1 hover:ring-emerald-500/40 active:scale-[0.98] sm:p-4"
+            >
               <p className="text-[11px] font-medium text-muted-foreground sm:text-xs">
                 Staff Secretary
               </p>
-              <p className="mt-1 truncate font-display text-sm font-bold text-foreground sm:text-lg">
+              <p className="mt-1 truncate font-display text-sm font-bold text-foreground sm:text-base">
                 {activeSecretary ? activeSecretary.name : 'Not Appointed'}
               </p>
-              <p className="mt-0.5 truncate font-mono text-[10.5px] font-semibold text-emerald-600 dark:text-emerald-400 sm:text-[11px]">
-                {activeSecretary ? `${activeSecretary.staffId} · Syllabus` : 'Select in Lead tab'}
+              <p className="mt-0.5 truncate font-mono text-[10.5px] font-semibold text-emerald-600 dark:text-emerald-400">
+                {activeSecretary ? `${activeSecretary.staffId} · Leave & Syllabus` : 'Select in Lead tab'}
               </p>
-            </div>
+            </button>
 
-            <div className="min-w-0 rounded-2xl bg-card p-3.5 sm:p-4">
+            <button
+              type="button"
+              onClick={() => {
+                setDirectoryClassFilter('ALL')
+                setDirectoryStatusFilter('academy')
+                jumpToSection('directory', 'manager-students-directory')
+              }}
+              className="min-w-0 rounded-2xl bg-card p-3.5 text-left transition-all hover:bg-card/80 hover:ring-1 hover:ring-emerald-500/40 active:scale-[0.98] sm:p-4"
+            >
               <p className="text-[11px] font-medium text-muted-foreground sm:text-xs">
-                Total Students
+                In Campus
               </p>
-              <p className="mt-1 font-display text-xl font-bold tabular-nums text-foreground sm:text-2xl">
-                {students.length}
+              <p className="mt-1 font-display text-xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400 sm:text-2xl">
+                {totalInCampus}
               </p>
-              <p className="mt-0.5 truncate text-[10.5px] text-muted-foreground sm:text-[11px]">
-                11 Classes · {totalOnLeave} On Leave
+              <p className="mt-0.5 truncate text-[10.5px] text-muted-foreground">
+                of {students.length} Students
               </p>
-            </div>
+            </button>
 
-            <div className="min-w-0 rounded-2xl bg-card p-3.5 sm:p-4">
+            <button
+              type="button"
+              onClick={() => {
+                setDirectoryClassFilter('ALL')
+                setDirectoryStatusFilter('leave')
+                jumpToSection('directory', 'manager-students-directory')
+              }}
+              className="min-w-0 rounded-2xl bg-card p-3.5 text-left transition-all hover:bg-card/80 hover:ring-1 hover:ring-red-500/40 active:scale-[0.98] sm:p-4"
+            >
               <p className="text-[11px] font-medium text-muted-foreground sm:text-xs">
-                Today’s Periods
+                Students On Leave
+              </p>
+              <p className="mt-1 font-display text-xl font-bold tabular-nums text-red-500 sm:text-2xl">
+                {totalOnLeave}
+              </p>
+              <p className="mt-0.5 truncate text-[10.5px] text-muted-foreground">
+                Tap to view list
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => jumpToSection('overview', 'manager-staff-leave-log')}
+              className="min-w-0 rounded-2xl bg-card p-3.5 text-left transition-all hover:bg-card/80 hover:ring-1 hover:ring-[#0095F6]/40 active:scale-[0.98] sm:p-4"
+            >
+              <p className="text-[11px] font-medium text-muted-foreground sm:text-xs">
+                Staff On Leave
               </p>
               <p className="mt-1 font-display text-xl font-bold tabular-nums text-[#0077CC] dark:text-[#0095F6] sm:text-2xl">
-                {totalConductedToday} / {totalTeachingToday}
+                {activeOnLeaveUsthadsList.length}
               </p>
-              <p className="mt-0.5 truncate text-[10.5px] text-muted-foreground sm:text-[11px]">
-                Sem {activeSemester} · {selectedDate}
+              <p className="mt-0.5 truncate text-[10.5px] text-muted-foreground">
+                {totalConductedToday}/{totalTeachingToday} Periods · Sem {activeSemester}
               </p>
-            </div>
+            </button>
           </div>
 
-        {/* TAB 1: GOVERNANCE — ONLY EDITABLE SECTION (PRINCIPAL & STAFF SECRETARY) */}
+        {/* TAB 1: GOVERNANCE — PRINCIPAL, SWADR & STAFF SECRETARY */}
         {activeTab === 'governance' && (
-          <div className="grid gap-6 lg:grid-cols-2">
+          <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
             {govToast && (
-              <div className="flex items-center justify-between gap-2 rounded-2xl bg-emerald-500/15 px-4 py-3 text-xs font-semibold text-emerald-700 dark:text-emerald-300 lg:col-span-2">
+              <div className="flex items-center justify-between gap-2 rounded-2xl bg-emerald-500/15 px-4 py-3 text-xs font-semibold text-emerald-700 dark:text-emerald-300 md:col-span-2 xl:col-span-3">
                 <span className="inline-flex items-center gap-2">
                   <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
                   {govToast}
@@ -548,7 +673,7 @@ export function InstitutionManagerDashboard() {
             >
               <div className="space-y-4">
                 <p className="text-xs leading-relaxed text-muted-foreground">
-                  Select which Usthad serves as the Principal of ICS Academy &amp; Da’wa College Manhappatta. Changing the Principal immediately updates Principal Portal access, official badges, and PDF signatories across all devices.
+                  Select which Usthad serves as the Principal of ICS Academy &amp; Da’wa College Manhappatta. The Principal holds full Principal Portal access, institution-wide student leave/return registration authority, and private Usthad leave oversight.
                 </p>
 
                 <div className="rounded-2xl bg-[#0095F6]/10 p-4">
@@ -595,6 +720,63 @@ export function InstitutionManagerDashboard() {
               </div>
             </Panel>
 
+            {/* Appoint / Change Swadr */}
+            <Panel
+              id="manager-swadr-appointment"
+              eyebrow="Manager Authority"
+              title="Appoint / Change Swadr"
+              icon={ShieldCheck}
+            >
+              <div className="space-y-4">
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  Appoint the Usthad serving as Swadr. Together with the Principal and Staff Secretary, only these 3 Manager-appointed leaders are authorized to register student leave, mark campus returns, and approve student leave permissions across all 11 classes.
+                </p>
+
+                <div className="rounded-2xl bg-amber-500/10 p-4">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">
+                    Current Swadr
+                  </p>
+                  <p className="mt-1 font-display text-lg font-bold text-foreground">
+                    {activeSwadr ? activeSwadr.name : 'Not Assigned Yet'}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {activeSwadr
+                      ? `Staff ID: ${activeSwadr.staffId} · All-Class Student Leave & Return Authority`
+                      : 'Choose any Usthad below to appoint as Swadr.'}
+                  </p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="mgr-select-swadr" className="text-xs font-semibold">
+                    Select Usthad for Swadr Position
+                  </Label>
+                  <ThemeSelect
+                    id="mgr-select-swadr"
+                    value={selectedSwadrId}
+                    onChange={(e) => setSelectedSwadrId(e.target.value)}
+                    className="h-11 w-full rounded-2xl bg-muted/60 px-3.5 text-xs font-semibold text-foreground outline-none"
+                  >
+                    <option value="">— No Swadr Assigned —</option>
+                    {OFFICIAL_CLASS_USTHADS.map((u) => (
+                      <option key={u.id} value={getCanonicalUsthadId(u.id)}>
+                        {u.name} ({u.staffId}) — {u.fullClassLabel}
+                      </option>
+                    ))}
+                  </ThemeSelect>
+                </div>
+
+                <Button
+                  type="button"
+                  onClick={handleSaveSwadrChange}
+                  disabled={selectedSwadrId === getActiveSwadrUsthadId()}
+                  className="h-11 w-full rounded-full bg-amber-600 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-50"
+                >
+                  <ShieldCheck className="mr-1.5 size-4" aria-hidden="true" />
+                  Confirm Swadr Appointment
+                </Button>
+              </div>
+            </Panel>
+
             {/* Appoint / Change Staff Secretary */}
             <Panel
               id="manager-staff-secretary-appointment"
@@ -604,7 +786,7 @@ export function InstitutionManagerDashboard() {
             >
               <div className="space-y-4">
                 <p className="text-xs leading-relaxed text-muted-foreground">
-                  The Usthad appointed as Staff Secretary receives dedicated authority on their Usthad Dashboard to edit Jamiathul Hind monthly syllabus pages across all 11 classes, generate A4 staff meeting discussion PDFs, and mark faculty attendance during staff meetings.
+                  The Usthad appointed as Staff Secretary receives all-class student leave/return registration authority, Jamiathul Hind monthly syllabus editing across all 11 classes, A4 staff meeting PDFs, and faculty meeting attendance.
                 </p>
 
                 <div className="rounded-2xl bg-emerald-500/10 p-4">
@@ -616,7 +798,7 @@ export function InstitutionManagerDashboard() {
                   </p>
                   <p className="text-xs text-muted-foreground">
                     {activeSecretary
-                      ? `Staff ID: ${activeSecretary.staffId} · Full Jamiathul Hind Syllabus & Staff Meeting Control`
+                      ? `Staff ID: ${activeSecretary.staffId} · Student Leave Authority, Syllabus & Meetings`
                       : 'Choose any Usthad below to activate Staff Secretary tools.'}
                   </p>
                 </div>
@@ -654,8 +836,9 @@ export function InstitutionManagerDashboard() {
           </div>
         )}
 
-        {/* TAB 2: ALL 11 CLASSES LIVE OVERVIEW (READ-ONLY) */}
+        {/* TAB 2: ALL 11 CLASSES LIVE OVERVIEW + PRIVATE STAFF LEAVE LOG (READ-ONLY) */}
         {activeTab === 'overview' && (
+          <div className="space-y-6">
           <Panel
             id="manager-live-overview"
             eyebrow="Read-Only Campus Monitor"
@@ -699,17 +882,33 @@ export function InstitutionManagerDashboard() {
                     </p>
                   )}
                   <div className="mt-2.5 grid grid-cols-3 gap-2 border-t border-border/40 pt-2.5 text-center text-[11px] tabular-nums">
-                    <div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDirectoryClassFilter(row.className)
+                        setDirectoryStatusFilter('all')
+                        jumpToSection('directory', 'manager-students-directory')
+                      }}
+                      className="rounded-xl py-1 hover:bg-muted/60"
+                    >
                       <p className="text-muted-foreground">Students</p>
                       <p className="font-mono text-xs font-bold text-foreground">
                         {row.studentCount}
                       </p>
-                    </div>
-                    <div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDirectoryClassFilter(row.className)
+                        setDirectoryStatusFilter('leave')
+                        jumpToSection('directory', 'manager-students-directory')
+                      }}
+                      className="rounded-xl py-1 hover:bg-muted/60"
+                    >
                       <p className="text-muted-foreground">On Leave</p>
                       <p className="font-mono text-xs font-bold text-red-500">{row.onLeave}</p>
-                    </div>
-                    <div>
+                    </button>
+                    <div className="py-1">
                       <p className="text-muted-foreground">Periods</p>
                       <p className="font-mono text-xs font-bold text-foreground">
                         {row.conductedToday}/{row.teachingPeriods}
@@ -747,10 +946,30 @@ export function InstitutionManagerDashboard() {
                         {row.leaders.map((l) => l.studentName).join(' · ') || '—'}
                       </td>
                       <td className="px-3.5 py-3 text-center font-mono font-bold text-foreground">
-                        {row.studentCount}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDirectoryClassFilter(row.className)
+                            setDirectoryStatusFilter('all')
+                            jumpToSection('directory', 'manager-students-directory')
+                          }}
+                          className="rounded-lg px-2 py-0.5 hover:bg-muted"
+                        >
+                          {row.studentCount}
+                        </button>
                       </td>
                       <td className="px-3.5 py-3 text-center font-mono font-bold text-red-500">
-                        {row.onLeave}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDirectoryClassFilter(row.className)
+                            setDirectoryStatusFilter('leave')
+                            jumpToSection('directory', 'manager-students-directory')
+                          }}
+                          className="rounded-lg px-2 py-0.5 hover:bg-red-500/10"
+                        >
+                          {row.onLeave}
+                        </button>
                       </td>
                       <td className="px-3.5 py-3 text-center font-mono font-bold text-emerald-600 dark:text-emerald-400">
                         {row.avgAttendance}%
@@ -771,6 +990,113 @@ export function InstitutionManagerDashboard() {
               </table>
             </div>
           </Panel>
+
+          {/* Private Principal & Institution Manager Staff Leave & Return Log */}
+          <Panel
+            id="manager-staff-leave-log"
+            eyebrow="Confidential · Principal & Manager Only"
+            title={`Staff Leave & Return Log (${pairedUsthadLeaveLog.length})`}
+            icon={ClipboardList}
+          >
+            {activeOnLeaveUsthadsList.length > 0 && (
+              <div className="mb-4 space-y-2">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-red-600 dark:text-red-400">
+                  Usthads Currently On Leave ({activeOnLeaveUsthadsList.length})
+                </p>
+                <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                  {activeOnLeaveUsthadsList.map((info) => (
+                    <div
+                      key={`mgr_active_usthad_${info.usthadId}`}
+                      className="rounded-2xl border border-red-500/25 bg-red-500/8 p-3.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="truncate text-xs font-bold text-foreground">
+                          {info.usthadName}
+                        </p>
+                        <span className="shrink-0 rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                          On Leave
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11px] text-muted-foreground">
+                        {info.staffId} · {info.reason}
+                      </p>
+                      <p className="mt-0.5 font-mono text-[10.5px] text-muted-foreground">
+                        Departed {info.sinceDate} {info.sinceTime ? `at ${info.sinceTime}` : ''}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {pairedUsthadLeaveLog.length === 0 ? (
+              <p className="rounded-2xl bg-muted/40 p-4 text-center text-xs text-muted-foreground">
+                No Usthad leave records registered yet.
+              </p>
+            ) : (
+              <div className="flex max-h-80 flex-col gap-2.5 overflow-y-auto pr-1">
+                {pairedUsthadLeaveLog.map((cycle) => {
+                  const primary = cycle.departure ?? cycle.returnEntry
+                  if (!primary) return null
+                  return (
+                    <div
+                      key={`mgr_ul_${cycle.cycleId}`}
+                      className="rounded-2xl bg-muted/45 p-3.5 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-bold text-foreground">{primary.usthadName}</span>
+                          <span className="font-mono text-[11px] text-muted-foreground">
+                            ({primary.staffId})
+                          </span>
+                        </div>
+                        <span
+                          className={cn(
+                            'rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase',
+                            cycle.isReturned
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                              : 'bg-red-500/15 text-red-600 dark:text-red-400',
+                          )}
+                        >
+                          {cycle.isReturned ? 'Returned' : 'On Leave'}
+                        </span>
+                      </div>
+                      <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
+                        {cycle.departure && (
+                          <div className="rounded-xl bg-background/70 px-3 py-2">
+                            <p className="text-[10px] font-bold uppercase text-red-600 dark:text-red-400">
+                              Leave Departure
+                            </p>
+                            <p className="mt-0.5 font-mono text-[11px] font-semibold text-foreground">
+                              {cycle.departure.dateString} · {cycle.departure.timeString}
+                            </p>
+                            <p className="mt-0.5 text-[11px] text-muted-foreground">
+                              {cycle.departure.reason}
+                              {cycle.departure.details ? ` — ${cycle.departure.details}` : ''}
+                            </p>
+                          </div>
+                        )}
+                        {cycle.returnEntry && (
+                          <div className="rounded-xl bg-background/70 px-3 py-2">
+                            <p className="text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-400">
+                              Campus Return
+                            </p>
+                            <p className="mt-0.5 font-mono text-[11px] font-semibold text-foreground">
+                              {cycle.returnEntry.dateString} · {cycle.returnEntry.timeString}
+                            </p>
+                            <p className="mt-0.5 text-[11px] text-muted-foreground">
+                              {cycle.returnEntry.details || 'Returned to Academy Campus'}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </Panel>
+          </div>
         )}
 
         {/* TAB 3: ARABIC TIMETABLES (READ-ONLY) */}
@@ -931,7 +1257,10 @@ export function InstitutionManagerDashboard() {
 
               <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
                 {OFFICIAL_CLASS_USTHADS.map((u) => {
-                  const isSec = getCanonicalUsthadId(u.id) === getActiveStaffSecretaryUsthadId()
+                  const cid = getCanonicalUsthadId(u.id)
+                  const isSec = cid === getActiveStaffSecretaryUsthadId()
+                  const isSwd = cid === getActiveSwadrUsthadId()
+                  const isStaffOnLeave = Boolean(activeOnLeaveUsthads[cid])
                   return (
                     <div
                       key={u.id}
@@ -952,9 +1281,19 @@ export function InstitutionManagerDashboard() {
                               Principal
                             </span>
                           )}
+                          {isSwd && (
+                            <span className="rounded-full bg-amber-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                              Swadr
+                            </span>
+                          )}
                           {isSec && (
                             <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white">
                               Staff Secretary
+                            </span>
+                          )}
+                          {isStaffOnLeave && (
+                            <span className="rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                              On Leave
                             </span>
                           )}
                         </div>
@@ -985,18 +1324,31 @@ export function InstitutionManagerDashboard() {
                     className="h-10 w-full rounded-full pl-9 text-xs"
                   />
                 </div>
-                <ThemeSelect
-                  value={directoryClassFilter}
-                  onChange={(e) => setDirectoryClassFilter(e.target.value)}
-                  className="h-10 w-full rounded-full bg-muted/60 px-4 text-xs font-semibold text-foreground outline-none sm:w-auto"
-                >
-                  <option value="ALL">All 11 Classes ({students.length})</option>
-                  {ALL_ACADEMY_CLASS_NAMES.map((cls) => (
-                    <option key={cls} value={cls}>
-                      Class {cls}
-                    </option>
-                  ))}
-                </ThemeSelect>
+                <div className="flex flex-wrap items-center gap-2">
+                  <ThemeSelect
+                    value={directoryClassFilter}
+                    onChange={(e) => setDirectoryClassFilter(e.target.value)}
+                    className="h-10 w-full rounded-full bg-muted/60 px-4 text-xs font-semibold text-foreground outline-none sm:w-auto"
+                  >
+                    <option value="ALL">All 11 Classes ({students.length})</option>
+                    {ALL_ACADEMY_CLASS_NAMES.map((cls) => (
+                      <option key={cls} value={cls}>
+                        Class {cls}
+                      </option>
+                    ))}
+                  </ThemeSelect>
+                  <ThemeSelect
+                    value={directoryStatusFilter}
+                    onChange={(e) =>
+                      setDirectoryStatusFilter(e.target.value as 'all' | 'academy' | 'leave')
+                    }
+                    className="h-10 w-full rounded-full bg-muted/60 px-4 text-xs font-semibold text-foreground outline-none sm:w-auto"
+                  >
+                    <option value="all">All Status ({students.length})</option>
+                    <option value="academy">In Campus ({totalInCampus})</option>
+                    <option value="leave">On Leave ({totalOnLeave})</option>
+                  </ThemeSelect>
+                </div>
               </div>
 
               {/* Mobile Student Cards */}
@@ -1008,6 +1360,7 @@ export function InstitutionManagerDashboard() {
                   const rate =
                     total > 0 ? Math.round((eff.attendance.present / total) * 100) : 100
                   const leader = CLASS_LEADERS.find((l) => l.studentId === st.id)
+                  const leaveInfo = studentOnLeaveMap[st.id]
                   return (
                     <div
                       key={`mob_st_${st.id}`}
@@ -1019,10 +1372,21 @@ export function InstitutionManagerDashboard() {
                           {st.admissionNo} · {st.className}
                           {leader ? ` · ${leader.roleTitle}` : ''}
                         </p>
+                        {leaveInfo ? (
+                          <p className="mt-0.5 truncate text-[10.5px] text-muted-foreground">
+                            {leaveInfo.reason}
+                          </p>
+                        ) : null}
                       </div>
-                      <span className="shrink-0 font-mono text-xs font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
-                        {rate}%
-                      </span>
+                      {leaveInfo ? (
+                        <span className="shrink-0 rounded-full bg-red-600 px-2.5 py-0.5 text-[10.5px] font-bold text-white">
+                          On Leave
+                        </span>
+                      ) : (
+                        <span className="shrink-0 font-mono text-xs font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+                          {rate}%
+                        </span>
+                      )}
                     </div>
                   )
                 })}
@@ -1036,7 +1400,7 @@ export function InstitutionManagerDashboard() {
                       <th className="px-3.5 py-2.5">Admission No</th>
                       <th className="px-3.5 py-2.5">Student Name</th>
                       <th className="px-3.5 py-2.5">Class</th>
-                      <th className="px-3.5 py-2.5">Role</th>
+                      <th className="px-3.5 py-2.5">Status / Role</th>
                       <th className="px-3.5 py-2.5 text-right">Attendance</th>
                     </tr>
                   </thead>
@@ -1048,6 +1412,7 @@ export function InstitutionManagerDashboard() {
                       const rate =
                         total > 0 ? Math.round((eff.attendance.present / total) * 100) : 100
                       const leader = CLASS_LEADERS.find((l) => l.studentId === st.id)
+                      const leaveInfo = studentOnLeaveMap[st.id]
                       return (
                         <tr key={st.id} className="hover:bg-muted/25">
                           <td className="px-3.5 py-2.5 font-mono font-semibold text-[#0077CC] dark:text-[#0095F6]">
@@ -1056,7 +1421,13 @@ export function InstitutionManagerDashboard() {
                           <td className="px-3.5 py-2.5 font-semibold text-foreground">{st.name}</td>
                           <td className="px-3.5 py-2.5">{st.className}</td>
                           <td className="px-3.5 py-2.5 text-muted-foreground">
-                            {leader ? leader.roleTitle : 'Student'}
+                            {leaveInfo ? (
+                              <span className="inline-flex items-center rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                                On Leave
+                              </span>
+                            ) : (
+                              leader ? leader.roleTitle : 'In Campus'
+                            )}
                           </td>
                           <td className="px-3.5 py-2.5 text-right font-mono font-bold text-emerald-600 dark:text-emerald-400">
                             {rate}%

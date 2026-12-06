@@ -414,13 +414,19 @@ jobs:
             if (!manifest.includes('POST_NOTIFICATIONS')) {
               manifest = manifest.replace(
                 '<uses-permission android:name="android.permission.INTERNET" />',
-                '<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />\n    <uses-permission android:name="android.permission.WAKE_LOCK" />\n    <uses-permission android:name="android.permission.VIBRATE" />\n    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />\n    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />\n    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />'
+                '<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />\n    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />\n    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />\n    <uses-permission android:name="android.permission.WAKE_LOCK" />\n    <uses-permission android:name="android.permission.VIBRATE" />\n    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />\n    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />\n    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />'
               );
             } else {
               if (!manifest.includes('USE_FULL_SCREEN_INTENT')) {
                 manifest = manifest.replace(
                   '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />',
                   '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />\n    <uses-permission android:name="android.permission.WAKE_LOCK" />\n    <uses-permission android:name="android.permission.VIBRATE" />'
+                );
+              }
+              if (!manifest.includes('SCHEDULE_EXACT_ALARM')) {
+                manifest = manifest.replace(
+                  '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />',
+                  '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />\n    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />'
                 );
               }
               if (!manifest.includes('RECEIVE_BOOT_COMPLETED')) {
@@ -433,7 +439,7 @@ jobs:
             if (!manifest.includes('CampusBackgroundNotificationService')) {
               manifest = manifest.replace(
                 '</application>',
-                '    <activity\n            android:name=".IncomingCallActivity"\n            android:exported="false"\n            android:launchMode="singleTop"\n            android:excludeFromRecents="true"\n            android:showWhenLocked="true"\n            android:turnScreenOn="true"\n            android:screenOrientation="portrait"\n            android:theme="@style/AppTheme.NoActionBar" />\n        <receiver\n            android:name=".CampusCallActionReceiver"\n            android:exported="false" />\n        <activity\n            android:name=".ClassAlarmActivity"\n            android:exported="false"\n            android:launchMode="singleTop"\n            android:excludeFromRecents="true"\n            android:showWhenLocked="true"\n            android:turnScreenOn="true"\n            android:screenOrientation="portrait"\n            android:theme="@style/AppTheme.NoActionBar" />\n        <receiver\n            android:name=".CampusAlarmActionReceiver"\n            android:exported="false" />\n        <service\n            android:name=".CampusFirebaseMessagingService"\n            android:exported="false">\n            <intent-filter>\n                <action android:name="com.google.firebase.MESSAGING_EVENT" />\n            </intent-filter>\n        </service>\n        <meta-data\n            android:name="com.google.firebase.messaging.default_notification_channel_id"\n            android:value="ics_academy_updates" />\n        <meta-data\n            android:name="com.google.firebase.messaging.default_notification_icon"\n            android:resource="@drawable/ic_stat_ics" />\n        <meta-data\n            android:name="com.google.firebase.messaging.default_notification_color"\n            android:resource="@color/ics_notification_accent" />\n        <service\n            android:name=".CampusBackgroundNotificationService"\n            android:permission="android.permission.BIND_JOB_SERVICE"\n            android:exported="false" />\n        <receiver\n            android:name=".CampusBootReceiver"\n            android:exported="true">\n            <intent-filter>\n                <action android:name="android.intent.action.BOOT_COMPLETED" />\n            </intent-filter>\n        </receiver>\n    </application>'
+                '    <activity\n            android:name=".IncomingCallActivity"\n            android:exported="false"\n            android:launchMode="singleTop"\n            android:excludeFromRecents="true"\n            android:showWhenLocked="true"\n            android:turnScreenOn="true"\n            android:screenOrientation="portrait"\n            android:theme="@style/AppTheme.NoActionBar" />\n        <receiver\n            android:name=".CampusCallActionReceiver"\n            android:exported="false" />\n        <activity\n            android:name=".ClassAlarmActivity"\n            android:exported="false"\n            android:launchMode="singleTop"\n            android:excludeFromRecents="true"\n            android:showWhenLocked="true"\n            android:turnScreenOn="true"\n            android:screenOrientation="portrait"\n            android:theme="@style/AppTheme.NoActionBar" />\n        <receiver\n            android:name=".CampusAlarmActionReceiver"\n            android:exported="false" />\n        <receiver\n            android:name=".ClassAlarmReceiver"\n            android:exported="false" />\n        <service\n            android:name=".CampusFirebaseMessagingService"\n            android:exported="false">\n            <intent-filter>\n                <action android:name="com.google.firebase.MESSAGING_EVENT" />\n            </intent-filter>\n        </service>\n        <meta-data\n            android:name="com.google.firebase.messaging.default_notification_channel_id"\n            android:value="ics_academy_updates" />\n        <meta-data\n            android:name="com.google.firebase.messaging.default_notification_icon"\n            android:resource="@drawable/ic_stat_ics" />\n        <meta-data\n            android:name="com.google.firebase.messaging.default_notification_color"\n            android:resource="@color/ics_notification_accent" />\n        <service\n            android:name=".CampusBackgroundNotificationService"\n            android:permission="android.permission.BIND_JOB_SERVICE"\n            android:exported="false" />\n        <receiver\n            android:name=".CampusBootReceiver"\n            android:exported="true">\n            <intent-filter>\n                <action android:name="android.intent.action.BOOT_COMPLETED" />\n                <action android:name="android.intent.action.TIME_SET" />\n                <action android:name="android.intent.action.TIMEZONE_CHANGED" />\n                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />\n            </intent-filter>\n        </receiver>\n    </application>'
               );
             }
             fs.writeFileSync(manifestPath, manifest, 'utf8');
@@ -719,6 +725,7 @@ jobs:
                   CampusFirebaseMessagingService.syncTopicsForIdentity(this);
                   CampusFirebaseMessagingService.syncCurrentTokenToServer(this);
                   CampusBackgroundNotificationService.schedulePeriodic(this);
+                  ClassAlarmScheduler.rescheduleFromPrefs(this);
 
                   Window window = getWindow();
                   window.getDecorView().setBackgroundColor(Color.parseColor("#0A0B0E"));
@@ -1009,6 +1016,14 @@ jobs:
                           CampusFirebaseMessagingService.syncTopicsForIdentity(MainActivity.this);
                           CampusFirebaseMessagingService.syncCurrentTokenToServer(MainActivity.this);
                           CampusBackgroundNotificationService.schedulePeriodic(MainActivity.this);
+                      } catch (Exception ignored) {
+                      }
+                  }
+
+                  @JavascriptInterface
+                  public void scheduleUsthadAlarms(final String scheduleJson) {
+                      try {
+                          ClassAlarmScheduler.saveAndSchedule(MainActivity.this, scheduleJson);
                       } catch (Exception ignored) {
                       }
                   }
@@ -1728,8 +1743,16 @@ jobs:
           public class CampusBootReceiver extends BroadcastReceiver {
               @Override
               public void onReceive(Context context, Intent intent) {
-                  if (intent != null && Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) {
+                  if (intent == null || intent.getAction() == null) return;
+                  String action = intent.getAction();
+                  if (
+                      Intent.ACTION_BOOT_COMPLETED.equals(action) ||
+                      Intent.ACTION_TIME_CHANGED.equals(action) ||
+                      Intent.ACTION_TIMEZONE_CHANGED.equals(action) ||
+                      Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)
+                  ) {
                       CampusBackgroundNotificationService.schedulePeriodic(context);
+                      ClassAlarmScheduler.rescheduleFromPrefs(context);
                   }
               }
           }
@@ -2906,6 +2929,485 @@ jobs:
           `;
           fs.writeFileSync(alarmActionReceiverPath, alarmActionReceiverJava, 'utf8');
 
+          const classAlarmSchedulerPath = path.join(mainActivityDir, 'ClassAlarmScheduler.java');
+          const classAlarmSchedulerJava = `package com.icsacademy.manhappatta;
+
+          import android.app.AlarmManager;
+          import android.app.PendingIntent;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.os.Build;
+
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+
+          import java.net.URLEncoder;
+          import java.util.ArrayList;
+          import java.util.Calendar;
+          import java.util.HashSet;
+          import java.util.List;
+          import java.util.Locale;
+          import java.util.Set;
+          import java.util.TimeZone;
+
+          public class ClassAlarmScheduler {
+              private static final String PREFS_NAME = "ics_notif_prefs";
+              private static final String KEY_SCHEDULE_JSON = "usthadAlarmScheduleJson";
+              private static final String KEY_REQUEST_CODES = "usthadAlarmReqCodes";
+              private static final String KEY_FIRED_TAGS = "usthadFiredAlarmTags";
+
+              public static synchronized boolean markAndCheckAlreadyFired(Context context, String notifId) {
+                  if (context == null || notifId == null || notifId.trim().isEmpty()) return false;
+                  String cleanTag = notifId.trim();
+                  try {
+                      SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                      String raw = prefs.getString(KEY_FIRED_TAGS, "");
+                      List<String> tags = new ArrayList<>();
+                      if (raw != null && !raw.isEmpty()) {
+                          String[] parts = raw.split("\\n");
+                          for (String p : parts) {
+                              if (!p.isEmpty()) {
+                                  if (p.equals(cleanTag)) {
+                                      return true;
+                                  }
+                                  tags.add(p);
+                              }
+                          }
+                      }
+                      tags.add(cleanTag);
+                      int start = Math.max(0, tags.size() - 80);
+                      StringBuilder sb = new StringBuilder();
+                      for (int i = start; i < tags.size(); i++) {
+                          if (sb.length() > 0) sb.append("\\n");
+                          sb.append(tags.get(i));
+                      }
+                      prefs.edit().putString(KEY_FIRED_TAGS, sb.toString()).apply();
+                  } catch (Exception ignored) {
+                  }
+                  return false;
+              }
+
+              public static void saveAndSchedule(Context context, String scheduleJson) {
+                  if (context == null) return;
+                  try {
+                      SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                      if (scheduleJson == null || scheduleJson.trim().isEmpty()) {
+                          prefs.edit().remove(KEY_SCHEDULE_JSON).apply();
+                          cancelAllScheduled(context);
+                          return;
+                      }
+                      prefs.edit().putString(KEY_SCHEDULE_JSON, scheduleJson.trim()).apply();
+                      scheduleFromJson(context, scheduleJson.trim());
+                  } catch (Exception ignored) {
+                  }
+              }
+
+              public static void rescheduleFromPrefs(Context context) {
+                  if (context == null) return;
+                  try {
+                      SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                      String saved = prefs.getString(KEY_SCHEDULE_JSON, "");
+                      if (saved != null && !saved.trim().isEmpty()) {
+                          scheduleFromJson(context, saved.trim());
+                      }
+                  } catch (Exception ignored) {
+                  }
+              }
+
+              public static void cancelAllScheduled(Context context) {
+                  if (context == null) return;
+                  try {
+                      AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+                      SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                      String raw = prefs.getString(KEY_REQUEST_CODES, "");
+                      if (am != null && raw != null && !raw.isEmpty()) {
+                          int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                              ? (PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE)
+                              : PendingIntent.FLAG_NO_CREATE;
+                          for (String part : raw.split(",")) {
+                              try {
+                                  int reqCode = Integer.parseInt(part.trim());
+                                  Intent intent = new Intent(context, ClassAlarmReceiver.class);
+                                  PendingIntent pi = PendingIntent.getBroadcast(context, reqCode, intent, flags);
+                                  if (pi != null) {
+                                      am.cancel(pi);
+                                      pi.cancel();
+                                  }
+                              } catch (Exception ignored) {
+                              }
+                          }
+                      }
+                      prefs.edit().remove(KEY_REQUEST_CODES).apply();
+                  } catch (Exception ignored) {
+                  }
+              }
+
+              private static String formatDateKey(Calendar cal) {
+                  return String.format(
+                      Locale.US,
+                      "%04d-%02d-%02d",
+                      cal.get(Calendar.YEAR),
+                      cal.get(Calendar.MONTH) + 1,
+                      cal.get(Calendar.DAY_OF_MONTH)
+                  );
+              }
+
+              private static boolean isClassHolidayAt(JSONArray holidays, String className, long triggerMs) {
+                  if (holidays == null || holidays.length() == 0) return false;
+                  String norm = className != null ? className.trim().toUpperCase(Locale.US) : "";
+                  for (int i = 0; i < holidays.length(); i++) {
+                      JSONObject h = holidays.optJSONObject(i);
+                      if (h == null) continue;
+                      long dep = h.optLong("departureMs", 0L);
+                      long ret = h.optLong("returnMs", 0L);
+                      if (dep <= 0L || ret <= 0L) continue;
+                      if (triggerMs < dep || triggerMs > ret) continue;
+                      JSONArray targets = h.optJSONArray("targetClasses");
+                      if (targets == null || targets.length() == 0) return true;
+                      for (int j = 0; j < targets.length(); j++) {
+                          String t = targets.optString(j, "").trim().toUpperCase(Locale.US);
+                          if ("ALL".equals(t) || (!norm.isEmpty() && norm.equals(t))) {
+                              return true;
+                          }
+                      }
+                  }
+                  return false;
+              }
+
+              private static String encodeUrl(String raw) {
+                  try {
+                      return URLEncoder.encode(raw != null ? raw : "", "UTF-8");
+                  } catch (Exception e) {
+                      return raw != null ? raw : "";
+                  }
+              }
+
+              private static void scheduleSingleExactAlarm(
+                  Context context,
+                  AlarmManager am,
+                  int reqCode,
+                  long triggerAtMs,
+                  String alarmKind,
+                  String notifId,
+                  String title,
+                  String body,
+                  String classLabel,
+                  String periodLabel,
+                  String subject,
+                  String timeRange,
+                  String hrefYes,
+                  String hrefNo,
+                  int durationSec
+              ) {
+                  Intent intent = new Intent(context, ClassAlarmReceiver.class);
+                  intent.setAction("com.icsacademy.manhappatta.ACTION_LOCAL_CLASS_ALARM_" + reqCode);
+                  intent.putExtra("notificationId", notifId);
+                  intent.putExtra("alarmKind", alarmKind);
+                  intent.putExtra("title", title);
+                  intent.putExtra("body", body);
+                  intent.putExtra("classLabel", classLabel);
+                  intent.putExtra("periodLabel", periodLabel);
+                  intent.putExtra("subject", subject);
+                  intent.putExtra("timeRange", timeRange);
+                  intent.putExtra("hrefYes", hrefYes);
+                  intent.putExtra("hrefNo", hrefNo);
+                  intent.putExtra("durationSeconds", durationSec);
+
+                  int pendingFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                      ? (PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)
+                      : PendingIntent.FLAG_UPDATE_CURRENT;
+                  PendingIntent pi = PendingIntent.getBroadcast(context, reqCode, intent, pendingFlags);
+
+                  Intent showIntent = new Intent(context, MainActivity.class);
+                  showIntent.putExtra(MainActivity.EXTRA_TARGET_HREF, hrefYes);
+                  PendingIntent showPi = PendingIntent.getActivity(context, reqCode + 5000, showIntent, pendingFlags);
+
+                  try {
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                          AlarmManager.AlarmClockInfo clockInfo = new AlarmManager.AlarmClockInfo(triggerAtMs, showPi);
+                          am.setAlarmClock(clockInfo, pi);
+                          return;
+                      }
+                  } catch (SecurityException ignored) {
+                  } catch (Exception ignored) {
+                  }
+
+                  try {
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                          am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
+                      } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+                          am.setExact(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
+                      } else {
+                          am.set(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
+                      }
+                  } catch (SecurityException ignored) {
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                          am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
+                      } else {
+                          am.set(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
+                      }
+                  } catch (Exception ignored) {
+                  }
+              }
+
+              private static void scheduleFromJson(Context context, String rawJson) {
+                  cancelAllScheduled(context);
+                  AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+                  if (am == null) return;
+
+                  try {
+                      JSONObject root = new JSONObject(rawJson);
+                      String actorId = root.optString("actorId", "").trim();
+                      JSONArray slots = root.optJSONArray("slots");
+                      JSONArray holidays = root.optJSONArray("holidays");
+                      JSONObject settings = root.optJSONObject("settings");
+                      if (actorId.isEmpty() || slots == null || slots.length() == 0) return;
+
+                      boolean classAlarmEnabled = settings == null || settings.optBoolean("classAlarmEnabled", true);
+                      boolean tenMinEnabled = settings == null || settings.optBoolean("tenMinOrbitVoiceEnabled", true);
+                      boolean fivePmEnabled = settings == null || settings.optBoolean("fivePmArabicCheckEnabled", true);
+                      int durationSec = settings != null ? Math.max(15, Math.min(60, settings.optInt("durationSeconds", 30))) : 30;
+                      String onLeaveDateKey = settings != null ? settings.optString("onLeaveDateKey", "").trim() : "";
+
+                      TimeZone istTz = TimeZone.getTimeZone("Asia/Kolkata");
+                      long nowMs = System.currentTimeMillis();
+                      List<Integer> scheduledCodes = new ArrayList<>();
+                      int nextReqCode = 71000;
+
+                      // Schedule each teaching slot's next upcoming occurrence (up to 7 days ahead)
+                      for (int i = 0; i < slots.length(); i++) {
+                          JSONObject slot = slots.optJSONObject(i);
+                          if (slot == null) continue;
+                          int startMin = slot.optInt("startMinutes", -1);
+                          if (startMin < 0 || startMin >= 1440) continue;
+                          String timeRange = slot.optString("timeRange", "").trim();
+                          JSONArray classes = slot.optJSONArray("classes");
+                          if (classes == null || classes.length() == 0) continue;
+
+                          // 1) Exact Class Start Alarm & 2) +10 Min Attendance Reminder
+                          int[] offsets = new int[]{0, 10};
+                          for (int offset : offsets) {
+                              if (offset == 0 && !classAlarmEnabled) continue;
+                              if (offset == 10 && !tenMinEnabled) continue;
+                              int targetMin = startMin + offset;
+                              if (targetMin >= 1440) continue;
+
+                              for (int dayOffset = 0; dayOffset <= 7; dayOffset++) {
+                                  Calendar cal = Calendar.getInstance(istTz);
+                                  cal.setTimeInMillis(nowMs);
+                                  cal.add(Calendar.DAY_OF_YEAR, dayOffset);
+                                  if (cal.get(Calendar.DAY_OF_WEEK) == Calendar.FRIDAY) continue;
+
+                                  cal.set(Calendar.HOUR_OF_DAY, targetMin / 60);
+                                  cal.set(Calendar.MINUTE, targetMin % 60);
+                                  cal.set(Calendar.SECOND, 0);
+                                  cal.set(Calendar.MILLISECOND, 0);
+                                  long triggerMs = cal.getTimeInMillis();
+                                  if (triggerMs <= nowMs + 2000L) continue;
+
+                                  String dateKey = formatDateKey(cal);
+                                  if (!onLeaveDateKey.isEmpty() && onLeaveDateKey.equals(dateKey)) continue;
+
+                                  List<JSONObject> activeClasses = new ArrayList<>();
+                                  for (int cIdx = 0; cIdx < classes.length(); cIdx++) {
+                                      JSONObject c = classes.optJSONObject(cIdx);
+                                      if (c == null) continue;
+                                      String onlyDate = c.optString("onlyForDateKey", "").trim();
+                                      if (!onlyDate.isEmpty() && !onlyDate.equals(dateKey)) continue;
+                                      String clsName = c.optString("className", "").trim();
+                                      if (clsName.isEmpty()) continue;
+                                      if (isClassHolidayAt(holidays, clsName, triggerMs)) continue;
+                                      activeClasses.add(c);
+                                  }
+                                  if (activeClasses.isEmpty()) continue;
+
+                                  JSONObject primary = activeClasses.get(0);
+                                  StringBuilder clsLabelSb = new StringBuilder();
+                                  for (int a = 0; a < activeClasses.size(); a++) {
+                                      if (a > 0) clsLabelSb.append(" & ");
+                                      clsLabelSb.append(activeClasses.get(a).optString("className", ""));
+                                  }
+                                  String classLabel = clsLabelSb.toString();
+                                  String primaryClass = primary.optString("className", "");
+                                  int periodIndex = primary.optInt("periodIndex", 1);
+                                  String periodLabel = primary.optString("periodLabel", "Period");
+                                  String subject = primary.optString("subject", "Class");
+
+                                  String alarmKind = offset == 0 ? "class-start" : "ten-min-reminder";
+                                  String notifId = (offset == 0 ? "class_alarm_" : "tenmin_alarm_")
+                                      + actorId + "_" + dateKey + "_" + startMin;
+                                  String hrefYes = "#usthad-attendance?class=" + encodeUrl(primaryClass)
+                                      + "&period=" + periodIndex + "&action=mark&alarmPopup=1&alarmKind=" + alarmKind;
+                                  String hrefNo = "#usthad-attendance?class=" + encodeUrl(primaryClass)
+                                      + "&period=" + periodIndex + "&action=not_held";
+
+                                  String title = offset == 0
+                                      ? ("Class Time \\u2022 " + classLabel + " (" + periodLabel + ")")
+                                      : ("\\u062a\\u0630\\u0643\\u064a\\u0631 \\u0627\\u0644\\u062d\\u0636\\u0648\\u0631 \\u2022 " + classLabel + " (" + periodLabel + ")");
+                                  String body = offset == 0
+                                      ? (subject + " \\u2022 " + timeRange).trim()
+                                      : ("\\u0647\\u0644 \\u0633\\u062c\\u0651\\u0644\\u062a \\u062d\\u0636\\u0648\\u0631 \\u0627\\u0644\\u0637\\u0644\\u0627\\u0628\\u061f \\u2022 " + subject + " (" + timeRange + ")");
+
+                                  int reqCode = nextReqCode++;
+                                  scheduleSingleExactAlarm(
+                                      context, am, reqCode, triggerMs, alarmKind, notifId,
+                                      title, body, classLabel, periodLabel, subject, timeRange,
+                                      hrefYes, hrefNo, offset == 0 ? durationSec : 15
+                                  );
+                                  scheduledCodes.add(reqCode);
+                                  break;
+                              }
+                          }
+                      }
+
+                      // 3) Daily 5:00 PM Arabic Check
+                      if (fivePmEnabled) {
+                          for (int dayOffset = 0; dayOffset <= 7; dayOffset++) {
+                              Calendar cal = Calendar.getInstance(istTz);
+                              cal.setTimeInMillis(nowMs);
+                              cal.add(Calendar.DAY_OF_YEAR, dayOffset);
+                              if (cal.get(Calendar.DAY_OF_WEEK) == Calendar.FRIDAY) continue;
+
+                              cal.set(Calendar.HOUR_OF_DAY, 17);
+                              cal.set(Calendar.MINUTE, 0);
+                              cal.set(Calendar.SECOND, 0);
+                              cal.set(Calendar.MILLISECOND, 0);
+                              long triggerMs = cal.getTimeInMillis();
+                              if (triggerMs <= nowMs + 2000L) continue;
+
+                              String dateKey = formatDateKey(cal);
+                              if (!onLeaveDateKey.isEmpty() && onLeaveDateKey.equals(dateKey)) continue;
+
+                              JSONObject firstClass = null;
+                              Set<String> classNames = new HashSet<>();
+                              for (int i = 0; i < slots.length(); i++) {
+                                  JSONObject slot = slots.optJSONObject(i);
+                                  if (slot == null) continue;
+                                  JSONArray classes = slot.optJSONArray("classes");
+                                  if (classes == null) continue;
+                                  for (int cIdx = 0; cIdx < classes.length(); cIdx++) {
+                                      JSONObject c = classes.optJSONObject(cIdx);
+                                      if (c == null) continue;
+                                      String onlyDate = c.optString("onlyForDateKey", "").trim();
+                                      if (!onlyDate.isEmpty() && !onlyDate.equals(dateKey)) continue;
+                                      String clsName = c.optString("className", "").trim();
+                                      if (clsName.isEmpty() || isClassHolidayAt(holidays, clsName, triggerMs)) continue;
+                                      if (firstClass == null) firstClass = c;
+                                      classNames.add(clsName);
+                                  }
+                              }
+                              if (firstClass == null) continue;
+
+                              StringBuilder clsLabelSb = new StringBuilder();
+                              for (String cn : classNames) {
+                                  if (clsLabelSb.length() > 0) clsLabelSb.append(" \\u00b7 ");
+                                  clsLabelSb.append(cn);
+                              }
+                              String primaryClass = firstClass.optString("className", "");
+                              int periodIndex = firstClass.optInt("periodIndex", 1);
+                              String periodLabel = firstClass.optString("periodLabel", "Today");
+                              String subject = firstClass.optString("subject", "Daily Attendance Check");
+                              String notifId = "fivepm_alarm_" + actorId + "_" + dateKey;
+                              String hrefYes = "#usthad-attendance?class=" + encodeUrl(primaryClass)
+                                  + "&period=" + periodIndex + "&action=mark&alarmPopup=1&alarmKind=five-pm-arabic";
+                              String hrefNo = "#usthad-attendance?class=" + encodeUrl(primaryClass)
+                                  + "&period=" + periodIndex + "&action=not_held&alarmPopup=1&alarmKind=five-pm-arabic";
+
+                              int reqCode = nextReqCode++;
+                              scheduleSingleExactAlarm(
+                                  context, am, reqCode, triggerMs, "five-pm-arabic", notifId,
+                                  "\\u0647\\u0644 \\u0623\\u062e\\u0630\\u062a \\u0627\\u0644\\u062f\\u0631\\u0633 \\u0627\\u0644\\u064a\\u0648\\u0645\\u061f",
+                                  clsLabelSb.toString() + " — " + subject,
+                                  clsLabelSb.toString(), periodLabel, subject, "5:00 PM Daily Check",
+                                  hrefYes, hrefNo, 30
+                              );
+                              scheduledCodes.add(reqCode);
+                              break;
+                          }
+                      }
+
+                      StringBuilder codesSb = new StringBuilder();
+                      for (int i = 0; i < scheduledCodes.size(); i++) {
+                          if (i > 0) codesSb.append(",");
+                          codesSb.append(scheduledCodes.get(i));
+                      }
+                      SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                      prefs.edit().putString(KEY_REQUEST_CODES, codesSb.toString()).apply();
+                  } catch (Exception ignored) {
+                  }
+              }
+          }
+          `;
+          fs.writeFileSync(classAlarmSchedulerPath, classAlarmSchedulerJava, 'utf8');
+
+          const classAlarmReceiverPath = path.join(mainActivityDir, 'ClassAlarmReceiver.java');
+          const classAlarmReceiverJava = `package com.icsacademy.manhappatta;
+
+          import android.content.BroadcastReceiver;
+          import android.content.Context;
+          import android.content.Intent;
+
+          import java.util.HashMap;
+          import java.util.Map;
+
+          public class ClassAlarmReceiver extends BroadcastReceiver {
+              @Override
+              public void onReceive(Context context, Intent intent) {
+                  if (context == null || intent == null) return;
+                  try {
+                      String notifId = intent.getStringExtra("notificationId");
+                      String alarmKind = intent.getStringExtra("alarmKind");
+                      String title = intent.getStringExtra("title");
+                      String body = intent.getStringExtra("body");
+                      String classLabel = intent.getStringExtra("classLabel");
+                      String periodLabel = intent.getStringExtra("periodLabel");
+                      String subject = intent.getStringExtra("subject");
+                      String timeRange = intent.getStringExtra("timeRange");
+                      String hrefYes = intent.getStringExtra("hrefYes");
+                      String hrefNo = intent.getStringExtra("hrefNo");
+                      int durationSec = intent.getIntExtra("durationSeconds", 30);
+
+                      Map<String, String> data = new HashMap<>();
+                      data.put("notificationId", notifId != null ? notifId : ("local_alarm_" + System.currentTimeMillis()));
+                      data.put("alarmKind", alarmKind != null ? alarmKind : "class-start");
+                      data.put("classLabel", classLabel != null ? classLabel : "");
+                      data.put("periodLabel", periodLabel != null ? periodLabel : "");
+                      data.put("subject", subject != null ? subject : "");
+                      data.put("timeRange", timeRange != null ? timeRange : "");
+                      data.put("hrefYes", hrefYes != null ? hrefYes : "#usthad-attendance");
+                      data.put("hrefNo", hrefNo != null ? hrefNo : "#usthad-attendance");
+                      data.put("durationSeconds", String.valueOf(durationSec));
+
+                      CampusFirebaseMessagingService.showFullScreenClassAlarmForContext(
+                          context,
+                          data,
+                          title != null ? title : "ICS Academy Class Alarm",
+                          body != null ? body : "Time for class attendance"
+                      );
+
+                      if (MainActivity.isActivityInForeground()) {
+                          MainActivity.dispatchClassAlarmToForeground(
+                              data.get("alarmKind"),
+                              data.get("classLabel"),
+                              data.get("periodLabel"),
+                              data.get("subject"),
+                              data.get("timeRange"),
+                              data.get("hrefYes"),
+                              durationSec,
+                              data.get("notificationId")
+                          );
+                      }
+                  } catch (Exception ignored) {
+                  } finally {
+                      // Queue next day's exact hardware alarms immediately
+                      ClassAlarmScheduler.rescheduleFromPrefs(context);
+                  }
+              }
+          }
+          `;
+          fs.writeFileSync(classAlarmReceiverPath, classAlarmReceiverJava, 'utf8');
+
           const fcmServicePath = path.join(mainActivityDir, 'CampusFirebaseMessagingService.java');
           const fcmServiceJava = `package com.icsacademy.manhappatta;
 
@@ -4007,8 +4509,8 @@ jobs:
                   }
               }
 
-              private void ensureAlarmChannel(NotificationManager manager) {
-                  if (manager == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+              public static void ensureAlarmChannelForContext(Context ctx, NotificationManager manager) {
+                  if (ctx == null || manager == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
                   NotificationChannel existing = manager.getNotificationChannel(ALARM_CHANNEL_ID);
                   if (existing != null) return;
                   NotificationChannel channel = new NotificationChannel(
@@ -4021,7 +4523,7 @@ jobs:
                   channel.setVibrationPattern(new long[]{0L, 500L, 250L, 500L, 600L});
                   channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
                   channel.setBypassDnd(true);
-                  Uri alarmUri = RingtoneManager.getActualDefaultRingtoneUri(this, RingtoneManager.TYPE_ALARM);
+                  Uri alarmUri = RingtoneManager.getActualDefaultRingtoneUri(ctx, RingtoneManager.TYPE_ALARM);
                   if (alarmUri == null) {
                       alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
                   }
@@ -4036,11 +4538,21 @@ jobs:
               }
 
               private void showFullScreenClassAlarm(Map<String, String> data, String title, String body) {
-                  NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                  showFullScreenClassAlarmForContext(this, data, title, body);
+              }
+
+              public static void showFullScreenClassAlarmForContext(Context ctx, Map<String, String> data, String title, String body) {
+                  if (ctx == null || data == null) return;
+                  NotificationManager manager = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
                   if (manager == null) return;
-                  ensureAlarmChannel(manager);
+                  ensureAlarmChannelForContext(ctx, manager);
 
                   String notifId = data.get("notificationId");
+                  if (notifId != null && !notifId.trim().isEmpty()) {
+                      if (ClassAlarmScheduler.markAndCheckAlreadyFired(ctx, notifId)) {
+                          return;
+                      }
+                  }
                   String alarmKind = data.get("alarmKind");
                   if (alarmKind == null || alarmKind.trim().isEmpty()) alarmKind = "class-start";
                   String classLabel = data.get("classLabel") != null ? data.get("classLabel").trim() : "";
@@ -4075,7 +4587,7 @@ jobs:
 
                   // Briefly wake locked screen so the full-screen alarm popup appears immediately
                   try {
-                      PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                      PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
                       if (pm != null && !pm.isInteractive()) {
                           @SuppressWarnings("deprecation")
                           PowerManager.WakeLock wl = pm.newWakeLock(
@@ -4087,7 +4599,7 @@ jobs:
                   } catch (Exception ignored) {
                   }
 
-                  Intent fullScreenIntent = new Intent(this, ClassAlarmActivity.class);
+                  Intent fullScreenIntent = new Intent(ctx, ClassAlarmActivity.class);
                   fullScreenIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
                   fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_ALARM_KIND, alarmKind);
                   fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_TITLE, displayTitle);
@@ -4106,35 +4618,35 @@ jobs:
                       : PendingIntent.FLAG_UPDATE_CURRENT;
 
                   PendingIntent fullScreenPendingIntent = PendingIntent.getActivity(
-                      this,
+                      ctx,
                       alarmNotifyId,
                       fullScreenIntent,
                       pendingFlags
                   );
 
-                  Intent openYesIntent = new Intent(this, MainActivity.class);
+                  Intent openYesIntent = new Intent(ctx, MainActivity.class);
                   openYesIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
                   openYesIntent.putExtra(MainActivity.EXTRA_TARGET_HREF, hrefYes);
                   openYesIntent.putExtra(ClassAlarmActivity.EXTRA_NOTIFY_ID, alarmNotifyId);
                   PendingIntent openYesPending = PendingIntent.getActivity(
-                      this,
+                      ctx,
                       alarmNotifyId + 1,
                       openYesIntent,
                       pendingFlags
                   );
 
-                  Intent dismissIntent = new Intent(this, CampusAlarmActionReceiver.class);
+                  Intent dismissIntent = new Intent(ctx, CampusAlarmActionReceiver.class);
                   dismissIntent.setAction(CampusAlarmActionReceiver.ACTION_DISMISS_ALARM);
                   dismissIntent.putExtra(ClassAlarmActivity.EXTRA_NOTIFY_ID, alarmNotifyId);
                   PendingIntent dismissPending = PendingIntent.getBroadcast(
-                      this,
+                      ctx,
                       alarmNotifyId + 2,
                       dismissIntent,
                       pendingFlags
                   );
 
-                  Bitmap logoBmp = BitmapFactory.decodeResource(getResources(), R.mipmap.ic_launcher);
-                  NotificationCompat.Builder builder = new NotificationCompat.Builder(this, ALARM_CHANNEL_ID)
+                  Bitmap logoBmp = BitmapFactory.decodeResource(ctx.getResources(), R.drawable.ics_notif_logo);
+                  NotificationCompat.Builder builder = new NotificationCompat.Builder(ctx, ALARM_CHANNEL_ID)
                       .setSmallIcon(R.drawable.ic_stat_ics)
                       .setLargeIcon(logoBmp)
                       .setColor(Color.parseColor("#0095F6"))
@@ -4151,12 +4663,12 @@ jobs:
                       .setFullScreenIntent(fullScreenPendingIntent, true);
 
                   if ("five-pm-arabic".equals(alarmKind)) {
-                      Intent openNoIntent = new Intent(this, MainActivity.class);
+                      Intent openNoIntent = new Intent(ctx, MainActivity.class);
                       openNoIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
                       openNoIntent.putExtra(MainActivity.EXTRA_TARGET_HREF, hrefNo);
                       openNoIntent.putExtra(ClassAlarmActivity.EXTRA_NOTIFY_ID, alarmNotifyId);
                       PendingIntent openNoPending = PendingIntent.getActivity(
-                          this,
+                          ctx,
                           alarmNotifyId + 3,
                           openNoIntent,
                           pendingFlags
@@ -4174,7 +4686,7 @@ jobs:
                   manager.notify(alarmNotifyId, built);
 
                   try {
-                      startActivity(fullScreenIntent);
+                      ctx.startActivity(fullScreenIntent);
                   } catch (Exception ignored) {
                   }
               }

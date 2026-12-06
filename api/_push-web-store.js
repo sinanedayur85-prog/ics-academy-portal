@@ -281,7 +281,7 @@ export function isValidPortalActorId(raw) {
     typeof raw === 'string' &&
     raw.length >= 4 &&
     raw.length <= 64 &&
-    /^(st[d]?|student|usthad|principal)-[a-zA-Z0-9_-]+$/.test(raw.trim())
+    /^(st[d]?|student|usthad|principal|manager)-[a-zA-Z0-9_-]+$/.test(raw.trim())
   )
 }
 
@@ -495,12 +495,23 @@ function matchesWebPushTarget(sub, filter) {
   if (filter.senderId && sub.actorId === filter.senderId) return false
 
   const isPrincipal = sub.actorRole === 'principal'
-  const isStaff = isPrincipal || sub.actorRole === 'usthad'
+  const isManager = sub.actorRole === 'manager' || sub.actorId.startsWith('manager-')
+  const isStaff = isPrincipal || isManager || sub.actorRole === 'usthad'
   const normMyClass = normalizeClassLabel(sub.className)
   const normAssigned = (sub.assignedClasses || []).map(normalizeClassLabel).filter(Boolean)
 
   if (filter.targetRecipientId) {
-    return sub.actorId === filter.targetRecipientId
+    return doesActorIdMatch(sub.actorId, filter.targetRecipientId)
+  }
+  if (filter.targetPrincipalAndManagerOnly) {
+    if (isPrincipal || isManager) return true
+    if (Array.isArray(filter.targetRecipientIds) && filter.targetRecipientIds.length > 0) {
+      return filter.targetRecipientIds.some((rid) => doesActorIdMatch(sub.actorId, rid))
+    }
+    return false
+  }
+  if (Array.isArray(filter.targetRecipientIds) && filter.targetRecipientIds.length > 0) {
+    return filter.targetRecipientIds.some((rid) => doesActorIdMatch(sub.actorId, rid))
   }
   if (filter.targetStudentId) {
     return sub.actorId === filter.targetStudentId

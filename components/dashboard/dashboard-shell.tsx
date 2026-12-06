@@ -30,9 +30,12 @@ import { ClassLeaderAttendanceCard } from '@/components/dashboard/class-leader-a
 import {
   getActiveAcademyClosure,
   getClassLeadersForClass,
+  getEffectiveStudentAttendance,
   getLeaderInfoForStudent,
+  loadAttendanceOverrides,
   loadCustomNotices,
   students,
+  type AttendanceOverrideMap,
   type Notice,
 } from '@/components/dashboard/data'
 import { DigitalLibrary } from '@/components/dashboard/digital-library'
@@ -94,6 +97,7 @@ export function DashboardShell({ isClassLeader = false }: DashboardShellProps) {
   })
   const [isOnLeave, setIsOnLeave] = useState(false)
   const [customNotices, setCustomNotices] = useState<Notice[]>([])
+  const [attendanceOverrides, setAttendanceOverrides] = useState<AttendanceOverrideMap>({})
   const [clockTick, setClockTick] = useState(() => Date.now())
   const [, setAcademyConfigVersion] = useState(0)
   const [mobileTab, setMobileTab] = useState<MobileTabId>('home')
@@ -105,21 +109,37 @@ export function DashboardShell({ isClassLeader = false }: DashboardShellProps) {
 
   useEffect(() => {
     const refreshConfig = () => setAcademyConfigVersion((v) => v + 1)
-    const refreshNotices = () => setCustomNotices(loadCustomNotices())
+    const refreshNotices = () => {
+      setCustomNotices(loadCustomNotices())
+      setAttendanceOverrides(loadAttendanceOverrides())
+    }
     refreshNotices()
     const timer = window.setInterval(() => setClockTick(Date.now()), 60_000)
     window.addEventListener('ics-academy-config-updated', refreshConfig)
+    window.addEventListener('ics-attendance-updated', refreshNotices)
+    window.addEventListener('ics-period-attendance-updated', refreshNotices)
     window.addEventListener('ics-notices-updated', refreshNotices)
     window.addEventListener('storage', refreshNotices)
     return () => {
       window.clearInterval(timer)
       window.removeEventListener('ics-academy-config-updated', refreshConfig)
+      window.removeEventListener('ics-attendance-updated', refreshNotices)
+      window.removeEventListener('ics-period-attendance-updated', refreshNotices)
       window.removeEventListener('ics-notices-updated', refreshNotices)
       window.removeEventListener('storage', refreshNotices)
     }
   }, [])
 
   const student = students.find((s) => s.id === selectedStudentId) ?? students[0]
+  const effectiveAttendance = getEffectiveStudentAttendance(student, attendanceOverrides, customNotices)
+  const studentWorkingDays =
+    effectiveAttendance.attendance.present +
+    effectiveAttendance.attendance.absent +
+    effectiveAttendance.attendance.leave
+  const studentAttendanceRate =
+    studentWorkingDays > 0
+      ? Math.round((effectiveAttendance.attendance.present / studentWorkingDays) * 1000) / 10
+      : 100
   const closureStatus = getActiveAcademyClosure(customNotices, student.className, clockTick)
   const isAcademyClosed = closureStatus.isClosed
   const currentYear = new Date(clockTick).getFullYear()
@@ -214,6 +234,25 @@ export function DashboardShell({ isClassLeader = false }: DashboardShellProps) {
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, behavior: 'smooth' })
     }
+  }
+
+  const jumpToStudentAttendanceFilter = (filter: 'all' | 'has-absent' | 'has-leave') => {
+    setMobileTab('attendance')
+    setMobileAttendanceSubTab('personal')
+    window.dispatchEvent(new CustomEvent('ics-student-attendance-filter', { detail: { filter } }))
+    window.setTimeout(() => {
+      const target =
+        document.getElementById('student-attendance-breakdown') ??
+        document.getElementById('attendance')
+      target?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }, 100)
+  }
+
+  const jumpToStudentLeaveSection = () => {
+    setMobileTab('leave')
+    window.setTimeout(() => {
+      document.getElementById('leave')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }, 100)
   }
 
   return (
@@ -408,6 +447,79 @@ export function DashboardShell({ isClassLeader = false }: DashboardShellProps) {
               </p>
             )}
           </div>
+        </div>
+
+        {/* Clickable Student Top Status Cards */}
+        <div
+          className={cn(
+            'grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3',
+            mobileTab !== 'home' && 'hidden lg:grid',
+          )}
+        >
+          <button
+            type="button"
+            onClick={jumpToStudentLeaveSection}
+            className="min-w-0 rounded-2xl bg-card p-3.5 text-left transition-all hover:bg-card/80 hover:ring-1 hover:ring-[#0095F6]/40 active:scale-[0.98]"
+          >
+            <p className="text-[11px] font-medium text-muted-foreground">Campus Status</p>
+            <p
+              className={cn(
+                'mt-1 truncate font-display text-base font-bold sm:text-lg',
+                isAcademyClosed
+                  ? 'text-amber-600 dark:text-amber-400'
+                  : isOnLeave
+                    ? 'text-red-500'
+                    : 'text-emerald-600 dark:text-emerald-400',
+              )}
+            >
+              {isAcademyClosed ? 'Holiday' : isOnLeave ? 'On Leave' : 'At Academy'}
+            </p>
+            <p className="mt-0.5 truncate text-[10.5px] text-muted-foreground">
+              Tap to open Leave
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => jumpToStudentAttendanceFilter('all')}
+            className="min-w-0 rounded-2xl bg-card p-3.5 text-left transition-all hover:bg-card/80 hover:ring-1 hover:ring-[#0095F6]/40 active:scale-[0.98]"
+          >
+            <p className="text-[11px] font-medium text-muted-foreground">Attendance</p>
+            <p className="mt-1 font-display text-xl font-bold tabular-nums text-[#0077CC] dark:text-[#0095F6] sm:text-2xl">
+              {studentAttendanceRate}%
+            </p>
+            <p className="mt-0.5 truncate text-[10.5px] text-muted-foreground">
+              {effectiveAttendance.attendance.present} Present days
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => jumpToStudentAttendanceFilter('has-absent')}
+            className="min-w-0 rounded-2xl bg-card p-3.5 text-left transition-all hover:bg-card/80 hover:ring-1 hover:ring-red-500/40 active:scale-[0.98]"
+          >
+            <p className="text-[11px] font-medium text-muted-foreground">Absent Days</p>
+            <p className="mt-1 font-display text-xl font-bold tabular-nums text-red-500 sm:text-2xl">
+              {effectiveAttendance.attendance.absent}
+            </p>
+            <p className="mt-0.5 truncate text-[10.5px] text-muted-foreground">
+              Tap to filter months
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => jumpToStudentAttendanceFilter('has-leave')}
+            className="min-w-0 rounded-2xl bg-card p-3.5 text-left transition-all hover:bg-card/80 hover:ring-1 hover:ring-[#0095F6]/40 active:scale-[0.98]"
+          >
+            <p className="text-[11px] font-medium text-muted-foreground">Leave Days</p>
+            <p className="mt-1 font-display text-xl font-bold tabular-nums text-foreground sm:text-2xl">
+              {effectiveAttendance.attendance.leave}
+            </p>
+            <p className="mt-0.5 truncate text-[10.5px] text-muted-foreground">
+              Tap to filter months
+            </p>
+          </button>
         </div>
 
         {/* 1. HOME / NOTICE BOARD & STUDENT ACADEMIC HUB */}

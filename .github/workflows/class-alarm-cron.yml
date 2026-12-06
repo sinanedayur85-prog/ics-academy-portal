@@ -2,9 +2,9 @@ name: Class Alarm Push Scheduler
 
 on:
   schedule:
-    # Runs every 5 minutes during ICS Academy teaching hours (5:30 AM - 5:25 PM IST = 00:00 - 11:55 UTC),
+    # Runs every 5 minutes during ICS Academy daytime & evening hours (5:30 AM - 11:25 PM IST = 00:00 - 17:55 UTC),
     # Saturday through Thursday (automatically skipping Friday weekly holiday).
-    - cron: '*/5 0-11 * * 0-4,6'
+    - cron: '*/5 0-17 * * 0-4,6'
   workflow_dispatch:
 
 concurrency:

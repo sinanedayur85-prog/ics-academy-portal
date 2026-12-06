@@ -46,6 +46,7 @@ import {
   loadAttendanceOverrides,
   loadCustomNotices,
   loadPeriodAttendanceSubmissions,
+  pairLeaveAndReturnCycles,
   publishCampusNotification,
   saveStudentLeaveRecordsLocalAndSync,
   type AttendanceOverrideMap,
@@ -553,6 +554,8 @@ export function LeaveRegister({
       details: string
       dateLabel: string
       timeLabel: string
+      returnDateLabel?: string
+      returnTimeLabel?: string
       dayStr: string
       monthShort: string
       yearStr: string
@@ -561,29 +564,71 @@ export function LeaveRegister({
 
     const items: UnifiedRecordItem[] = []
 
-    // 1. Leave Register Entries (Departures & Returns)
-    for (const entry of displayedEntries) {
-      const parts = entry.dateString.trim().split(/\s+/)
+    // 1. Leave Register Entries — paired Leave Departure + matching Campus Return in ONE unified card
+    const pairedLeaveCycles = pairLeaveAndReturnCycles(displayedEntries, (e) => e.studentId)
+    for (const cycle of pairedLeaveCycles) {
+      const dep = cycle.departure
+      const ret = cycle.returnEntry
+      const primary = dep ?? ret
+      if (!primary) continue
+      const parts = primary.dateString.trim().split(/\s+/)
       const dayStr = (parts[0] ?? '').padStart(2, '0')
       const monthShort = parts[1] ?? ''
       const yearStr = parts[2] ?? '2026'
-      const isApp = entry.recordType === 'application'
 
-      items.push({
-        id: `lr-${entry.id}`,
-        category: isApp ? 'leave-departure' : 'campus-return',
-        badgeLabel: isApp ? 'Leave Departure' : 'Campus Return',
-        badgeTone: isApp ? 'red' : 'emerald',
-        title: isApp ? `Personal Leave — ${entry.reason}` : 'Returned to Academy Campus',
-        reason: entry.reason,
-        details: entry.details || (isApp ? 'Outpass registered in Leave Register' : 'Verified return to campus'),
-        dateLabel: entry.dateString,
-        timeLabel: entry.timeString,
-        dayStr,
-        monthShort,
-        yearStr,
-        sortMs: entry.createdAtMs,
-      })
+      if (dep && ret) {
+        items.push({
+          id: `lr-${cycle.cycleId}`,
+          category: 'campus-return',
+          badgeLabel: 'Leave & Returned',
+          badgeTone: 'emerald',
+          title: `Personal Leave — ${dep.reason}`,
+          reason: `Departed ${dep.dateString} · ${dep.timeString} → Returned ${ret.dateString} · ${ret.timeString}`,
+          details:
+            [dep.details, ret.details].filter(Boolean).join(' • ') ||
+            'Outpass departure & verified campus return',
+          dateLabel: dep.dateString,
+          timeLabel: dep.timeString,
+          returnDateLabel: ret.dateString,
+          returnTimeLabel: ret.timeString,
+          dayStr,
+          monthShort,
+          yearStr,
+          sortMs: cycle.latestAtMs,
+        })
+      } else if (dep) {
+        items.push({
+          id: `lr-${cycle.cycleId}`,
+          category: 'leave-departure',
+          badgeLabel: 'On Leave',
+          badgeTone: 'red',
+          title: `Personal Leave — ${dep.reason}`,
+          reason: dep.reason,
+          details: dep.details || 'Outpass registered in Leave Register (Not yet returned)',
+          dateLabel: dep.dateString,
+          timeLabel: dep.timeString,
+          dayStr,
+          monthShort,
+          yearStr,
+          sortMs: cycle.latestAtMs,
+        })
+      } else if (ret) {
+        items.push({
+          id: `lr-${cycle.cycleId}`,
+          category: 'campus-return',
+          badgeLabel: 'Campus Return',
+          badgeTone: 'emerald',
+          title: 'Returned to Academy Campus',
+          reason: ret.reason,
+          details: ret.details || 'Verified return to campus',
+          dateLabel: ret.dateString,
+          timeLabel: ret.timeString,
+          dayStr,
+          monthShort,
+          yearStr,
+          sortMs: cycle.latestAtMs,
+        })
+      }
     }
 
     // 2. Period-by-Period Absent & Leave Records for this student
@@ -844,8 +889,8 @@ export function LeaveRegister({
                 </div>
                 <p className="text-xs leading-relaxed text-muted-foreground">
                   {permission.status === 'requested'
-                    ? 'Request sent to your Class Usthad, Staff Secretary, Swadr & Principal. Registration will unlock as soon as approved.'
-                    : 'Ask your Usthad first, then send a request. Once your Class Usthad, Staff Secretary, Swadr, or Principal allows it, you can register Leave or Return immediately.'}
+                    ? 'Request sent to Principal, Swadr & Staff Secretary. Registration will unlock as soon as approved.'
+                    : 'Only the Principal, Swadr, or Staff Secretary can approve student leave & return permissions. Send a request below to unlock your form.'}
                 </p>
               </div>
             </div>
@@ -1162,6 +1207,11 @@ export function LeaveRegister({
                     <div className="shrink-0 text-left font-mono text-[11px] tabular-nums text-muted-foreground sm:text-right">
                       <p className="font-semibold text-foreground">{item.dateLabel}</p>
                       <p>{item.timeLabel}</p>
+                      {item.returnDateLabel ? (
+                        <p className="mt-0.5 text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-400">
+                          Ret: {item.returnDateLabel} · {item.returnTimeLabel}
+                        </p>
+                      ) : null}
                     </div>
                   </li>
                 ))}

@@ -150,7 +150,10 @@ export async function prefetchVapidPublicKey(): Promise<boolean> {
 
 function getNormalizedPortalRole(
   session: ReturnType<typeof getCurrentSessionIdentity>,
-): 'student' | 'usthad' | 'principal' {
+): 'student' | 'usthad' | 'principal' | 'manager' {
+  if (session.role === 'institution' || String(session.actorId || '').startsWith('manager-')) {
+    return 'manager'
+  }
   if (session.isPrincipal || session.role === 'principal') return 'principal'
   if (session.isStaff || session.role === 'usthad') return 'usthad'
   return 'student'

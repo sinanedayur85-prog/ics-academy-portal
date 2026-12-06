@@ -13,9 +13,9 @@ import {
   sendWebPushNotification,
 } from '../_push-web-store.js'
 
-// Catch-up window in minutes so both 1-minute crons (cron-job.org) and 5-minute crons (GitHub Actions)
-// reliably fire each class-start alarm even with minor scheduler jitter, without ever firing twice.
-const ALARM_CATCHUP_WINDOW_MINUTES = 6
+// Catch-up window in minutes so both 1-minute crons (cron-job.org) and 5-minute crons (GitHub Actions,
+// which can experience 10-20 min queue jitter) reliably fire every class alarm without ever firing twice.
+const ALARM_CATCHUP_WINDOW_MINUTES = 25
 
 function timingSafeEqualStr(a, b) {
   const bufA = Buffer.from(String(a || ''), 'utf8')
@@ -337,7 +337,7 @@ export default async function handler(req, res) {
       if (
         settings.fivePmArabicCheckEnabled !== false &&
         diffFivePm >= 0 &&
-        diffFivePm <= 12 &&
+        diffFivePm <= 45 &&
         activeDayClasses.length > 0
       ) {
         const dedupFivePmKey = `${ist.dateKey}__${schedule.actorId}__fivepm`

@@ -36,6 +36,7 @@ import { fetchTtsSpeechAudio } from '@/lib/ai-chat-client'
 import {
   dispatchNotificationNavigation,
   setPendingClassAttendanceTarget,
+  syncNativeAndroidUsthadAlarms,
   triggerSystemNotification,
 } from '@/lib/mobile-pdf'
 import {
@@ -1193,7 +1194,7 @@ export function UsthadClassAlarmManager() {
       })
     }
 
-    void syncUsthadAlarmScheduleToServer({
+    const schedulePayload = {
       actorId: canonicalId,
       actorName: usthad.name,
       slots: grouped,
@@ -1205,7 +1206,12 @@ export function UsthadClassAlarmManager() {
         durationSeconds: settings.durationSeconds,
         ...(isOnLeaveToday ? { onLeaveDateKey: todayKey } : {}),
       },
-    })
+    }
+
+    // 1. Sync to push server for remote FCM / iOS Home Screen Web Push delivery
+    void syncUsthadAlarmScheduleToServer(schedulePayload)
+    // 2. Sync to native Android hardware AlarmManager.setAlarmClock for exact closed-app / offline ringing
+    syncNativeAndroidUsthadAlarms(schedulePayload)
   }, [scheduleVersion])
 
   // Core 1-second Evaluator:
