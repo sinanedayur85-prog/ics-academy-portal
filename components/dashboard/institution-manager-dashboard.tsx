@@ -24,6 +24,7 @@ import { AppUpdateButton } from '@/components/app-update-manager'
 import { BrandLogoMark, BrandWordmark } from '@/components/brand-wordmark'
 import { CampusNotificationBar, CampusNotificationBell } from '@/components/campus-notifications'
 import { InstitutionManagerSwitcher } from '@/components/dashboard/student-switcher'
+import { CalendarDatePicker } from '@/components/ui/calendar-time-pickers'
 import {
   ACADEMY_MANAGER,
   ACADEMY_PRINCIPAL,
@@ -836,16 +837,18 @@ export function InstitutionManagerDashboard() {
             title="All 11 Classes Live Status (BS 5 – 8th)"
             icon={Eye}
             action={
-              <Input
-                type="date"
-                max={getTodayIsoDate()}
+              <CalendarDatePicker
                 value={selectedDate}
-                onChange={(e) => {
+                disallowFuture
+                maxDate={getTodayIsoDate()}
+                onChange={(nextIso) => {
                   const today = getTodayIsoDate()
-                  const next = e.target.value || today
+                  const next = nextIso || today
                   setSelectedDate(next > today ? today : next)
                 }}
-                className="h-9 w-40 rounded-xl font-mono text-xs"
+                ariaLabel="Select campus monitor date from calendar"
+                title="Campus Monitor Date"
+                className="h-9 rounded-xl border-0 bg-muted/70 px-3 text-xs"
               />
             }
           >

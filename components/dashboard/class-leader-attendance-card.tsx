@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { CalendarDatePicker } from '@/components/ui/calendar-time-pickers'
 import { ConfirmActionDialog } from '@/components/ui/confirm-action-dialog'
 import { Input } from '@/components/ui/input'
 import {
@@ -1962,13 +1963,15 @@ export function ClassLeaderAttendanceCard({
               >
                 Date
               </label>
-              <Input
+              <CalendarDatePicker
                 id="leader-attendance-date"
-                type="date"
-                max={todayIso}
                 value={selectedDate}
-                onChange={(e) => setSelectedDate(e.target.value || getTodayDateString())}
-                className="h-9 w-40 rounded-full text-xs tabular-nums"
+                disallowFuture
+                maxDate={todayIso}
+                onChange={(nextIso) => setSelectedDate(nextIso || getTodayDateString())}
+                ariaLabel="Select attendance date from calendar"
+                title="Attendance Date"
+                className="h-9 rounded-full border border-border/60 bg-background px-3 text-xs"
               />
             </div>
           </div>

@@ -30,6 +30,11 @@ import {
 } from 'lucide-react'
 import { ThemeSelect } from '@/components/ui/theme-select'
 import {
+  CalendarDatePicker,
+  CalendarMonthYearPicker,
+  ClockTimePicker,
+} from '@/components/ui/calendar-time-pickers'
+import {
   ABSENT_REASONS,
   ATTENDANCE_LEAVE_REASONS,
   LEAVE_RECORDS_UPDATED_EVENT,
@@ -74,7 +79,6 @@ const MAX_WORDS = 1000
 const MIN_RETURN_HOURS = 12
 const MIN_RETURN_DELAY_MS = MIN_RETURN_HOURS * 60 * 60 * 1000
 
-const DAYS = Array.from({ length: 31 }, (_, i) => String(i + 1).padStart(2, '0'))
 const MONTHS = [
   'Jan',
   'Feb',
@@ -91,27 +95,6 @@ const MONTHS = [
 ] as const
 type MonthShort = (typeof MONTHS)[number]
 
-const ACADEMIC_MONTHS: readonly MonthShort[] = [
-  'Jun',
-  'Jul',
-  'Aug',
-  'Sep',
-  'Oct',
-  'Nov',
-  'Dec',
-  'Jan',
-  'Feb',
-  'Mar',
-  'Apr',
-  'May',
-]
-
-function getDynamicYearStrings(): string[] {
-  return getAvailableYears().map(String)
-}
-
-const HOURS = Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0'))
-const MINUTES = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0'))
 const PERIODS = ['AM', 'PM'] as const
 type Meridiem = (typeof PERIODS)[number]
 
@@ -1080,91 +1063,125 @@ export function LeaveRegister({
             </ThemeSelect>
           </div>
 
-          <div>
-            <label htmlFor="leave-search-month" className="sr-only">
-              Filter by Month
-            </label>
-            <ThemeSelect
-              id="leave-search-month"
-              value={filterMonth}
-              onChange={(e) => {
-                setFilterMonth(e.target.value)
-                setShowAllMatchingRecords(true)
-              }}
-              className="h-10 w-full rounded-xl border-0 bg-background px-2.5 text-xs text-foreground outline-none dark:bg-[#0B1014]"
-            >
-              <option value="all">All Months (June – May)</option>
-              {ACADEMIC_MONTHS.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </ThemeSelect>
+          <div className="flex items-center gap-1">
+            {(() => {
+              const monthIdx =
+                filterMonth !== 'all' ? MONTHS.indexOf(filterMonth as MonthShort) : -1
+              const activeYr =
+                filterYear !== 'all' ? Number(filterYear) : new Date().getFullYear()
+              const monthYearVal =
+                monthIdx >= 0
+                  ? `${activeYr}-${String(monthIdx + 1).padStart(2, '0')}`
+                  : 'overall'
+              const isFiltered = filterMonth !== 'all' || filterYear !== 'all'
+              return (
+                <>
+                  <CalendarMonthYearPicker
+                    id="leave-search-month-year"
+                    value={monthYearVal}
+                    year={activeYr}
+                    allowAllMonths
+                    allMonthsLabel={filterYear === 'all' ? 'All Months' : 'All Months'}
+                    availableYears={getAvailableYears()}
+                    ariaLabel="Filter records by month and year from calendar"
+                    title="Filter Month & Year"
+                    onChange={(nextVal, nextYear) => {
+                      setFilterYear(String(nextYear))
+                      if (nextVal === 'overall') {
+                        setFilterMonth('all')
+                      } else {
+                        const mm = Number(nextVal.split('-')[1])
+                        const mShort = MONTHS[mm - 1]
+                        setFilterMonth(mShort ?? 'all')
+                      }
+                      setShowAllMatchingRecords(true)
+                    }}
+                    className="h-10 w-full flex-1 rounded-xl border-0 bg-background px-2.5 text-xs dark:bg-[#0B1014]"
+                  />
+                  {isFiltered && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFilterMonth('all')
+                        setFilterYear('all')
+                        setFilterDay('all')
+                      }}
+                      title="Reset month & year filter"
+                      aria-label="Reset month and year filter"
+                      className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-background text-muted-foreground transition-colors hover:bg-muted hover:text-foreground dark:bg-[#0B1014]"
+                    >
+                      <RotateCcw className="size-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                </>
+              )
+            })()}
           </div>
 
           <div>
-            <label htmlFor="leave-search-year" className="sr-only">
-              Filter by Year
-            </label>
-            <ThemeSelect
-              id="leave-search-year"
-              value={filterYear}
-              onChange={(e) => {
-                setFilterYear(e.target.value)
-                setShowAllMatchingRecords(true)
-              }}
-              className="h-10 w-full rounded-xl border-0 bg-background px-2.5 text-xs text-foreground outline-none dark:bg-[#0B1014]"
-            >
-              <option value="all">All Years</option>
-              {getDynamicYearStrings().map((y) => (
-                <option key={y} value={y}>
-                  {y}
-                </option>
-              ))}
-            </ThemeSelect>
+            {(() => {
+              const mIdx =
+                filterMonth !== 'all' ? MONTHS.indexOf(filterMonth as MonthShort) : -1
+              const exactDateIso =
+                filterDay !== 'all' && mIdx >= 0 && filterYear !== 'all'
+                  ? `${filterYear}-${String(mIdx + 1).padStart(2, '0')}-${filterDay.padStart(2, '0')}`
+                  : ''
+              return (
+                <CalendarDatePicker
+                  id="leave-search-exact-date"
+                  value={exactDateIso}
+                  allowClear
+                  clearLabel="Any Date"
+                  placeholder="Exact Date"
+                  ariaLabel="Filter records by exact calendar date"
+                  title="Filter by Date"
+                  onChange={(nextIso) => {
+                    if (!nextIso) {
+                      setFilterDay('all')
+                      return
+                    }
+                    const [yr, mm, dd] = nextIso.split('-')
+                    const mShort = MONTHS[Number(mm) - 1]
+                    if (yr) setFilterYear(yr)
+                    if (mShort) setFilterMonth(mShort)
+                    if (dd) setFilterDay(dd)
+                    setShowAllMatchingRecords(true)
+                  }}
+                  className="h-10 w-full rounded-xl border-0 bg-background px-2.5 text-xs dark:bg-[#0B1014]"
+                />
+              )
+            })()}
           </div>
 
-          <div className="grid grid-cols-2 gap-1.5">
-            <div>
-              <label htmlFor="leave-search-day" className="sr-only">
-                Filter by Day
-              </label>
-              <ThemeSelect
-                id="leave-search-day"
-                value={filterDay}
-                onChange={(e) => {
-                  setFilterDay(e.target.value)
+          <div
+            role="group"
+            aria-label="Filter by time of day"
+            className="grid h-10 grid-cols-3 gap-1 rounded-xl bg-background p-1 dark:bg-[#0B1014]"
+          >
+            {(
+              [
+                { value: 'all', label: 'Any' },
+                { value: 'AM', label: 'AM' },
+                { value: 'PM', label: 'PM' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => {
+                  setFilterPeriodTime(opt.value)
                   setShowAllMatchingRecords(true)
                 }}
-                className="h-10 w-full rounded-xl border-0 bg-background px-2 text-xs text-foreground outline-none dark:bg-[#0B1014]"
+                className={cn(
+                  'rounded-lg font-mono text-[11px] font-bold transition-all',
+                  filterPeriodTime === opt.value
+                    ? 'bg-[#0095F6] text-white shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground',
+                )}
               >
-                <option value="all">Any Day</option>
-                {DAYS.map((d) => (
-                  <option key={d} value={d}>
-                    Day {d}
-                  </option>
-                ))}
-              </ThemeSelect>
-            </div>
-
-            <div>
-              <label htmlFor="leave-search-time" className="sr-only">
-                Filter by Time
-              </label>
-              <ThemeSelect
-                id="leave-search-time"
-                value={filterPeriodTime}
-                onChange={(e) => {
-                  setFilterPeriodTime(e.target.value)
-                  setShowAllMatchingRecords(true)
-                }}
-                className="h-10 w-full rounded-xl border-0 bg-background px-2 text-xs text-foreground outline-none dark:bg-[#0B1014]"
-              >
-                <option value="all">Any Time</option>
-                <option value="AM">Morning (AM)</option>
-                <option value="PM">Afternoon/Eve (PM)</option>
-              </ThemeSelect>
-            </div>
+                {opt.label}
+              </button>
+            ))}
           </div>
         </div>
 
@@ -1328,22 +1345,16 @@ export function DateSelectGroup({
           {value.day} {value.month} {value.year}
         </span>
       </div>
-      <div className="relative flex min-w-0 items-center">
-        <CalendarClock
-          className="pointer-events-none absolute left-3 size-4 shrink-0 text-[#0095F6]"
-          aria-hidden="true"
-        />
-        <input
-          id={`${idPrefix}-calendar`}
-          name={`${idPrefix}Date`}
-          type="date"
-          required
-          value={isoValue}
-          max={disallowFuture ? todayIso : undefined}
-          onChange={(e) => handleDateChange(e.target.value)}
-          className="h-11 w-full min-w-0 cursor-pointer rounded-xl border border-border/60 bg-muted/60 pr-3 pl-9 font-mono text-xs font-semibold text-foreground tabular-nums outline-none transition-colors focus:border-[#0095F6] focus:bg-background sm:text-sm"
-        />
-      </div>
+      <CalendarDatePicker
+        id={`${idPrefix}-calendar`}
+        value={isoValue}
+        disallowFuture={disallowFuture}
+        maxDate={disallowFuture ? todayIso : undefined}
+        onChange={handleDateChange}
+        ariaLabel={label}
+        title={label}
+        className="h-11 w-full rounded-xl border border-border/60 bg-muted/60 px-3 text-xs sm:text-sm"
+      />
     </div>
   )
 }
@@ -1411,22 +1422,18 @@ export function TimeSelectGroup({
           </span>
         )}
       </div>
-      <div className="relative flex min-w-0 items-center">
-        <Clock
-          className="pointer-events-none absolute left-3 size-4 shrink-0 text-[#0095F6]"
-          aria-hidden="true"
-        />
-        <input
-          id={`${idPrefix}-clock`}
-          name={`${idPrefix}Time`}
-          type="time"
-          required
-          value={time24Value}
-          max={disallowFuture && isTodaySelected ? nowTime24 : undefined}
-          onChange={(e) => handleTimeChange(e.target.value)}
-          className="h-11 w-full min-w-0 cursor-pointer rounded-xl border border-border/60 bg-muted/60 pr-3 pl-9 font-mono text-xs font-semibold text-foreground tabular-nums outline-none transition-colors focus:border-[#0095F6] focus:bg-background sm:text-sm"
-        />
-      </div>
+      <ClockTimePicker
+        id={`${idPrefix}-clock`}
+        value={time24Value}
+        disallowFuture={disallowFuture && isTodaySelected}
+        maxTime={disallowFuture && isTodaySelected ? nowTime24 : undefined}
+        onResetToLive={onResetToLive}
+        isManual={isManual}
+        onChange={handleTimeChange}
+        ariaLabel={label}
+        title={label}
+        className="h-11 w-full rounded-xl border border-border/60 bg-muted/60 px-3 text-xs sm:text-sm"
+      />
     </div>
   )
 }

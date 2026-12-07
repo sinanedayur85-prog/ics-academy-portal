@@ -70,6 +70,11 @@ import { DeleteActionMenu } from '@/components/ui/delete-action-menu'
 import { MonthYearSelect } from '@/components/ui/month-year-select'
 import { ThemeSelect } from '@/components/ui/theme-select'
 import {
+  CalendarDatePicker,
+  CalendarMonthYearPicker,
+  ClockTimePicker,
+} from '@/components/ui/calendar-time-pickers'
+import {
   CampusNotificationBar,
   CampusNotificationBell,
 } from '@/components/campus-notifications'
@@ -2097,22 +2102,19 @@ export function PrincipalDashboard() {
 
             {/* Compact Icon Quick Actions */}
             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-              <div className="flex h-9 items-center gap-1.5 rounded-full bg-muted/70 px-3">
-                <CalendarClock className="size-3.5 shrink-0 text-[#0095F6]" aria-hidden="true" />
-                <label htmlFor="principal-global-date" className="sr-only">
-                  Monitor Date
-                </label>
-                <input
-                  id="principal-global-date"
-                  type="date"
-                  max={getLocalTodayIsoDate()}
-                  value={clampAttendanceDateToToday(selectedDate)}
-                  onChange={(e) =>
-                    setSelectedDate(clampAttendanceDateToToday(e.target.value || getTodayDateString()))
-                  }
-                  className="w-[110px] bg-transparent text-xs font-semibold text-foreground tabular-nums outline-none"
-                />
-              </div>
+              <CalendarDatePicker
+                id="principal-global-date"
+                value={clampAttendanceDateToToday(selectedDate)}
+                disallowFuture
+                maxDate={getLocalTodayIsoDate()}
+                onChange={(nextIso) =>
+                  setSelectedDate(clampAttendanceDateToToday(nextIso || getTodayDateString()))
+                }
+                ariaLabel="Select monitor date from calendar"
+                title="Monitor Date"
+                compact
+                className="h-9 rounded-full border-0 bg-muted/70 px-3 text-xs"
+              />
               <Button
                 type="button"
                 size="sm"
@@ -2411,46 +2413,35 @@ export function PrincipalDashboard() {
                   ))}
                 </ThemeSelect>
 
-                <ThemeSelect
-                  id="principal-pdf-month"
-                  aria-label="Select Month for Monthly Attendance PDF"
-                  value={pdfExportMonthIdx}
-                  onChange={(e) => setPdfExportMonthIdx(Number(e.target.value))}
-                  className="h-9 w-full rounded-xl bg-muted/65 px-3 text-xs font-semibold text-foreground outline-none"
-                >
-                  {[
-                    'January',
-                    'February',
-                    'March',
-                    'April',
-                    'May',
-                    'June',
-                    'July',
-                    'August',
-                    'September',
-                    'October',
-                    'November',
-                    'December',
-                  ].map((mName, idx) => (
-                    <option key={mName} value={idx}>
-                      {mName}
-                    </option>
-                  ))}
-                </ThemeSelect>
+                <CalendarDatePicker
+                  id="principal-pdf-daily-date"
+                  value={clampAttendanceDateToToday(selectedDate)}
+                  disallowFuture
+                  maxDate={getLocalTodayIsoDate()}
+                  onChange={(nextIso) =>
+                    setSelectedDate(clampAttendanceDateToToday(nextIso || getTodayDateString()))
+                  }
+                  ariaLabel="Select Daily Date for Attendance PDF"
+                  title="Daily Attendance PDF Date"
+                  className="h-9 w-full rounded-xl border-0 bg-muted/65 px-3 text-xs"
+                />
 
-                <ThemeSelect
-                  id="principal-pdf-year"
-                  aria-label="Select Year for Monthly & Yearly Attendance PDF"
-                  value={pdfExportYear}
-                  onChange={(e) => setPdfExportYear(Number(e.target.value))}
-                  className="h-9 w-full rounded-xl bg-muted/65 px-3 font-mono text-xs font-semibold text-foreground tabular-nums outline-none"
-                >
-                  {availablePdfYears.map((yr) => (
-                    <option key={yr} value={yr}>
-                      Year {yr}
-                    </option>
-                  ))}
-                </ThemeSelect>
+                <CalendarMonthYearPicker
+                  id="principal-pdf-month-year"
+                  value={`${pdfExportYear}-${String(pdfExportMonthIdx + 1).padStart(2, '0')}`}
+                  year={pdfExportYear}
+                  availableYears={availablePdfYears}
+                  onChange={(nextVal, nextYear) => {
+                    setPdfExportYear(nextYear)
+                    const mPart = Number(nextVal.split('-')[1])
+                    if (!Number.isNaN(mPart) && mPart >= 1 && mPart <= 12) {
+                      setPdfExportMonthIdx(mPart - 1)
+                    }
+                  }}
+                  ariaLabel="Select Month and Year for Monthly and Yearly Attendance PDF"
+                  title="Monthly & Yearly PDF Period"
+                  className="h-9 w-full rounded-xl border-0 bg-muted/65 px-3 text-xs"
+                />
               </div>
 
               <div className="grid grid-cols-3 gap-2">
@@ -5359,12 +5350,13 @@ export function PrincipalDashboard() {
                                     <span className="text-[10px] font-medium text-muted-foreground">
                                       Start
                                     </span>
-                                    <input
-                                      type="time"
-                                      aria-label={`${period.label} start time`}
+                                    <ClockTimePicker
+                                      ariaLabel={`${period.label} start time`}
+                                      title={`${period.label} Start Time`}
                                       value={start24}
-                                      onChange={(e) => {
-                                        const formattedStart = format24hTo12h(e.target.value)
+                                      compact
+                                      onChange={(next24) => {
+                                        const formattedStart = format24hTo12h(next24)
                                         if (!formattedStart) return
                                         const existingEnd = rawEnd || formattedStart
                                         const nextTime = `${formattedStart} – ${existingEnd}`
@@ -5373,19 +5365,20 @@ export function PrincipalDashboard() {
                                         )
                                         setTtDraft({ ...ttDraft, periods: nextPeriods })
                                       }}
-                                      className="h-8 w-full rounded-lg border border-border/60 bg-card px-2 text-[11px] font-semibold text-foreground outline-none focus:border-[#0095F6]"
+                                      className="h-8 w-full rounded-lg border border-border/60 bg-card px-2 text-[11px]"
                                     />
                                   </div>
                                   <div className="flex flex-col gap-0.5">
                                     <span className="text-[10px] font-medium text-muted-foreground">
                                       End
                                     </span>
-                                    <input
-                                      type="time"
-                                      aria-label={`${period.label} end time`}
+                                    <ClockTimePicker
+                                      ariaLabel={`${period.label} end time`}
+                                      title={`${period.label} End Time`}
                                       value={end24}
-                                      onChange={(e) => {
-                                        const formattedEnd = format24hTo12h(e.target.value)
+                                      compact
+                                      onChange={(next24) => {
+                                        const formattedEnd = format24hTo12h(next24)
                                         if (!formattedEnd) return
                                         const existingStart = rawStart || formattedEnd
                                         const nextTime = `${existingStart} – ${formattedEnd}`
@@ -5394,7 +5387,7 @@ export function PrincipalDashboard() {
                                         )
                                         setTtDraft({ ...ttDraft, periods: nextPeriods })
                                       }}
-                                      className="h-8 w-full rounded-lg border border-border/60 bg-card px-2 text-[11px] font-semibold text-foreground outline-none focus:border-[#0095F6]"
+                                      className="h-8 w-full rounded-lg border border-border/60 bg-card px-2 text-[11px]"
                                     />
                                   </div>
                                 </div>
@@ -5701,12 +5694,13 @@ export function PrincipalDashboard() {
                       <Label htmlFor="pr-dep-date" className="text-xs">
                         Departure Date (Calendar)
                       </Label>
-                      <input
+                      <CalendarDatePicker
                         id="pr-dep-date"
-                        type="date"
                         value={/^\d{4}-\d{2}-\d{2}$/.test(holidayDepartureDate) ? holidayDepartureDate : ''}
-                        onChange={(e) => setHolidayDepartureDate(e.target.value)}
-                        className="h-9 w-full min-w-0 rounded-xl bg-popover px-3 text-xs font-medium text-foreground tabular-nums outline-none dark:[color-scheme:dark]"
+                        onChange={(nextIso) => setHolidayDepartureDate(nextIso)}
+                        ariaLabel="Select holiday departure date"
+                        title="Departure Date"
+                        className="h-9 w-full rounded-xl border-0 bg-popover px-3 text-xs"
                       />
                     </div>
 
@@ -5714,12 +5708,13 @@ export function PrincipalDashboard() {
                       <Label htmlFor="pr-dep-time" className="text-xs">
                         Departure Time (Clock)
                       </Label>
-                      <input
+                      <ClockTimePicker
                         id="pr-dep-time"
-                        type="time"
                         value={/^\d{2}:\d{2}$/.test(holidayDepartureTime) ? holidayDepartureTime : '12:45'}
-                        onChange={(e) => setHolidayDepartureTime(e.target.value)}
-                        className="h-9 w-full min-w-0 rounded-xl bg-popover px-3 text-xs font-medium text-foreground tabular-nums outline-none dark:[color-scheme:dark]"
+                        onChange={(next24) => setHolidayDepartureTime(next24)}
+                        ariaLabel="Select holiday departure time"
+                        title="Departure Time"
+                        className="h-9 w-full rounded-xl border-0 bg-popover px-3 text-xs"
                       />
                     </div>
 
@@ -5727,12 +5722,13 @@ export function PrincipalDashboard() {
                       <Label htmlFor="pr-ret-date" className="text-xs">
                         Return Date (Calendar)
                       </Label>
-                      <input
+                      <CalendarDatePicker
                         id="pr-ret-date"
-                        type="date"
                         value={/^\d{4}-\d{2}-\d{2}$/.test(holidayReturnDate) ? holidayReturnDate : ''}
-                        onChange={(e) => setHolidayReturnDate(e.target.value)}
-                        className="h-9 w-full min-w-0 rounded-xl bg-popover px-3 text-xs font-medium text-foreground tabular-nums outline-none dark:[color-scheme:dark]"
+                        onChange={(nextIso) => setHolidayReturnDate(nextIso)}
+                        ariaLabel="Select holiday return date"
+                        title="Return Date"
+                        className="h-9 w-full rounded-xl border-0 bg-popover px-3 text-xs"
                       />
                     </div>
 
@@ -5740,12 +5736,13 @@ export function PrincipalDashboard() {
                       <Label htmlFor="pr-ret-time" className="text-xs">
                         Return Time (Clock)
                       </Label>
-                      <input
+                      <ClockTimePicker
                         id="pr-ret-time"
-                        type="time"
                         value={/^\d{2}:\d{2}$/.test(holidayReturnTime) ? holidayReturnTime : '07:30'}
-                        onChange={(e) => setHolidayReturnTime(e.target.value)}
-                        className="h-9 w-full min-w-0 rounded-xl bg-popover px-3 text-xs font-medium text-foreground tabular-nums outline-none dark:[color-scheme:dark]"
+                        onChange={(next24) => setHolidayReturnTime(next24)}
+                        ariaLabel="Select holiday return time"
+                        title="Return Time"
+                        className="h-9 w-full rounded-xl border-0 bg-popover px-3 text-xs"
                       />
                     </div>
                   </div>

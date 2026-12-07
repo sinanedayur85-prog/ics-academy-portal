@@ -58,6 +58,7 @@ import { ConfirmActionDialog } from '@/components/ui/confirm-action-dialog'
 import { DeleteActionMenu } from '@/components/ui/delete-action-menu'
 import { MonthYearSelect } from '@/components/ui/month-year-select'
 import { ThemeSelect } from '@/components/ui/theme-select'
+import { CalendarDatePicker, ClockTimePicker } from '@/components/ui/calendar-time-pickers'
 import { AppUpdateButton } from '@/components/app-update-manager'
 import { BrandLogoMark, BrandWordmark } from '@/components/brand-wordmark'
 import {
@@ -2567,18 +2568,20 @@ export function UsthadDashboard() {
                   <label htmlFor="usthad-periods-date" className="sr-only">
                     Attendance Date
                   </label>
-                  <Input
+                  <CalendarDatePicker
                     id="usthad-periods-date"
-                    type="date"
-                    max={attendanceTodayIso}
                     value={clampAttendanceDateToToday(periodAttendanceDate)}
-                    onChange={(e) => {
-                      if (e.target.value) {
-                        setPeriodAttendanceDate(clampAttendanceDateToToday(e.target.value))
+                    disallowFuture
+                    maxDate={attendanceTodayIso}
+                    onChange={(nextIso) => {
+                      if (nextIso) {
+                        setPeriodAttendanceDate(clampAttendanceDateToToday(nextIso))
                         setExpandedPeriodKey(null)
                       }
                     }}
-                    className="h-10 w-40 rounded-full bg-card text-xs font-semibold tabular-nums"
+                    ariaLabel="Select period attendance date from calendar"
+                    title="Attendance Date"
+                    className="h-10 rounded-full border-0 bg-card px-3.5 text-xs"
                   />
                   <Button
                     type="button"
@@ -5018,12 +5021,13 @@ export function UsthadDashboard() {
                       <Label htmlFor="holiday-dep-date" className="text-[11px]">
                         Departure Date (Calendar)
                       </Label>
-                      <input
+                      <CalendarDatePicker
                         id="holiday-dep-date"
-                        type="date"
                         value={/^\d{4}-\d{2}-\d{2}$/.test(holidayDepartureDate) ? holidayDepartureDate : ''}
-                        onChange={(e) => setHolidayDepartureDate(e.target.value)}
-                        className="h-9 w-full min-w-0 rounded-xl bg-popover px-2.5 text-xs font-medium text-foreground tabular-nums outline-none dark:[color-scheme:dark]"
+                        onChange={(nextIso) => setHolidayDepartureDate(nextIso)}
+                        ariaLabel="Select holiday departure date"
+                        title="Departure Date"
+                        className="h-9 w-full rounded-xl border-0 bg-popover px-2.5 text-xs"
                       />
                     </div>
 
@@ -5031,12 +5035,13 @@ export function UsthadDashboard() {
                       <Label htmlFor="holiday-dep-time" className="text-[11px]">
                         Departure Time (Clock)
                       </Label>
-                      <input
+                      <ClockTimePicker
                         id="holiday-dep-time"
-                        type="time"
                         value={/^\d{2}:\d{2}$/.test(holidayDepartureTime) ? holidayDepartureTime : '12:45'}
-                        onChange={(e) => setHolidayDepartureTime(e.target.value)}
-                        className="h-9 w-full min-w-0 rounded-xl bg-popover px-2.5 text-xs font-medium text-foreground tabular-nums outline-none dark:[color-scheme:dark]"
+                        onChange={(next24) => setHolidayDepartureTime(next24)}
+                        ariaLabel="Select holiday departure time"
+                        title="Departure Time"
+                        className="h-9 w-full rounded-xl border-0 bg-popover px-2.5 text-xs"
                       />
                     </div>
 
@@ -5044,12 +5049,13 @@ export function UsthadDashboard() {
                       <Label htmlFor="holiday-ret-date" className="text-[11px]">
                         Return Date (Calendar)
                       </Label>
-                      <input
+                      <CalendarDatePicker
                         id="holiday-ret-date"
-                        type="date"
                         value={/^\d{4}-\d{2}-\d{2}$/.test(holidayReturnDate) ? holidayReturnDate : ''}
-                        onChange={(e) => setHolidayReturnDate(e.target.value)}
-                        className="h-9 w-full min-w-0 rounded-xl bg-popover px-2.5 text-xs font-medium text-foreground tabular-nums outline-none dark:[color-scheme:dark]"
+                        onChange={(nextIso) => setHolidayReturnDate(nextIso)}
+                        ariaLabel="Select holiday return date"
+                        title="Return Date"
+                        className="h-9 w-full rounded-xl border-0 bg-popover px-2.5 text-xs"
                       />
                     </div>
 
@@ -5057,12 +5063,13 @@ export function UsthadDashboard() {
                       <Label htmlFor="holiday-ret-time" className="text-[11px]">
                         Return Time (Clock)
                       </Label>
-                      <input
+                      <ClockTimePicker
                         id="holiday-ret-time"
-                        type="time"
                         value={/^\d{2}:\d{2}$/.test(holidayReturnTime) ? holidayReturnTime : '07:30'}
-                        onChange={(e) => setHolidayReturnTime(e.target.value)}
-                        className="h-9 w-full min-w-0 rounded-xl bg-popover px-2.5 text-xs font-medium text-foreground tabular-nums outline-none dark:[color-scheme:dark]"
+                        onChange={(next24) => setHolidayReturnTime(next24)}
+                        ariaLabel="Select holiday return time"
+                        title="Return Time"
+                        className="h-9 w-full rounded-xl border-0 bg-popover px-2.5 text-xs"
                       />
                     </div>
 

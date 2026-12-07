@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { CalendarDatePicker } from '@/components/ui/calendar-time-pickers'
 import { MonthYearSelect } from '@/components/ui/month-year-select'
 import {
   ABSENT_REASONS,
@@ -1136,17 +1136,19 @@ export function ParentReportModal({
               >
                 Period Date:
               </label>
-              <Input
+              <CalendarDatePicker
                 id="pdf-report-date"
-                type="date"
-                max={getTodayDateString()}
                 value={reportDate}
-                onChange={(e) => {
+                disallowFuture
+                maxDate={getTodayDateString()}
+                onChange={(nextIso) => {
                   const today = getTodayDateString()
-                  const next = e.target.value || today
+                  const next = nextIso || today
                   setReportDate(next > today ? today : next)
                 }}
-                className="h-9 w-38 rounded-full text-xs tabular-nums"
+                ariaLabel="Select period date from calendar"
+                title="Period Date"
+                className="h-9 rounded-full border border-input bg-background px-3 text-xs"
               />
             </div>
 

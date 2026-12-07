@@ -42,6 +42,7 @@ import {
   upsertCampusAcademicRecord,
   type CampusAcademicRecord,
 } from '@/components/dashboard/academic-hub-data'
+import { CalendarDatePicker } from '@/components/ui/calendar-time-pickers'
 import { ConfirmActionDialog } from '@/components/ui/confirm-action-dialog'
 import {
   exportAllClassesSyllabusReportPdf,
@@ -742,17 +743,19 @@ export function StaffSecretaryPanel({
                   <Label htmlFor="staff-meeting-date" className="text-xs font-semibold">
                     Meeting Date
                   </Label>
-                  <Input
+                  <CalendarDatePicker
                     id="staff-meeting-date"
-                    type="date"
-                    max={getTodayIsoDate()}
                     value={meetingDate}
-                    onChange={(e) => {
+                    disallowFuture
+                    maxDate={getTodayIsoDate()}
+                    onChange={(nextIso) => {
                       const today = getTodayIsoDate()
-                      const next = e.target.value || today
+                      const next = nextIso || today
                       setMeetingDate(next > today ? today : next)
                     }}
-                    className="h-10 rounded-xl font-mono text-xs"
+                    ariaLabel="Select staff meeting date from calendar"
+                    title="Meeting Date"
+                    className="h-10 w-full rounded-xl border border-input bg-background px-3 text-xs"
                   />
                 </div>
                 <div className="space-y-1 sm:col-span-2">
