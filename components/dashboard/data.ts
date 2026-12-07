@@ -1207,9 +1207,20 @@ export function authenticateInstitutionManager(
   const cleanedId = normalizeAdmissionKey(identifier)
   const cleanPwd = String(password || '').trim()
   if (!cleanedId || !cleanPwd) return undefined
-  const validIds = new Set(['MGR001', 'MGR1', 'INST001', 'INST1', 'MANAGER', 'INSTITUTION'])
+  const activeMgrKey = normalizeAdmissionKey(ACADEMY_MANAGER.staffId || 'MGR-001')
+  const validIds = new Set<string>([activeMgrKey])
+  if (activeMgrKey === 'MGR001') {
+    validIds.add('MGR001')
+    validIds.add('MGR1')
+    validIds.add('INST001')
+    validIds.add('INST1')
+    validIds.add('MANAGER')
+    validIds.add('INSTITUTION')
+  }
   if (!validIds.has(cleanedId)) return undefined
-  if (cleanPwd !== ACADEMY_MANAGER.defaultPassword) return undefined
+  if (!verifyAccountPassword('manager', cleanPwd, ACADEMY_MANAGER.defaultPassword)) {
+    return undefined
+  }
   return ACADEMY_MANAGER
 }
 
@@ -1838,7 +1849,9 @@ export function getUsthadLeaveAuthorizedClasses(
   if (hasInstitutionWideLeaveAuthority(usthad)) {
     return [...ALL_ACADEMY_CLASS_NAMES]
   }
-  return []
+  // Class Usthads can register leave & return for their own assigned class(es);
+  // subject-only Usthads (no assigned Class Usthad batch) return [].
+  return getAssignedClassesForUsthad(usthad)
 }
 
 export function canUsthadManageLeaveForClass(
@@ -1847,7 +1860,8 @@ export function canUsthadManageLeaveForClass(
   _semester: 1 | 2 = CURRENT_SEMESTER,
 ): boolean {
   if (!usthad || !className) return false
-  return hasInstitutionWideLeaveAuthority(usthad)
+  if (hasInstitutionWideLeaveAuthority(usthad)) return true
+  return isUsthadAssignedClassUsthadOfBatch(usthad, className)
 }
 
 export function findUsthadByStaffId(identifier: string): ClassUsthad | undefined {
@@ -3133,23 +3147,28 @@ export const ACADEMY_PRINCIPAL: PrincipalProfile = {
 export function findPrincipalByIdentifier(identifier: string): PrincipalProfile | undefined {
   const cleaned = normalizeAdmissionKey(identifier)
   if (!cleaned) return undefined
+  const activePrincipalLoginKey = normalizeAdmissionKey(ACADEMY_PRINCIPAL.staffId || 'ADM-001')
   const activePrincipalStaffKey = normalizeAdmissionKey(ACADEMY_PRINCIPAL.usthadStaffId || 'UST-07')
+  const isCustomPrincipalId = activePrincipalLoginKey !== 'ADM001'
+  if (cleaned === activePrincipalLoginKey || cleaned === activePrincipalStaffKey) {
+    return ACADEMY_PRINCIPAL
+  }
   const activePrincipalTokens = extractPersonalUsthadTokens(ACADEMY_PRINCIPAL.name)
   const matchesActivePrincipalName = activePrincipalTokens.some(
     (tok) => tok.length >= 4 && cleaned.includes(tok.toUpperCase()),
   )
   if (
-    cleaned === 'ADM001' ||
-    cleaned === 'ADM1' ||
-    cleaned === 'PRINCIPAL' ||
-    cleaned === 'PRICIPAL' ||
-    cleaned === 'ICSADMIN' ||
-    cleaned === 'ADMIN' ||
-    cleaned === 'PRN001' ||
-    cleaned === activePrincipalStaffKey ||
     matchesActivePrincipalName ||
-    cleaned.startsWith('ADM') ||
-    cleaned.startsWith('PRN')
+    (!isCustomPrincipalId &&
+      (cleaned === 'ADM001' ||
+        cleaned === 'ADM1' ||
+        cleaned === 'PRINCIPAL' ||
+        cleaned === 'PRICIPAL' ||
+        cleaned === 'ICSADMIN' ||
+        cleaned === 'ADMIN' ||
+        cleaned === 'PRN001' ||
+        cleaned.startsWith('ADM') ||
+        cleaned.startsWith('PRN')))
   ) {
     return ACADEMY_PRINCIPAL
   }
@@ -3481,6 +3500,231 @@ export function getPrimaryDeviceOwnerIdentity(): DeviceBoundIdentity | null {
   return loadDeviceBoundIdentity()
 }
 
+export interface StrictPhoneOwnerNotificationProfile {
+  role: 'student' | 'class-leader' | 'usthad' | 'principal' | 'institution'
+  actorId: string
+  actorName: string
+  className: string
+  assignedClasses: string[]
+  isStaff: boolean
+  isPrincipal: boolean
+  identifierHint?: string
+}
+
+/**
+ * Resolves the strictly registered Phone Owner profile for alarms & notifications.
+ * Returns null when NO Phone Owner has been explicitly configured on this device.
+ * Normal logins never override or substitute for the Phone Owner.
+ */
+export function getStrictPhoneOwnerNotificationProfile(): StrictPhoneOwnerNotificationProfile | null {
+  const owner = loadDeviceBoundIdentity()
+  if (!owner || !owner.actorId) return null
+
+  if (owner.role === 'institution' || owner.actorId === ACADEMY_MANAGER.id) {
+    return {
+      role: 'institution',
+      actorId: ACADEMY_MANAGER.id,
+      actorName: ACADEMY_MANAGER.name,
+      className: 'Institution',
+      assignedClasses: [...ALL_ACADEMY_CLASS_NAMES],
+      isStaff: true,
+      isPrincipal: true,
+      identifierHint: ACADEMY_MANAGER.staffId,
+    }
+  }
+
+  if (owner.role === 'principal') {
+    const canonicalPrinId = getCanonicalUsthadId(ACADEMY_PRINCIPAL.usthadId || 'usthad-07')
+    return {
+      role: 'principal',
+      actorId: canonicalPrinId,
+      actorName: ACADEMY_PRINCIPAL.name,
+      className: ACADEMY_PRINCIPAL.assignedClassName || 'BS 3',
+      assignedClasses: [...ALL_ACADEMY_CLASS_NAMES],
+      isStaff: true,
+      isPrincipal: true,
+      identifierHint: ACADEMY_PRINCIPAL.staffId,
+    }
+  }
+
+  if (owner.role === 'usthad') {
+    const canonicalId = getCanonicalUsthadId(owner.actorId)
+    const liveUsthad =
+      OFFICIAL_CLASS_USTHADS.find((u) => getCanonicalUsthadId(u.id) === canonicalId) ??
+      CLASS_USTHADS.find((u) => getCanonicalUsthadId(u.id) === canonicalId)
+    const isPrin = canonicalId === getCanonicalUsthadId(ACADEMY_PRINCIPAL.usthadId)
+    const liveAssigned = isPrin
+      ? [...ALL_ACADEMY_CLASS_NAMES]
+      : liveUsthad
+        ? getUsthadLeaveAuthorizedClasses(liveUsthad, getActiveSemester())
+        : Array.isArray(owner.assignedClasses)
+          ? owner.assignedClasses
+          : []
+    return {
+      role: 'usthad',
+      actorId: canonicalId || owner.actorId,
+      actorName: liveUsthad?.name || owner.actorName,
+      className: liveUsthad?.className || owner.className,
+      assignedClasses: liveAssigned,
+      isStaff: true,
+      isPrincipal: isPrin,
+      identifierHint: liveUsthad?.staffId || owner.identifierHint,
+    }
+  }
+
+  // Student or Class Leader Phone Owner
+  const liveStudent = students.find((s) => s.id === owner.actorId)
+  const resolvedClass = liveStudent?.className || owner.className || ''
+  return {
+    role: owner.role === 'class-leader' ? 'class-leader' : 'student',
+    actorId: liveStudent?.id || owner.actorId,
+    actorName: liveStudent?.name || owner.actorName,
+    className: resolvedClass,
+    assignedClasses: resolvedClass ? [resolvedClass] : [],
+    isStaff: false,
+    isPrincipal: false,
+    identifierHint: owner.identifierHint || liveStudent?.admissionNo,
+  }
+}
+
+/**
+ * Strictly checks whether a notification should be delivered as a phone alert/popup
+ * to this device's explicitly registered Phone Owner.
+ * Returns false if NO Phone Owner is set on this phone.
+ */
+export function isNotificationVisibleForDeviceOwner(notif: CampusNotification): boolean {
+  const owner = getStrictPhoneOwnerNotificationProfile()
+  if (!owner || !owner.actorId) return false
+
+  const myActorId = owner.actorId
+  const myActorName = owner.actorName
+  const normFilter = normalizeClassName(owner.className)
+  const normAssignedClasses = owner.assignedClasses.map((c) => normalizeClassName(c))
+  const normTargetClass = normalizeClassName(notif.targetClass)
+  const normTargetClasses = (notif.targetClasses ?? []).map((c) => normalizeClassName(c))
+
+  // 1. Self-Exclusion
+  if (notif.actorId && myActorId && notif.actorId === myActorId) {
+    return false
+  }
+  if (
+    !notif.actorId &&
+    notif.actorName &&
+    myActorName &&
+    notif.actorName.trim().toLowerCase() === myActorName.trim().toLowerCase()
+  ) {
+    return false
+  }
+
+  // 2. Direct Recipient
+  if (notif.targetRecipientId) {
+    const canonicalMe = myActorId.startsWith('usthad-') ? getCanonicalUsthadId(myActorId) : myActorId
+    const canonicalTarget = notif.targetRecipientId.startsWith('usthad-')
+      ? getCanonicalUsthadId(notif.targetRecipientId)
+      : notif.targetRecipientId
+    return notif.targetRecipientId === myActorId || canonicalTarget === canonicalMe
+  }
+
+  // 2b. Private Usthad Leave Alerts: Strictly Principal & Institution Manager ONLY
+  if (notif.targetPrincipalAndManagerOnly || notif.category === 'usthad-leave-private') {
+    const isManagerOwner =
+      owner.role === 'institution' ||
+      myActorId === ACADEMY_MANAGER.id ||
+      String(myActorId).startsWith('manager-')
+    const isPrincipalOwner =
+      owner.isPrincipal ||
+      owner.role === 'principal' ||
+      myActorId === ACADEMY_PRINCIPAL.id ||
+      getCanonicalUsthadId(myActorId) === getCanonicalUsthadId(ACADEMY_PRINCIPAL.usthadId)
+    return isPrincipalOwner || isManagerOwner
+  }
+
+  if (Array.isArray(notif.targetRecipientIds) && notif.targetRecipientIds.length > 0) {
+    const canonicalMe = myActorId.startsWith('usthad-') ? getCanonicalUsthadId(myActorId) : myActorId
+    return notif.targetRecipientIds.some((rid) => {
+      const canonicalTarget = rid.startsWith('usthad-') ? getCanonicalUsthadId(rid) : rid
+      return rid === myActorId || canonicalTarget === canonicalMe
+    })
+  }
+
+  // 3. Staff Room / Staff-Only Targeting
+  if (notif.targetStaffOnly) {
+    if (!owner.isStaff) return false
+    if (
+      notif.type === 'leave' &&
+      normTargetClass &&
+      normTargetClass !== 'ALL' &&
+      !owner.isPrincipal
+    ) {
+      const ownerUsthad = OFFICIAL_CLASS_USTHADS.find(
+        (u) => getCanonicalUsthadId(u.id) === getCanonicalUsthadId(myActorId),
+      )
+      return (
+        hasInstitutionWideLeaveAuthority(ownerUsthad) ||
+        (ownerUsthad ? isUsthadAssignedClassUsthadOfBatch(ownerUsthad, normTargetClass) : false)
+      )
+    }
+    return true
+  }
+
+  // 4. Batch Group Chat
+  if (notif.type === 'chat') {
+    if (normTargetClass && normTargetClass !== 'ALL') {
+      if (!owner.isStaff) {
+        return normFilter === normTargetClass
+      }
+      return (
+        normFilter === normTargetClass ||
+        normAssignedClasses.includes(normTargetClass)
+      )
+    }
+    return false
+  }
+
+  // 5. Student / Class Leader Phone Owner
+  if (!owner.isStaff) {
+    if (notif.targetStudentId && notif.targetStudentId !== myActorId) {
+      return false
+    }
+    if (notif.type === 'attendance' || notif.type === 'leave') {
+      return Boolean(notif.targetStudentId && notif.targetStudentId === myActorId)
+    }
+    if (normTargetClasses.length > 0 && !normTargetClasses.includes('ALL')) {
+      if (normFilter && !normTargetClasses.includes(normFilter)) {
+        return false
+      }
+    }
+    if (normTargetClass && normTargetClass !== 'ALL') {
+      if (normFilter && normTargetClass !== normFilter) {
+        return false
+      }
+    }
+    return true
+  }
+
+  // 6. Staff (Usthad / Principal / Manager) Phone Owner
+  if (!owner.isPrincipal) {
+    if (normTargetClasses.length > 0 && !normTargetClasses.includes('ALL')) {
+      const matchesAny =
+        (normFilter && normTargetClasses.includes(normFilter)) ||
+        normAssignedClasses.some((c) => normTargetClasses.includes(c))
+      if (!matchesAny) return false
+    }
+    if (normTargetClass && normTargetClass !== 'ALL') {
+      if (notif.type === 'leave') {
+        if (!normAssignedClasses.includes(normTargetClass)) return false
+      } else {
+        const matchesSingle =
+          normFilter === normTargetClass ||
+          normAssignedClasses.includes(normTargetClass)
+        if (!matchesSingle) return false
+      }
+    }
+  }
+
+  return true
+}
+
 function loadDeviceBoundIdentity(): DeviceBoundIdentity | null {
   if (typeof window === 'undefined') return null
   try {
@@ -3568,7 +3812,6 @@ export function getCurrentSessionIdentity(): {
         isPrincipal: true,
         identifierHint: ACADEMY_MANAGER.staffId,
       }
-      bindDeviceNotificationIdentity(identity)
       return {
         isAuthenticated: true,
         hasDeviceIdentity: true,
@@ -3586,7 +3829,6 @@ export function getCurrentSessionIdentity(): {
         isPrincipal: true,
         identifierHint: ACADEMY_PRINCIPAL.staffId,
       }
-      bindDeviceNotificationIdentity(identity)
       return {
         isAuthenticated: true,
         hasDeviceIdentity: true,
@@ -3618,7 +3860,6 @@ export function getCurrentSessionIdentity(): {
         isPrincipal: isPrin,
         identifierHint: usthad?.staffId || staffId || undefined,
       }
-      if (identity.actorId) bindDeviceNotificationIdentity(identity)
       return {
         isAuthenticated: true,
         hasDeviceIdentity: Boolean(identity.actorId),
@@ -3649,7 +3890,6 @@ export function getCurrentSessionIdentity(): {
         isPrincipal: false,
         identifierHint: leaderId || leaderMatch?.student.admissionNo || undefined,
       }
-      if (identity.actorId) bindDeviceNotificationIdentity(identity)
       return {
         isAuthenticated: true,
         hasDeviceIdentity: Boolean(identity.actorId),
@@ -3668,7 +3908,6 @@ export function getCurrentSessionIdentity(): {
       isPrincipal: false,
       identifierHint: st?.admissionNo || undefined,
     }
-    if (identity.actorId) bindDeviceNotificationIdentity(identity)
     return {
       isAuthenticated: Boolean(st),
       hasDeviceIdentity: Boolean(st),
@@ -3761,7 +4000,8 @@ export function isNotificationVisibleForStudent(
   // 3. Staff Room Group Targeting (Usthads & Principal only)
   if (notif.targetStaffOnly) {
     if (studentId || !session.isStaff) return false
-    // Leave/Return permission requests belong strictly to Principal, Swadr, and Staff Secretary
+    // Leave/Return permission requests belong to Principal, Swadr, Staff Secretary,
+    // and the assigned Class Usthad of that student's class (not subject-only Usthads).
     if (
       notif.type === 'leave' &&
       normTargetClass &&
@@ -3771,7 +4011,10 @@ export function isNotificationVisibleForStudent(
       const sessionUsthad = OFFICIAL_CLASS_USTHADS.find(
         (u) => getCanonicalUsthadId(u.id) === getCanonicalUsthadId(myActorId),
       )
-      return hasInstitutionWideLeaveAuthority(sessionUsthad)
+      return (
+        hasInstitutionWideLeaveAuthority(sessionUsthad) ||
+        (sessionUsthad ? isUsthadAssignedClassUsthadOfBatch(sessionUsthad, normTargetClass) : false)
+      )
     }
     return true
   }
@@ -3843,11 +4086,7 @@ export function isNotificationVisibleForStudent(
 
 function isNotificationRelevantForCurrentBrowserSession(notif: CampusNotification): boolean {
   if (typeof window === 'undefined') return false
-  const session = getCurrentSessionIdentity()
-  if (session.role === 'student' || session.role === 'class-leader') {
-    return isNotificationVisibleForStudent(notif, session.actorId, session.className)
-  }
-  return isNotificationVisibleForStudent(notif, undefined, session.className)
+  return isNotificationVisibleForDeviceOwner(notif)
 }
 
 export const CAMPUS_NOTIFICATIONS_STORAGE_KEY = 'ics_campus_notifications_v2'
@@ -4053,6 +4292,12 @@ export type AcademyAdminConfig = {
   swadrUsthadId?: string
   /** Appointed by Manager (Institution Portal): Usthad ID serving as Staff Secretary */
   staffSecretaryUsthadId?: string
+  /** Self-service custom passwords keyed by studentId | canonicalUsthadId | 'principal' | 'manager' */
+  customPasswords?: Record<string, string>
+  /** Custom login ID for Principal (default: 'ADM-001') */
+  principalLoginId?: string
+  /** Custom login ID for Institution Manager (default: 'MGR-001') */
+  managerLoginId?: string
 }
 
 export let ACTIVE_SWADR_USTHAD_ID = 'usthad-05'
@@ -4376,6 +4621,12 @@ export function applyAcademyAdminConfig(config: AcademyAdminConfig): void {
     ACADEMY_PRINCIPAL.avatarUrl = principalSyncedAvatar
   }
 
+  // Apply custom Principal & Institution Manager Login IDs and Manager Password
+  ACADEMY_PRINCIPAL.staffId = config.principalLoginId?.trim() || 'ADM-001'
+  ACADEMY_MANAGER.staffId = config.managerLoginId?.trim() || 'MGR-001'
+  ACADEMY_MANAGER.defaultPassword =
+    config.customPasswords?.['manager']?.trim() || 'ICS@Naeem2026'
+
   const classAssignments = config.classUsthadAssignments ?? {}
   const nextClassUsthads: ClassUsthad[] = BASE_CLASS_USTHADS_SNAPSHOT.map((baseSlot) => {
     const clsName = baseSlot.className
@@ -4589,6 +4840,239 @@ export function saveAcademyAdminConfig(
   }
 
   return stamped
+}
+
+export function getAccountCustomPassword(accountKey: string): string {
+  const key = String(accountKey || '').trim()
+  if (!key) return ''
+  const config = loadAcademyAdminConfig()
+  const saved = config.customPasswords?.[key]
+  return typeof saved === 'string' ? saved.trim() : ''
+}
+
+export function verifyAccountPassword(
+  accountKey: string,
+  enteredPassword: string,
+  fallbackDefaultPassword?: string,
+): boolean {
+  const cleanEntered = String(enteredPassword || '').trim()
+  if (!cleanEntered) return false
+  const customPwd = getAccountCustomPassword(accountKey)
+  if (customPwd) {
+    return cleanEntered === customPwd
+  }
+  if (fallbackDefaultPassword) {
+    return cleanEntered === fallbackDefaultPassword
+  }
+  return true
+}
+
+export function updateStudentPasswordBySelf(
+  studentId: string,
+  newPassword: string,
+): { ok: boolean; error?: string } {
+  const cleanId = String(studentId || '').trim()
+  const cleanPwd = String(newPassword || '').trim()
+  if (!cleanId) {
+    return { ok: false, error: 'Student account not found.' }
+  }
+  if (cleanPwd.length < 4 || cleanPwd.length > 40) {
+    return { ok: false, error: 'Password must be between 4 and 40 characters.' }
+  }
+  const current = loadAcademyAdminConfig()
+  saveAcademyAdminConfig({
+    ...current,
+    customPasswords: {
+      ...(current.customPasswords ?? {}),
+      [cleanId]: cleanPwd,
+    },
+  })
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(`ics_own_password_${cleanId}`, cleanPwd)
+    } catch {
+      // Ignore storage error
+    }
+  }
+  return { ok: true }
+}
+
+export function updateNonStudentCredentialsBySelf(params: {
+  kind: 'usthad' | 'principal' | 'manager'
+  usthadId?: string
+  newLoginId: string
+  newPassword?: string
+}): { ok: boolean; error?: string; updatedLoginId?: string } {
+  const cleanLoginId = String(params.newLoginId || '').trim()
+  const cleanPwd = typeof params.newPassword === 'string' ? params.newPassword.trim() : ''
+
+  if (cleanLoginId.length < 3 || cleanLoginId.length > 24) {
+    return { ok: false, error: 'Login ID must be between 3 and 24 characters.' }
+  }
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(cleanLoginId)) {
+    return {
+      ok: false,
+      error: 'Login ID can only use letters, numbers, dashes (-), underscores (_), or dots (.).',
+    }
+  }
+  if (cleanPwd && (cleanPwd.length < 4 || cleanPwd.length > 40)) {
+    return { ok: false, error: 'Password must be between 4 and 40 characters.' }
+  }
+
+  const normalizedNextId = normalizeAdmissionKey(cleanLoginId)
+  if (!normalizedNextId) {
+    return { ok: false, error: 'Enter a valid Login ID.' }
+  }
+
+  // Prevent collisions with student admission IDs
+  const studentCollision = students.find(
+    (s) => normalizeAdmissionKey(s.admissionNo) === normalizedNextId,
+  )
+  if (studentCollision) {
+    return { ok: false, error: 'This ID is already used by a student account.' }
+  }
+
+  const current = loadAcademyAdminConfig()
+
+  if (params.kind === 'usthad') {
+    const canonicalId = getCanonicalUsthadId(params.usthadId || '')
+    const targetUsthad = OFFICIAL_CLASS_USTHADS.find(
+      (u) => getCanonicalUsthadId(u.id) === canonicalId,
+    )
+    if (!targetUsthad) {
+      return { ok: false, error: 'Usthad profile not found.' }
+    }
+    const otherUsthadCollision = OFFICIAL_CLASS_USTHADS.find(
+      (u) =>
+        getCanonicalUsthadId(u.id) !== canonicalId &&
+        normalizeAdmissionKey(u.staffId) === normalizedNextId,
+    )
+    if (otherUsthadCollision) {
+      return { ok: false, error: 'This Login ID is already used by another Usthad.' }
+    }
+    if (
+      normalizeAdmissionKey(ACADEMY_MANAGER.staffId) === normalizedNextId ||
+      (normalizeAdmissionKey(ACADEMY_PRINCIPAL.staffId) === normalizedNextId &&
+        canonicalId !== getCanonicalUsthadId(ACADEMY_PRINCIPAL.usthadId))
+    ) {
+      return { ok: false, error: 'This Login ID is already assigned to another role.' }
+    }
+
+    const prevEdit = current.editedUsthads?.[canonicalId] ?? {}
+    const nextConfig: AcademyAdminConfig = {
+      ...current,
+      editedUsthads: {
+        ...(current.editedUsthads ?? {}),
+        [canonicalId]: {
+          ...prevEdit,
+          staffId: cleanLoginId,
+        },
+      },
+      ...(cleanPwd
+        ? {
+            customPasswords: {
+              ...(current.customPasswords ?? {}),
+              [canonicalId]: cleanPwd,
+            },
+          }
+        : {}),
+    }
+    saveAcademyAdminConfig(nextConfig)
+
+    if (typeof window !== 'undefined') {
+      try {
+        const loggedInUsthadId = window.localStorage.getItem('loggedInUsthadId') || ''
+        if (getCanonicalUsthadId(loggedInUsthadId) === canonicalId) {
+          window.localStorage.setItem('usthadStaffId', cleanLoginId)
+        }
+        const owner = loadDeviceBoundIdentity()
+        if (owner && owner.role === 'usthad' && getCanonicalUsthadId(owner.actorId) === canonicalId) {
+          bindDeviceNotificationIdentity(
+            { ...owner, identifierHint: cleanLoginId },
+            { forceOverwritePrimaryOwner: true },
+          )
+        }
+      } catch {
+        // Ignore storage error
+      }
+    }
+    return { ok: true, updatedLoginId: cleanLoginId }
+  }
+
+  if (params.kind === 'principal') {
+    const principalCanonicalUsthadId = getCanonicalUsthadId(ACADEMY_PRINCIPAL.usthadId)
+    const usthadCollision = OFFICIAL_CLASS_USTHADS.find(
+      (u) =>
+        getCanonicalUsthadId(u.id) !== principalCanonicalUsthadId &&
+        normalizeAdmissionKey(u.staffId) === normalizedNextId,
+    )
+    if (usthadCollision || normalizeAdmissionKey(ACADEMY_MANAGER.staffId) === normalizedNextId) {
+      return { ok: false, error: 'This Login ID is already assigned to another account.' }
+    }
+    const nextConfig: AcademyAdminConfig = {
+      ...current,
+      principalLoginId: cleanLoginId,
+      ...(cleanPwd
+        ? {
+            customPasswords: {
+              ...(current.customPasswords ?? {}),
+              principal: cleanPwd,
+            },
+          }
+        : {}),
+    }
+    saveAcademyAdminConfig(nextConfig)
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem('loggedInPrincipalId', cleanLoginId)
+        const owner = loadDeviceBoundIdentity()
+        if (owner && owner.role === 'principal') {
+          bindDeviceNotificationIdentity(
+            { ...owner, identifierHint: cleanLoginId },
+            { forceOverwritePrimaryOwner: true },
+          )
+        }
+      } catch {
+        // Ignore storage error
+      }
+    }
+    return { ok: true, updatedLoginId: cleanLoginId }
+  }
+
+  // Institution Manager
+  const staffCollision = OFFICIAL_CLASS_USTHADS.find(
+    (u) => normalizeAdmissionKey(u.staffId) === normalizedNextId,
+  )
+  if (staffCollision || normalizeAdmissionKey(ACADEMY_PRINCIPAL.staffId) === normalizedNextId) {
+    return { ok: false, error: 'This Login ID is already assigned to another account.' }
+  }
+  const nextConfig: AcademyAdminConfig = {
+    ...current,
+    managerLoginId: cleanLoginId,
+    ...(cleanPwd
+      ? {
+          customPasswords: {
+            ...(current.customPasswords ?? {}),
+            manager: cleanPwd,
+          },
+        }
+      : {}),
+  }
+  saveAcademyAdminConfig(nextConfig)
+  if (typeof window !== 'undefined') {
+    try {
+      const owner = loadDeviceBoundIdentity()
+      if (owner && owner.role === 'institution') {
+        bindDeviceNotificationIdentity(
+          { ...owner, identifierHint: cleanLoginId },
+          { forceOverwritePrimaryOwner: true },
+        )
+      }
+    } catch {
+      // Ignore storage error
+    }
+  }
+  return { ok: true, updatedLoginId: cleanLoginId }
 }
 
 export function addStudentByPrincipal(input: {

@@ -1,6 +1,9 @@
 'use client'
 
-import { getCurrentSessionIdentity } from '@/components/dashboard/data'
+import {
+  getStrictPhoneOwnerNotificationProfile,
+  type StrictPhoneOwnerNotificationProfile,
+} from '@/components/dashboard/data'
 
 export type PushSupportState =
   | 'subscribed'
@@ -149,13 +152,13 @@ export async function prefetchVapidPublicKey(): Promise<boolean> {
 }
 
 function getNormalizedPortalRole(
-  session: ReturnType<typeof getCurrentSessionIdentity>,
+  owner: StrictPhoneOwnerNotificationProfile,
 ): 'student' | 'usthad' | 'principal' | 'manager' {
-  if (session.role === 'institution' || String(session.actorId || '').startsWith('manager-')) {
+  if (owner.role === 'institution' || String(owner.actorId || '').startsWith('manager-')) {
     return 'manager'
   }
-  if (session.isPrincipal || session.role === 'principal') return 'principal'
-  if (session.isStaff || session.role === 'usthad') return 'usthad'
+  if (owner.isPrincipal || owner.role === 'principal') return 'principal'
+  if (owner.isStaff || owner.role === 'usthad') return 'usthad'
   return 'student'
 }
 
@@ -261,15 +264,21 @@ export async function syncWebPushSubscription(options?: {
     return { ok: false, state: 'ready' }
   }
 
-  const session = getCurrentSessionIdentity()
-  const effectiveActorId = (options?.overrideActorId || session.actorId || '').trim()
-  if (!effectiveActorId) {
+  // Strictly enforce Phone Owner Gate: Web Push ONLY activates for the registered Phone Owner
+  const owner = getStrictPhoneOwnerNotificationProfile()
+  if (!owner || !owner.actorId) {
     return {
       ok: false,
       state: 'ready',
-      error: 'Sign in first to enable notifications for your account.',
+      ...(requestPermission
+        ? {
+            error:
+              'Please set the Phone Owner on the Login Screen first. Only the Phone Owner receives notifications on this phone.',
+          }
+        : {}),
     }
   }
+  const effectiveActorId = owner.actorId.trim()
 
   const vapid = await fetchVapidPublicKey(false)
   if (!vapid) {
@@ -337,10 +346,10 @@ export async function syncWebPushSubscription(options?: {
         },
       },
       actorId: effectiveActorId,
-      actorRole: getNormalizedPortalRole(session),
-      actorName: session.actorName || 'Campus Member',
-      className: options?.overrideClassName || session.className || '',
-      assignedClasses: session.assignedClasses || [],
+      actorRole: getNormalizedPortalRole(owner),
+      actorName: owner.actorName || 'Campus Member',
+      className: owner.className || '',
+      assignedClasses: owner.assignedClasses || [],
       platform,
     })
 

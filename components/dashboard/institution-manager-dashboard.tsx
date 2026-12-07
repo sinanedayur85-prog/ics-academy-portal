@@ -23,6 +23,7 @@ import {
 import { AppUpdateButton } from '@/components/app-update-manager'
 import { BrandLogoMark, BrandWordmark } from '@/components/brand-wordmark'
 import { CampusNotificationBar, CampusNotificationBell } from '@/components/campus-notifications'
+import { InstitutionManagerSwitcher } from '@/components/dashboard/student-switcher'
 import {
   ACADEMY_MANAGER,
   ACADEMY_PRINCIPAL,
@@ -461,17 +462,7 @@ export function InstitutionManagerDashboard() {
             <AppUpdateButton />
             <CampusNotificationBell className="text-foreground/85 hover:text-foreground dark:text-white/90 dark:hover:text-white" />
             <ThemeToggle className="text-foreground/85 hover:text-foreground dark:text-white/90 dark:hover:text-white" />
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={handleSignOut}
-              aria-label="Sign Out"
-              className="h-9 rounded-full px-2.5 text-xs font-semibold sm:px-3.5"
-            >
-              <LogOut className="size-3.5 sm:mr-1.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Sign Out</span>
-            </Button>
+            <InstitutionManagerSwitcher onSignOut={handleSignOut} />
           </div>
         </div>
       </header>

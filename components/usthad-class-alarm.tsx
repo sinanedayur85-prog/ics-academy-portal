@@ -21,8 +21,8 @@ import {
   USTHAD_LEAVE_RECORDS_UPDATED_EVENT,
   getActiveAcademyClosure,
   getCanonicalUsthadId,
-  getCurrentSessionIdentity,
   getNoticeTargetClasses,
+  getPrimaryDeviceOwnerIdentity,
   getUsthadActiveLeaveForDate,
   getUsthadEffectivePeriodsForDate,
   loadCustomNotices,
@@ -189,20 +189,25 @@ function parseExactPeriodStartMinutes(timeRange: string): number {
   return hour * 60 + minute
 }
 
+/**
+ * Strictly resolves the Usthad eligible for alarms on THIS phone.
+ * ONLY fires/schedules alarms when a Phone Owner is explicitly configured
+ * AND that Phone Owner is an Usthad or Principal (never for non-owners or temporary logins).
+ */
 function resolveEligibleUsthadForCurrentDevice(): {
   usthad: ClassUsthad
   roleHint: 'usthad' | 'principal'
 } | null {
-  const session = getCurrentSessionIdentity()
-  if (!session.hasDeviceIdentity || !session.actorId) return null
-  if (session.role !== 'usthad' && session.role !== 'principal') return null
-  if (session.actorId === ACADEMY_MANAGER.id) return null
+  const owner = getPrimaryDeviceOwnerIdentity()
+  if (!owner || !owner.actorId) return null
+  if (owner.role !== 'usthad' && owner.role !== 'principal') return null
+  if (owner.actorId === ACADEMY_MANAGER.id) return null
 
-  const canonicalId = getCanonicalUsthadId(session.actorId)
+  const canonicalId = getCanonicalUsthadId(owner.actorId)
   const matched =
     OFFICIAL_CLASS_USTHADS.find((u) => getCanonicalUsthadId(u.id) === canonicalId) ??
     CLASS_USTHADS.find((u) => getCanonicalUsthadId(u.id) === canonicalId) ??
-    (session.isPrincipal
+    (owner.isPrincipal || owner.role === 'principal'
       ? OFFICIAL_CLASS_USTHADS.find(
           (u) => getCanonicalUsthadId(u.id) === getCanonicalUsthadId(ACADEMY_PRINCIPAL.usthadId),
         )
@@ -211,7 +216,7 @@ function resolveEligibleUsthadForCurrentDevice(): {
   if (!matched) return null
   return {
     usthad: matched,
-    roleHint: session.role === 'principal' ? 'principal' : 'usthad',
+    roleHint: owner.role === 'principal' ? 'principal' : 'usthad',
   }
 }
 
@@ -1169,7 +1174,22 @@ export function UsthadClassAlarmManager() {
   // so Class Start, +10m Reminder, and 5:00 PM Arabic Check fire when app is closed
   useEffect(() => {
     const eligible = resolveEligibleUsthadForCurrentDevice()
-    if (!eligible) return
+    if (!eligible) {
+      // Phone Owner is NOT an Usthad/Principal (or no Phone Owner is set) -> clear any native Android alarms
+      syncNativeAndroidUsthadAlarms({
+        actorId: '',
+        actorName: '',
+        slots: [],
+        holidays: [],
+        settings: {
+          classAlarmEnabled: false,
+          tenMinOrbitVoiceEnabled: false,
+          fivePmArabicCheckEnabled: false,
+          durationSeconds: 30,
+        },
+      })
+      return
+    }
     const { usthad } = eligible
     const canonicalId = getCanonicalUsthadId(usthad.id)
     const todayKey = getLocalDateKey(new Date())

@@ -14,6 +14,8 @@ import {
 } from 'lucide-react'
 import {
   getCurrentSessionIdentity,
+  getStrictPhoneOwnerNotificationProfile,
+  isNotificationVisibleForDeviceOwner,
   isNotificationVisibleForStudent,
   pullCampusStateFromServer,
   subscribeRealtimeCampusNotificationsAndDelivery,
@@ -79,26 +81,35 @@ export function CampusNotificationBar({
 }) {
   useEffect(() => {
     const syncAndroidIdentityNow = () => {
-      const currentSession = getCurrentSessionIdentity()
-      const resolvedActorId = (studentId || currentSession.actorId || '').trim()
-      if (!resolvedActorId) return
+      // Strictly bind native Android FCM notifications ONLY to the explicitly registered Phone Owner.
+      const owner = getStrictPhoneOwnerNotificationProfile()
+      if (!owner || !owner.actorId) {
+        syncNativeAndroidNotificationIdentity({
+          actorId: '',
+          actorName: '',
+          role: 'student',
+          className: '',
+          assignedClasses: [],
+        })
+        return
+      }
       syncNativeAndroidNotificationIdentity({
-        actorId: resolvedActorId,
-        actorName: currentSession.actorName || '',
+        actorId: owner.actorId,
+        actorName: owner.actorName || '',
         role:
-          currentSession.role === 'institution' || resolvedActorId.startsWith('manager-')
+          owner.role === 'institution' || owner.actorId.startsWith('manager-')
             ? 'manager'
-            : currentSession.isPrincipal
+            : owner.isPrincipal || owner.role === 'principal'
               ? 'principal'
-              : currentSession.isStaff
+              : owner.isStaff
                 ? 'usthad'
                 : 'student',
-        className: classNameFilter || currentSession.className || '',
-        assignedClasses: currentSession.assignedClasses || [],
+        className: owner.className || '',
+        assignedClasses: owner.assignedClasses || [],
       })
     }
 
-    // Sync signed-in or Primary Phone Owner identity to Native Android APK FCM & Web Push (zero user clicks needed)
+    // Sync Primary Phone Owner identity to Native Android APK FCM & Web Push
     syncAndroidIdentityNow()
     const androidSyncRetry = window.setTimeout(syncAndroidIdentityNow, 1500)
     const androidSyncRetry2 = window.setTimeout(syncAndroidIdentityNow, 4500)
@@ -106,8 +117,6 @@ export function CampusNotificationBar({
       if (!isAndroidNativeApp()) {
         void syncWebPushSubscription({
           requestPermission: false,
-          overrideActorId: studentId,
-          overrideClassName: classNameFilter,
         })
       }
     }
@@ -174,8 +183,6 @@ export function CampusNotificationBar({
         if (!isAndroidNativeApp()) {
           void syncWebPushSubscription({
             requestPermission: false,
-            overrideActorId: studentId,
-            overrideClassName: classNameFilter,
           })
         }
         try {
@@ -239,12 +246,13 @@ export function CampusNotificationBar({
       const notif = custom.detail
       if (!notif || !notif.id) return
 
-      // Strictly enforce personal student, recipient & batch visibility rules
-      if (!isNotificationVisibleForStudent(notif, studentId, classNameFilter)) {
+      // Strictly enforce Phone Owner Gate: ONLY the registered Phone Owner receives phone notifications.
+      const owner = getStrictPhoneOwnerNotificationProfile()
+      if (!owner || !isNotificationVisibleForDeviceOwner(notif)) {
         return
       }
 
-      const toastKey = `${LAST_TOASTED_NOTIF_ID_KEY}_${getScopeStorageSuffix(studentId, classNameFilter)}`
+      const toastKey = `${LAST_TOASTED_NOTIF_ID_KEY}_${owner.actorId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60)}`
       const lastToasted = window.sessionStorage.getItem(toastKey)
       if (lastToasted === notif.id) return
       window.sessionStorage.setItem(toastKey, notif.id)
@@ -273,9 +281,7 @@ export function CampusNotificationBar({
       let resolvedTitle = notif.title
       let resolvedMessage = notif.message
       if (notif.type === 'chat' && notif.actorId) {
-        const session = getCurrentSessionIdentity()
-        const currentActorId = (studentId || session.actorId || '').trim()
-        const savedNick = resolveLocalSavedChatNickname(currentActorId, notif.actorId)
+        const savedNick = resolveLocalSavedChatNickname(owner.actorId, notif.actorId)
         if (savedNick) {
           if (notif.targetRecipientId) {
             resolvedTitle = savedNick

@@ -38,13 +38,17 @@ import {
   findUsthadByStaffId,
   getCanonicalUsthadId,
   getPrimaryDeviceOwnerIdentity,
+  normalizeAdmissionKey,
   students,
+  verifyAccountPassword,
   type ClassUsthad,
   type DeviceBoundIdentity,
 } from '@/components/dashboard/data'
 import {
   isAndroidNativeApp,
   peekPendingClassAttendanceTarget,
+  syncNativeAndroidNotificationIdentity,
+  syncNativeAndroidUsthadAlarms,
   type PendingClassAttendanceTarget,
 } from '@/lib/mobile-pdf'
 import {
@@ -355,14 +359,20 @@ export function LoginPortal({
     }
 
     if (ownerRoleInput === 'institution') {
-      const cleanUpper = cleanId.toUpperCase()
+      const cleanedMgr = normalizeAdmissionKey(cleanId)
+      const activeMgrKey = normalizeAdmissionKey(ACADEMY_MANAGER.staffId || 'MGR-001')
       const matchesManager =
-        cleanUpper === ACADEMY_MANAGER.staffId.toUpperCase() ||
-        cleanId.toLowerCase().includes('naeem')
+        cleanedMgr === activeMgrKey ||
+        (activeMgrKey === 'MGR001' &&
+          (cleanedMgr === 'MGR001' ||
+            cleanedMgr === 'MGR1' ||
+            cleanedMgr === 'INST001' ||
+            cleanedMgr === 'MANAGER' ||
+            cleanId.toLowerCase().includes('naeem')))
       if (!matchesManager) {
         setOwnerFeedback({
           kind: 'error',
-          text: 'Manager ID not recognized. Enter the official Manager ID (e.g. MGR-001).',
+          text: `Manager ID not recognized. Enter your official Manager ID (e.g. ${ACADEMY_MANAGER.staffId}).`,
         })
         return
       }
@@ -481,6 +491,25 @@ export function LoginPortal({
 
   async function handleClearPhoneOwner() {
     clearDeviceNotificationIdentity()
+    syncNativeAndroidNotificationIdentity({
+      actorId: '',
+      actorName: '',
+      role: 'student',
+      className: '',
+      assignedClasses: [],
+    })
+    syncNativeAndroidUsthadAlarms({
+      actorId: '',
+      actorName: '',
+      slots: [],
+      holidays: [],
+      settings: {
+        classAlarmEnabled: false,
+        tenMinOrbitVoiceEnabled: false,
+        fivePmArabicCheckEnabled: false,
+        durationSeconds: 30,
+      },
+    })
     if (!isAndroidNativeApp()) {
       await disableWebPushSubscription()
     }
@@ -488,7 +517,7 @@ export function LoginPortal({
     setOwnerEditorOpen(false)
     setOwnerFeedback({
       kind: 'success',
-      text: 'Phone Owner cleared. This device will not receive logged-out notifications.',
+      text: 'Phone Owner cleared. This device will not receive alarms or notifications.',
     })
   }
 
@@ -497,8 +526,6 @@ export function LoginPortal({
     const data = new FormData(event.currentTarget)
     const identifier = String(data.get('identifier') ?? '').trim()
     const password = String(data.get('password') ?? '').trim()
-    // Primary Phone Owner is only changed via the top Phone Owner card; normal logins never overwrite an existing owner
-    const forceOverwritePrimaryOwner = false
 
     // Strictly block Da'wa College IDs and logins inside the ICS English School portal
     if (portalScope === 'english-school') {
@@ -512,23 +539,15 @@ export function LoginPortal({
     if (role.id === 'student' && password.length > 0) {
       const matchedStudent = findStudentByAdmissionNo(identifier)
       if (matchedStudent && onStudentLogin) {
+        if (!verifyAccountPassword(matchedStudent.id, password)) {
+          setInvalidRoleId(role.id)
+          setErrorMessage('Incorrect password. Please enter the password set in your Profile menu.')
+          return
+        }
         setInvalidRoleId(null)
         window.localStorage.setItem('loggedInStudentId', matchedStudent.id)
         window.localStorage.setItem(`ics_own_password_${matchedStudent.id}`, password)
         window.localStorage.setItem('authRole', 'student')
-        bindDeviceNotificationIdentity(
-          {
-            role: 'student',
-            actorId: matchedStudent.id,
-            actorName: matchedStudent.name,
-            className: matchedStudent.className,
-            assignedClasses: [matchedStudent.className],
-            isStaff: false,
-            isPrincipal: false,
-            identifierHint: matchedStudent.admissionNo,
-          },
-          { forceOverwritePrimaryOwner },
-        )
         onStudentLogin()
         return
       }
@@ -537,23 +556,15 @@ export function LoginPortal({
         password === DEMO_STUDENT.password &&
         onStudentLogin
       ) {
+        if (!verifyAccountPassword(students[0].id, password)) {
+          setInvalidRoleId(role.id)
+          setErrorMessage('Incorrect password. Please enter the password set in your Profile menu.')
+          return
+        }
         setInvalidRoleId(null)
         window.localStorage.setItem('loggedInStudentId', students[0].id)
         window.localStorage.setItem(`ics_own_password_${students[0].id}`, password)
         window.localStorage.setItem('authRole', 'student')
-        bindDeviceNotificationIdentity(
-          {
-            role: 'student',
-            actorId: students[0].id,
-            actorName: students[0].name,
-            className: students[0].className,
-            assignedClasses: [students[0].className],
-            isStaff: false,
-            isPrincipal: false,
-            identifierHint: students[0].admissionNo,
-          },
-          { forceOverwritePrimaryOwner },
-        )
         onStudentLogin()
         return
       }
@@ -562,6 +573,11 @@ export function LoginPortal({
     if (role.id === 'class-leader' && password.length > 0) {
       const matchedLeader = findClassLeaderByIdentifier(identifier)
       if (matchedLeader && (onClassLeaderLogin || onStudentLogin)) {
+        if (!verifyAccountPassword(matchedLeader.student.id, password)) {
+          setInvalidRoleId(role.id)
+          setErrorMessage('Incorrect password. Please enter the password set in your Profile menu.')
+          return
+        }
         setInvalidRoleId(null)
         window.localStorage.setItem('loggedInStudentId', matchedLeader.student.id)
         window.localStorage.setItem(`ics_own_password_${matchedLeader.student.id}`, password)
@@ -571,19 +587,6 @@ export function LoginPortal({
           matchedLeader.roleTitle,
         )
         window.localStorage.setItem('authRole', 'class-leader')
-        bindDeviceNotificationIdentity(
-          {
-            role: 'class-leader',
-            actorId: matchedLeader.student.id,
-            actorName: matchedLeader.student.name,
-            className: matchedLeader.student.className,
-            assignedClasses: [matchedLeader.student.className],
-            isStaff: false,
-            isPrincipal: false,
-            identifierHint: matchedLeader.leaderId,
-          },
-          { forceOverwritePrimaryOwner },
-        )
         if (onClassLeaderLogin) {
           onClassLeaderLogin()
         } else {
@@ -598,29 +601,16 @@ export function LoginPortal({
         findUsthadByStaffId(identifier) ??
         (identifier.toUpperCase() === 'TCH-0217' ? CLASS_USTHADS[0] : undefined)
       if (matchedUsthad && onUsthadLogin) {
+        const canonicalUsthadId = getCanonicalUsthadId(matchedUsthad.id)
+        if (!verifyAccountPassword(canonicalUsthadId, password)) {
+          setInvalidRoleId(role.id)
+          setErrorMessage('Incorrect password. Please enter the password set in your Profile menu.')
+          return
+        }
         setInvalidRoleId(null)
         window.localStorage.setItem('loggedInUsthadId', matchedUsthad.id)
         window.localStorage.setItem('usthadStaffId', matchedUsthad.staffId)
         window.localStorage.setItem('authRole', 'usthad')
-        const canonicalUsthadId = getCanonicalUsthadId(matchedUsthad.id)
-        const isPrin = canonicalUsthadId === getCanonicalUsthadId(ACADEMY_PRINCIPAL.usthadId)
-        bindDeviceNotificationIdentity(
-          {
-            role: 'usthad',
-            actorId: canonicalUsthadId,
-            actorName: matchedUsthad.name,
-            className: matchedUsthad.className,
-            assignedClasses: isPrin
-              ? ACADEMY_PRINCIPAL.assignedClasses || ['BS 3', 'BS 1']
-              : matchedUsthad.teachingBatches && matchedUsthad.teachingBatches.length > 0
-                ? [...matchedUsthad.teachingBatches]
-                : [matchedUsthad.className],
-            isStaff: true,
-            isPrincipal: isPrin,
-            identifierHint: matchedUsthad.staffId,
-          },
-          { forceOverwritePrimaryOwner },
-        )
         onUsthadLogin(matchedUsthad)
         return
       }
@@ -629,6 +619,11 @@ export function LoginPortal({
     if (role.id === 'principal' && password.length > 0) {
       const matchedPrincipal = findPrincipalByIdentifier(identifier)
       if (matchedPrincipal && onPrincipalLogin) {
+        if (!verifyAccountPassword('principal', password)) {
+          setInvalidRoleId(role.id)
+          setErrorMessage('Incorrect password. Please enter the Principal password set in your Profile menu.')
+          return
+        }
         setInvalidRoleId(null)
         window.localStorage.setItem(
           'loggedInPrincipalId',
@@ -639,19 +634,6 @@ export function LoginPortal({
           ACADEMY_PRINCIPAL.usthadId,
         )
         window.localStorage.setItem('authRole', 'principal')
-        bindDeviceNotificationIdentity(
-          {
-            role: 'principal',
-            actorId: ACADEMY_PRINCIPAL.usthadId,
-            actorName: ACADEMY_PRINCIPAL.name,
-            className: ACADEMY_PRINCIPAL.assignedClassName || 'BS 3',
-            assignedClasses: ACADEMY_PRINCIPAL.assignedClasses || ['BS 3', 'BS 1'],
-            isStaff: true,
-            isPrincipal: true,
-            identifierHint: ACADEMY_PRINCIPAL.staffId,
-          },
-          { forceOverwritePrimaryOwner },
-        )
         onPrincipalLogin()
         return
       }
@@ -664,19 +646,6 @@ export function LoginPortal({
         setErrorMessage(null)
         window.localStorage.setItem('loggedInManagerId', ACADEMY_MANAGER.id)
         window.localStorage.setItem('authRole', 'institution')
-        bindDeviceNotificationIdentity(
-          {
-            role: 'institution',
-            actorId: ACADEMY_MANAGER.id,
-            actorName: ACADEMY_MANAGER.name,
-            className: 'Institution',
-            assignedClasses: [...ALL_ACADEMY_CLASS_NAMES],
-            isStaff: true,
-            isPrincipal: true,
-            identifierHint: ACADEMY_MANAGER.staffId,
-          },
-          { forceOverwritePrimaryOwner },
-        )
         onInstitutionLogin()
         return
       }
