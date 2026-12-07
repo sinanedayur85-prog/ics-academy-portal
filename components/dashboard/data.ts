@@ -410,14 +410,14 @@ export function parseMonthId(monthId: string): { year: number; monthNumber: numb
 
 export function getAvailableYears(extraYears: number[] = []): number[] {
   const currentYear = new Date().getFullYear()
-  const startYear = 2025
-  const endYear = Math.max(2031, currentYear + 5)
+  const startYear = Math.min(2020, currentYear - 5)
+  const endYear = Math.max(2050, currentYear + 25)
   const set = new Set<number>()
   for (let y = startYear; y <= endYear; y++) {
     set.add(y)
   }
   for (const extra of extraYears) {
-    if (Number.isFinite(extra) && extra >= 2020 && extra <= 2100) {
+    if (Number.isFinite(extra) && extra >= 1900 && extra <= 2199) {
       set.add(Math.floor(extra))
     }
   }

@@ -49,6 +49,16 @@ const WEEKDAY_LABELS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'] as const
 const HOUR_OPTIONS_12 = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const
 const MINUTE_STOPS_5 = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55] as const
 
+const PERPETUAL_MIN_YEAR = 1900
+const PERPETUAL_MAX_YEAR = 2199
+const YEAR_PAGE_SIZE = 12
+
+function getYearPageStart(year: number): number {
+  const anchor = 2020
+  const pageIndex = Math.floor((year - anchor) / YEAR_PAGE_SIZE)
+  return Math.max(PERPETUAL_MIN_YEAR, anchor + pageIndex * YEAR_PAGE_SIZE)
+}
+
 function pad2(n: number): string {
   return String(Math.max(0, Math.floor(n))).padStart(2, '0')
 }
@@ -226,29 +236,41 @@ export function CalendarDatePicker({
 
   const [cursorYear, setCursorYear] = useState<number>(parsedValue?.year ?? parsedToday.year)
   const [cursorMonth, setCursorMonth] = useState<number>(parsedValue?.month ?? parsedToday.month)
+  const [yearPageStart, setYearPageStart] = useState<number>(
+    getYearPageStart(parsedValue?.year ?? parsedToday.year),
+  )
 
   const handleOpen = () => {
     const base = parseIsoDate(value) ?? parseIsoDate(getLocalTodayIso())!
     setCursorYear(base.year)
     setCursorMonth(base.month)
+    setYearPageStart(getYearPageStart(base.year))
     setViewMode('days')
     setOpen(true)
   }
 
   const maxParsed = effectiveMax ? parseIsoDate(effectiveMax) : null
   const minParsed = minDate ? parseIsoDate(minDate) : null
+  const minAllowedYear = minParsed ? minParsed.year : PERPETUAL_MIN_YEAR
+  const maxAllowedYear = maxParsed ? maxParsed.year : PERPETUAL_MAX_YEAR
 
   const canGoNextMonth = useMemo(() => {
-    if (!maxParsed) return true
-    if (cursorYear < maxParsed.year) return true
-    return cursorYear === maxParsed.year && cursorMonth < maxParsed.month
-  }, [cursorYear, cursorMonth, maxParsed])
+    if (cursorYear > maxAllowedYear) return false
+    if (maxParsed) {
+      if (cursorYear < maxParsed.year) return true
+      return cursorYear === maxParsed.year && cursorMonth < maxParsed.month
+    }
+    return cursorYear < maxAllowedYear || cursorMonth < 12
+  }, [cursorYear, cursorMonth, maxParsed, maxAllowedYear])
 
   const canGoPrevMonth = useMemo(() => {
-    if (!minParsed) return true
-    if (cursorYear > minParsed.year) return true
-    return cursorYear === minParsed.year && cursorMonth > minParsed.month
-  }, [cursorYear, cursorMonth, minParsed])
+    if (cursorYear < minAllowedYear) return false
+    if (minParsed) {
+      if (cursorYear > minParsed.year) return true
+      return cursorYear === minParsed.year && cursorMonth > minParsed.month
+    }
+    return cursorYear > minAllowedYear || cursorMonth > 1
+  }, [cursorYear, cursorMonth, minParsed, minAllowedYear])
 
   const dayCells = useMemo(() => {
     const firstDow = new Date(cursorYear, cursorMonth - 1, 1).getDay()
@@ -264,14 +286,18 @@ export function CalendarDatePicker({
   }, [cursorYear, cursorMonth])
 
   const yearGrid = useMemo(() => {
-    const endYear = maxParsed ? maxParsed.year : Math.max(parsedToday.year + 5, cursorYear + 4)
-    const startYear = Math.min(2020, minParsed?.year ?? 2020, cursorYear - 4)
     const list: number[] = []
-    for (let y = startYear; y <= endYear; y++) {
-      list.push(y)
+    for (let i = 0; i < YEAR_PAGE_SIZE; i++) {
+      const yr = yearPageStart + i
+      if (yr <= PERPETUAL_MAX_YEAR) {
+        list.push(yr)
+      }
     }
     return list
-  }, [maxParsed, minParsed, parsedToday.year, cursorYear])
+  }, [yearPageStart])
+
+  const canGoPrevYearPage = yearPageStart > minAllowedYear
+  const canGoNextYearPage = yearPageStart + YEAR_PAGE_SIZE <= maxAllowedYear
 
   const handleSelectIso = (iso: string) => {
     if (effectiveMax && iso > effectiveMax) return
@@ -315,71 +341,92 @@ export function CalendarDatePicker({
         <div className="mb-3 flex items-center justify-between gap-2">
           <button
             type="button"
-            disabled={viewMode === 'days' && !canGoPrevMonth}
+            disabled={
+              (viewMode === 'days' && !canGoPrevMonth) ||
+              (viewMode === 'months' && cursorYear <= minAllowedYear) ||
+              (viewMode === 'years' && !canGoPrevYearPage)
+            }
             onClick={() => {
               if (viewMode === 'days') {
                 if (cursorMonth === 1) {
                   setCursorMonth(12)
-                  setCursorYear((y) => y - 1)
+                  setCursorYear((y) => Math.max(minAllowedYear, y - 1))
                 } else {
                   setCursorMonth((m) => m - 1)
                 }
+              } else if (viewMode === 'months') {
+                setCursorYear((y) => Math.max(minAllowedYear, y - 1))
               } else {
-                setCursorYear((y) => y - 1)
+                setYearPageStart((s) => Math.max(PERPETUAL_MIN_YEAR, s - YEAR_PAGE_SIZE))
               }
             }}
-            aria-label="Previous"
+            aria-label={viewMode === 'years' ? 'Previous 12 years' : 'Previous'}
             className="flex size-9 items-center justify-center rounded-xl bg-muted/70 text-foreground transition-colors hover:bg-muted disabled:opacity-35"
           >
             <ChevronLeft className="size-4" aria-hidden="true" />
           </button>
 
           <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setViewMode((m) => (m === 'months' ? 'days' : 'months'))}
-              className={cn(
-                'rounded-xl px-2.5 py-1.5 text-xs font-bold transition-colors',
-                viewMode === 'months'
-                  ? 'bg-[#0095F6] text-white'
-                  : 'bg-muted/60 text-foreground hover:bg-muted',
-              )}
-            >
-              {MONTH_FULL_NAMES[cursorMonth - 1]}
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode((m) => (m === 'years' ? 'days' : 'years'))}
-              className={cn(
-                'rounded-xl px-2.5 py-1.5 font-mono text-xs font-bold tabular-nums transition-colors',
-                viewMode === 'years'
-                  ? 'bg-[#0095F6] text-white'
-                  : 'bg-muted/60 text-foreground hover:bg-muted',
-              )}
-            >
-              {cursorYear}
-            </button>
+            {viewMode === 'years' ? (
+              <button
+                type="button"
+                onClick={() => setViewMode('days')}
+                className="rounded-xl bg-[#0095F6] px-3 py-1.5 font-mono text-xs font-bold text-white tabular-nums transition-colors"
+              >
+                {yearGrid[0]} – {yearGrid[yearGrid.length - 1]}
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setViewMode((m) => (m === 'months' ? 'days' : 'months'))}
+                  className={cn(
+                    'rounded-xl px-2.5 py-1.5 text-xs font-bold transition-colors',
+                    viewMode === 'months'
+                      ? 'bg-[#0095F6] text-white'
+                      : 'bg-muted/60 text-foreground hover:bg-muted',
+                  )}
+                >
+                  {MONTH_FULL_NAMES[cursorMonth - 1]}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setYearPageStart(getYearPageStart(cursorYear))
+                    setViewMode('years')
+                  }}
+                  className="rounded-xl bg-muted/60 px-2.5 py-1.5 font-mono text-xs font-bold text-foreground tabular-nums transition-colors hover:bg-muted"
+                >
+                  {cursorYear}
+                </button>
+              </>
+            )}
           </div>
 
           <button
             type="button"
             disabled={
               (viewMode === 'days' && !canGoNextMonth) ||
-              (viewMode !== 'days' && Boolean(maxParsed && cursorYear >= maxParsed.year))
+              (viewMode === 'months' && cursorYear >= maxAllowedYear) ||
+              (viewMode === 'years' && !canGoNextYearPage)
             }
             onClick={() => {
               if (viewMode === 'days') {
                 if (cursorMonth === 12) {
                   setCursorMonth(1)
-                  setCursorYear((y) => y + 1)
+                  setCursorYear((y) => Math.min(maxAllowedYear, y + 1))
                 } else {
                   setCursorMonth((m) => m + 1)
                 }
+              } else if (viewMode === 'months') {
+                setCursorYear((y) => Math.min(maxAllowedYear, y + 1))
               } else {
-                setCursorYear((y) => y + 1)
+                setYearPageStart((s) =>
+                  Math.min(PERPETUAL_MAX_YEAR - YEAR_PAGE_SIZE + 1, s + YEAR_PAGE_SIZE),
+                )
               }
             }}
-            aria-label="Next"
+            aria-label={viewMode === 'years' ? 'Next 12 years' : 'Next'}
             className="flex size-9 items-center justify-center rounded-xl bg-muted/70 text-foreground transition-colors hover:bg-muted disabled:opacity-35"
           >
             <ChevronRight className="size-4" aria-hidden="true" />
@@ -474,19 +521,25 @@ export function CalendarDatePicker({
           </div>
         )}
 
-        {/* Year Jump Grid */}
+        {/* Year Jump Grid (Perpetual 12-Year Calendar Pages) */}
         {viewMode === 'years' && (
-          <div className="grid max-h-56 grid-cols-3 gap-2 overflow-y-auto py-1 pr-0.5">
+          <div className="grid grid-cols-3 gap-2 py-1">
             {yearGrid.map((yr) => {
               const isSelected = yr === cursorYear
+              const isCurrentYear = yr === parsedToday.year
+              const isDisabled = yr < minAllowedYear || yr > maxAllowedYear
               return (
                 <button
                   key={yr}
                   type="button"
+                  disabled={isDisabled}
                   onClick={() => {
                     setCursorYear(yr)
                     if (maxParsed && yr === maxParsed.year && cursorMonth > maxParsed.month) {
                       setCursorMonth(maxParsed.month)
+                    }
+                    if (minParsed && yr === minParsed.year && cursorMonth < minParsed.month) {
+                      setCursorMonth(minParsed.month)
                     }
                     setViewMode('months')
                   }}
@@ -494,7 +547,10 @@ export function CalendarDatePicker({
                     'flex h-11 items-center justify-center rounded-xl font-mono text-xs font-bold tabular-nums transition-all active:scale-95',
                     isSelected
                       ? 'bg-[#0095F6] text-white shadow-xs'
-                      : 'bg-muted/55 text-foreground hover:bg-muted',
+                      : isCurrentYear
+                        ? 'bg-[#0095F6]/15 text-[#0077CC] ring-1 ring-[#0095F6]/45 dark:text-[#0095F6]'
+                        : 'bg-muted/55 text-foreground hover:bg-muted',
+                    isDisabled && 'cursor-not-allowed opacity-30 hover:bg-muted/55',
                   )}
                 >
                   {yr}
@@ -594,23 +650,30 @@ export function CalendarMonthYearPicker({
       : rawMonth
 
   const [cursorYear, setCursorYear] = useState<number>(activeYear)
+  const [yearPageStart, setYearPageStart] = useState<number>(getYearPageStart(activeYear))
 
-  const yearList = useMemo(() => {
-    const base =
-      availableYears && availableYears.length > 0
-        ? [...availableYears]
-        : [2024, 2025, 2026, 2027, 2028, currentYear]
-    if (!base.includes(activeYear)) base.push(activeYear)
-    if (!base.includes(currentYear)) base.push(currentYear)
-    const unique = Array.from(new Set(base)).sort((a, b) => a - b)
-    return disallowFuture ? unique.filter((y) => y <= currentYear) : unique
-  }, [availableYears, activeYear, currentYear, disallowFuture])
+  // Perpetual calendar bounds: every past & future year (1900 - 2199), clamped only when disallowFuture is true
+  void availableYears
+  const minAllowedYear = PERPETUAL_MIN_YEAR
+  const maxAllowedYear = disallowFuture ? currentYear : PERPETUAL_MAX_YEAR
 
-  const minAllowedYear = Math.min(...yearList, 2020)
-  const maxAllowedYear = disallowFuture ? currentYear : Math.max(...yearList, currentYear + 5)
+  const yearPage = useMemo(() => {
+    const list: number[] = []
+    for (let i = 0; i < YEAR_PAGE_SIZE; i++) {
+      const yr = yearPageStart + i
+      if (yr <= PERPETUAL_MAX_YEAR) {
+        list.push(yr)
+      }
+    }
+    return list
+  }, [yearPageStart])
+
+  const canGoPrevYearPage = yearPageStart > minAllowedYear
+  const canGoNextYearPage = yearPageStart + YEAR_PAGE_SIZE <= maxAllowedYear
 
   const handleOpen = () => {
     setCursorYear(activeYear)
+    setYearPageStart(getYearPageStart(activeYear))
     setShowYearGrid(false)
     setOpen(true)
   }
@@ -669,13 +732,19 @@ export function CalendarMonthYearPicker({
         title={title}
         subtitle={`${displayMonthLabel} · ${activeYear}`}
       >
-        {/* Year Stepper Bar */}
+        {/* Year / Decade Stepper Bar */}
         <div className="mb-3 flex items-center justify-between gap-2">
           <button
             type="button"
-            disabled={cursorYear <= minAllowedYear}
-            onClick={() => setCursorYear((y) => Math.max(minAllowedYear, y - 1))}
-            aria-label="Previous year"
+            disabled={showYearGrid ? !canGoPrevYearPage : cursorYear <= minAllowedYear}
+            onClick={() => {
+              if (showYearGrid) {
+                setYearPageStart((s) => Math.max(PERPETUAL_MIN_YEAR, s - YEAR_PAGE_SIZE))
+              } else {
+                setCursorYear((y) => Math.max(minAllowedYear, y - 1))
+              }
+            }}
+            aria-label={showYearGrid ? 'Previous 12 years' : 'Previous year'}
             className="flex size-9 items-center justify-center rounded-xl bg-muted/70 text-foreground transition-colors hover:bg-muted disabled:opacity-35"
           >
             <ChevronLeft className="size-4" aria-hidden="true" />
@@ -683,7 +752,13 @@ export function CalendarMonthYearPicker({
 
           <button
             type="button"
-            onClick={() => setShowYearGrid((v) => !v)}
+            onClick={() => {
+              setShowYearGrid((v) => {
+                const next = !v
+                if (next) setYearPageStart(getYearPageStart(cursorYear))
+                return next
+              })
+            }}
             className={cn(
               'inline-flex items-center gap-1.5 rounded-xl px-4 py-2 font-mono text-sm font-bold tabular-nums transition-colors',
               showYearGrid
@@ -691,7 +766,11 @@ export function CalendarMonthYearPicker({
                 : 'bg-muted/65 text-foreground hover:bg-muted',
             )}
           >
-            <span>{cursorYear}</span>
+            <span>
+              {showYearGrid
+                ? `${yearPage[0]} – ${yearPage[yearPage.length - 1]}`
+                : cursorYear}
+            </span>
             <ChevronDown
               className={cn('size-3.5 transition-transform', showYearGrid && 'rotate-180')}
               aria-hidden="true"
@@ -700,9 +779,17 @@ export function CalendarMonthYearPicker({
 
           <button
             type="button"
-            disabled={cursorYear >= maxAllowedYear}
-            onClick={() => setCursorYear((y) => Math.min(maxAllowedYear, y + 1))}
-            aria-label="Next year"
+            disabled={showYearGrid ? !canGoNextYearPage : cursorYear >= maxAllowedYear}
+            onClick={() => {
+              if (showYearGrid) {
+                setYearPageStart((s) =>
+                  Math.min(PERPETUAL_MAX_YEAR - YEAR_PAGE_SIZE + 1, s + YEAR_PAGE_SIZE),
+                )
+              } else {
+                setCursorYear((y) => Math.min(maxAllowedYear, y + 1))
+              }
+            }}
+            aria-label={showYearGrid ? 'Next 12 years' : 'Next year'}
             className="flex size-9 items-center justify-center rounded-xl bg-muted/70 text-foreground transition-colors hover:bg-muted disabled:opacity-35"
           >
             <ChevronRight className="size-4" aria-hidden="true" />
@@ -710,13 +797,16 @@ export function CalendarMonthYearPicker({
         </div>
 
         {showYearGrid ? (
-          <div className="grid max-h-56 grid-cols-3 gap-2 overflow-y-auto py-1">
-            {yearList.map((yr) => {
+          <div className="grid grid-cols-3 gap-2 py-1">
+            {yearPage.map((yr) => {
               const isSelected = yr === cursorYear
+              const isCurrentYear = yr === currentYear
+              const isDisabled = yr < minAllowedYear || yr > maxAllowedYear
               return (
                 <button
                   key={yr}
                   type="button"
+                  disabled={isDisabled}
                   onClick={() => {
                     setCursorYear(yr)
                     setShowYearGrid(false)
@@ -725,7 +815,10 @@ export function CalendarMonthYearPicker({
                     'flex h-11 items-center justify-center rounded-xl font-mono text-xs font-bold tabular-nums transition-all active:scale-95',
                     isSelected
                       ? 'bg-[#0095F6] text-white shadow-xs'
-                      : 'bg-muted/55 text-foreground hover:bg-muted',
+                      : isCurrentYear
+                        ? 'bg-[#0095F6]/15 text-[#0077CC] ring-1 ring-[#0095F6]/45 dark:text-[#0095F6]'
+                        : 'bg-muted/55 text-foreground hover:bg-muted',
+                    isDisabled && 'cursor-not-allowed opacity-30 hover:bg-muted/55',
                   )}
                 >
                   {yr}
@@ -795,10 +888,25 @@ export function CalendarMonthYearPicker({
           </button>
           <button
             type="button"
-            onClick={() => setOpen(false)}
-            className="rounded-xl bg-muted px-3.5 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-muted/80"
+            onClick={() => {
+              if (cursorYear !== activeYear) {
+                if (isOverall) {
+                  commitOverall(cursorYear)
+                } else {
+                  commitMonth(activeMonth, cursorYear)
+                }
+              } else {
+                setOpen(false)
+              }
+            }}
+            className={cn(
+              'rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors',
+              cursorYear !== activeYear
+                ? 'bg-[#0095F6] font-bold text-white hover:bg-[#0077CC]'
+                : 'bg-muted text-foreground hover:bg-muted/80',
+            )}
           >
-            Close
+            {cursorYear !== activeYear ? `Set ${cursorYear}` : 'Close'}
           </button>
         </div>
       </PickerModalShell>
