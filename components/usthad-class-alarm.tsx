@@ -35,6 +35,7 @@ import {
 import { fetchTtsSpeechAudio } from '@/lib/ai-chat-client'
 import {
   dispatchNotificationNavigation,
+  isAndroidNativeApp,
   setPendingClassAttendanceTarget,
   syncNativeAndroidUsthadAlarms,
   triggerSystemNotification,
@@ -890,30 +891,39 @@ export function UsthadClassAlarmManager() {
       stopAlarmAudioAndTimers()
       const duration = alarm.kind === 'five-pm-arabic' ? 30 : settings.durationSeconds
       const resolvedAlarm: ActiveClassAlarm = { ...alarm, durationSeconds: duration }
+      const isManualPreview = resolvedAlarm.slotKey.startsWith('preview-')
+      const onAndroidApk = isAndroidNativeApp()
+
+      // On Android APK, real scheduled/push alarms use the phone's single default alarm sound
+      // via native ClassAlarmActivity — never layer the in-app WebAudio bell or a second notification on top.
+      const playWebBell = !onAndroidApk || isManualPreview
+
       setSelectedClassIndex(0)
       setActiveAlarm(resolvedAlarm)
       setRemainingSeconds(duration)
 
-      const ringOnce = () => {
-        if (settings.soundEnabled) {
-          const ctx = getOrCreateAudioContext()
-          if (ctx) {
-            playSingleAcademyBellBurst(ctx, settings.ringtone)
-          }
-        }
-        if (settings.vibrationEnabled) {
-          try {
-            if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-              navigator.vibrate([450, 200, 450])
+      if (playWebBell) {
+        const ringOnce = () => {
+          if (settings.soundEnabled) {
+            const ctx = getOrCreateAudioContext()
+            if (ctx) {
+              playSingleAcademyBellBurst(ctx, settings.ringtone)
             }
-          } catch {
-            // Ignore unsupported vibrate
+          }
+          if (settings.vibrationEnabled) {
+            try {
+              if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+                navigator.vibrate([450, 200, 450])
+              }
+            } catch {
+              // Ignore unsupported vibrate
+            }
           }
         }
-      }
 
-      ringOnce()
-      chimeIntervalRef.current = window.setInterval(ringOnce, 1750)
+        ringOnce()
+        chimeIntervalRef.current = window.setInterval(ringOnce, 1750)
+      }
 
       const startedAt = Date.now()
       countdownIntervalRef.current = window.setInterval(() => {
@@ -928,6 +938,10 @@ export function UsthadClassAlarmManager() {
       stopTimeoutRef.current = window.setTimeout(() => {
         dismissAlarm()
       }, duration * 1000)
+
+      if (onAndroidApk) {
+        return
+      }
 
       const primary = resolvedAlarm.classes[0]
       if (!primary) return
@@ -1248,6 +1262,11 @@ export function UsthadClassAlarmManager() {
       const customNotices = loadCustomNotices()
       const submissions = loadPeriodAttendanceSubmissions()
 
+      const hasNativeAndroidScheduler =
+        isAndroidNativeApp() &&
+        typeof window !== 'undefined' &&
+        typeof window.ICSNativeBridge?.scheduleUsthadAlarms === 'function'
+
       // 1) Exact Class Start Alarm
       if (!activeAlarmRef.current && settings.classAlarmEnabled) {
         for (const group of grouped) {
@@ -1269,6 +1288,10 @@ export function UsthadClassAlarmManager() {
           }
 
           markFiredKeyForDate(dateKey, slotKey)
+          // Native Android AlarmManager already fires ClassAlarmActivity with the phone's single default alarm sound
+          if (hasNativeAndroidScheduler) {
+            return
+          }
           startRingingAlarm(
             {
               kind: 'class-start',
@@ -1334,7 +1357,7 @@ export function UsthadClassAlarmManager() {
           })
 
           markFiredKeyForDate(dateKey, fivePmKey)
-          if (pendingSlots.length > 0) {
+          if (pendingSlots.length > 0 && !hasNativeAndroidScheduler) {
             startRingingAlarm(
               {
                 kind: 'five-pm-arabic',
@@ -1519,6 +1542,11 @@ export function UsthadClassAlarmManager() {
         durationSeconds?: number
         notificationId?: string
       }>).detail
+      // On Android APK, native ClassAlarmActivity already shows the full-screen alarm & plays the
+      // single default phone alarm tone — ignore duplicate foreground push bells for class-start/5PM.
+      if (isAndroidNativeApp() && detail?.alarmKind !== 'ten-min-reminder') {
+        return
+      }
       if (detail && (detail.alarmKind || detail.href || detail.subject)) {
         triggerPushAlarmPopup(detail)
       } else {

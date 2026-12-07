@@ -2426,7 +2426,7 @@ jobs:
               private int remainingSeconds = 30;
               private int notifyId = 65001;
 
-              private Ringtone ringtone = null;
+              private static Ringtone activeRingtone = null;
               private Vibrator vibrator = null;
               private TextView countdownView = null;
               private final Handler handler = new Handler(Looper.getMainLooper());
@@ -2808,32 +2808,35 @@ jobs:
 
               private void startAlarmSoundAndVibrate() {
                   stopRingAndVibrate();
-                  try {
-                      Uri alarmUri = RingtoneManager.getActualDefaultRingtoneUri(this, RingtoneManager.TYPE_ALARM);
-                      if (alarmUri == null) {
-                          alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
-                      }
-                      if (alarmUri == null) {
-                          alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
-                      }
-                      if (alarmUri != null) {
-                          ringtone = RingtoneManager.getRingtone(getApplicationContext(), alarmUri);
-                          if (ringtone != null) {
-                              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                                  ringtone.setAudioAttributes(
-                                      new AudioAttributes.Builder()
-                                          .setUsage(AudioAttributes.USAGE_ALARM)
-                                          .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                          .build()
-                                  );
-                              }
-                              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                                  ringtone.setLooping(true);
-                              }
-                              ringtone.play();
+                  synchronized (ClassAlarmActivity.class) {
+                      try {
+                          Uri alarmUri = RingtoneManager.getActualDefaultRingtoneUri(this, RingtoneManager.TYPE_ALARM);
+                          if (alarmUri == null) {
+                              alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
                           }
+                          if (alarmUri == null) {
+                              alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+                          }
+                          if (alarmUri != null) {
+                              Ringtone rt = RingtoneManager.getRingtone(getApplicationContext(), alarmUri);
+                              if (rt != null) {
+                                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                                      rt.setAudioAttributes(
+                                          new AudioAttributes.Builder()
+                                              .setUsage(AudioAttributes.USAGE_ALARM)
+                                              .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                              .build()
+                                      );
+                                  }
+                                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                                      rt.setLooping(true);
+                                  }
+                                  activeRingtone = rt;
+                                  rt.play();
+                              }
+                          }
+                      } catch (Exception ignored) {
                       }
-                  } catch (Exception ignored) {
                   }
 
                   try {
@@ -2851,12 +2854,16 @@ jobs:
               }
 
               private void stopRingAndVibrate() {
-                  try {
-                      if (ringtone != null && ringtone.isPlaying()) {
-                          ringtone.stop();
+                  synchronized (ClassAlarmActivity.class) {
+                      try {
+                          if (activeRingtone != null) {
+                              if (activeRingtone.isPlaying()) {
+                                  activeRingtone.stop();
+                              }
+                              activeRingtone = null;
+                          }
+                      } catch (Exception ignored) {
                       }
-                      ringtone = null;
-                  } catch (Exception ignored) {
                   }
                   try {
                       if (vibrator != null) {
@@ -3385,19 +3392,6 @@ jobs:
                           title != null ? title : "ICS Academy Class Alarm",
                           body != null ? body : "Time for class attendance"
                       );
-
-                      if (MainActivity.isActivityInForeground()) {
-                          MainActivity.dispatchClassAlarmToForeground(
-                              data.get("alarmKind"),
-                              data.get("classLabel"),
-                              data.get("periodLabel"),
-                              data.get("subject"),
-                              data.get("timeRange"),
-                              data.get("hrefYes"),
-                              durationSec,
-                              data.get("notificationId")
-                          );
-                      }
                   } catch (Exception ignored) {
                   } finally {
                       // Queue next day's exact hardware alarms immediately
@@ -3470,7 +3464,8 @@ jobs:
               public static final String ICS_NOTIF_GROUP_KEY = "com.icsacademy.manhappatta.UPDATES";
               private static final String CHANNEL_ID = "ics_academy_updates";
               private static final String CALL_CHANNEL_ID = "ics_academy_calls";
-              private static final String ALARM_CHANNEL_ID = "ics_academy_class_alarms";
+              private static final String LEGACY_ALARM_CHANNEL_ID = "ics_academy_class_alarms";
+              private static final String ALARM_CHANNEL_ID = "ics_academy_class_alarms_v2";
               private static final int SUMMARY_NOTIFY_ID = 44000;
               private static final String PREF_UNREAD_CHATS = "unreadChatsJson_v1";
               private static final String FIRESTORE_PROJECT_ID = "${fsProjectId}";
@@ -4511,29 +4506,26 @@ jobs:
 
               public static void ensureAlarmChannelForContext(Context ctx, NotificationManager manager) {
                   if (ctx == null || manager == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+                  try {
+                      if (manager.getNotificationChannel(LEGACY_ALARM_CHANNEL_ID) != null) {
+                          manager.deleteNotificationChannel(LEGACY_ALARM_CHANNEL_ID);
+                      }
+                  } catch (Exception ignored) {
+                  }
                   NotificationChannel existing = manager.getNotificationChannel(ALARM_CHANNEL_ID);
                   if (existing != null) return;
+                  // Sound & vibration are played exclusively by ClassAlarmActivity (single default phone alarm tone)
+                  // so the notification channel itself stays silent and never overlaps or echoes.
                   NotificationChannel channel = new NotificationChannel(
                       ALARM_CHANNEL_ID,
                       "ICS Academy Class Alarms",
                       NotificationManager.IMPORTANCE_HIGH
                   );
                   channel.setDescription("Full-screen class start, +10m attendance reminder, and 5:00 PM Arabic check alarms");
-                  channel.enableVibration(true);
-                  channel.setVibrationPattern(new long[]{0L, 500L, 250L, 500L, 600L});
+                  channel.setSound(null, null);
+                  channel.enableVibration(false);
                   channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
                   channel.setBypassDnd(true);
-                  Uri alarmUri = RingtoneManager.getActualDefaultRingtoneUri(ctx, RingtoneManager.TYPE_ALARM);
-                  if (alarmUri == null) {
-                      alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
-                  }
-                  if (alarmUri != null) {
-                      AudioAttributes attrs = new AudioAttributes.Builder()
-                          .setUsage(AudioAttributes.USAGE_ALARM)
-                          .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                          .build();
-                      channel.setSound(alarmUri, attrs);
-                  }
                   manager.createNotificationChannel(channel);
               }
 
@@ -4658,6 +4650,7 @@ jobs:
                       .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                       .setOngoing(true)
                       .setAutoCancel(true)
+                      .setSilent(true)
                       .setTimeoutAfter((durationSec + 10L) * 1000L)
                       .setContentIntent(fullScreenPendingIntent)
                       .setFullScreenIntent(fullScreenPendingIntent, true);
@@ -4682,7 +4675,6 @@ jobs:
                   }
 
                   Notification built = builder.build();
-                  built.flags |= Notification.FLAG_INSISTENT;
                   manager.notify(alarmNotifyId, built);
 
                   try {
@@ -4804,20 +4796,9 @@ jobs:
                               }
                           } catch (Exception ignored) {
                           }
-                          if (MainActivity.isActivityInForeground()) {
-                              MainActivity.dispatchClassAlarmToForeground(
-                                  data.get("alarmKind"),
-                                  data.get("classLabel"),
-                                  data.get("periodLabel"),
-                                  data.get("subject"),
-                                  data.get("timeRange"),
-                                  data.get("href"),
-                                  durationSec,
-                                  notifId
-                              );
-                          } else {
-                              showFullScreenClassAlarm(data, title, body);
-                          }
+                          // Always launch the native full-screen ClassAlarmActivity (single default phone alarm sound)
+                          // instead of also ringing the WebView alarm bell on top of Android's sound.
+                          showFullScreenClassAlarm(data, title, body);
                           return;
                       }
 
