@@ -77,7 +77,11 @@ import { UsthadAlarmSettingsButton } from '@/components/usthad-class-alarm'
 import { UsthadAcademicHub } from '@/components/dashboard/campus-academic-hub'
 import { CampusMessenger } from '@/components/dashboard/campus-messenger'
 import { ClassLeaderAttendanceCard } from '@/components/dashboard/class-leader-attendance-card'
-import { exportPrincipalDailyAttendanceVectorPdf } from '@/components/dashboard/daily-attendance-pdf'
+import {
+  exportPrincipalDailyAttendanceVectorPdf,
+  exportPrincipalMonthlyAttendanceVectorPdf,
+  exportPrincipalYearlyAttendanceVectorPdf,
+} from '@/components/dashboard/daily-attendance-pdf'
 import { exportNoticeAsPdf, printOfficialNotice } from '@/components/dashboard/notice-pdf'
 import {
   ABSENT_REASONS,
@@ -111,6 +115,7 @@ import {
   getActiveStaffSecretaryUsthadId,
   getAssignedClassesForUsthad,
   getAttendancePeriodTimeLockStatus,
+  getAvailableYears,
   getCanonicalUsthadId,
   getClassLeadersForClass,
   getClassSemesterTimetable,
@@ -661,6 +666,10 @@ export function PrincipalDashboard() {
   }, [ttEditClass, configVersion])
 
   const [dailyPdfBusy, setDailyPdfBusy] = useState(false)
+  const [pdfExportBusy, setPdfExportBusy] = useState<null | 'daily' | 'monthly' | 'yearly'>(null)
+  const [pdfExportClass, setPdfExportClass] = useState<string>('ALL')
+  const [pdfExportYear, setPdfExportYear] = useState<number>(() => new Date().getFullYear())
+  const [pdfExportMonthIdx, setPdfExportMonthIdx] = useState<number>(() => new Date().getMonth())
   const [monitorView, setMonitorView] = useState<'classes' | 'attendance' | 'unheld'>('classes')
   const [showPeriodOverrideForm, setShowPeriodOverrideForm] = useState(false)
   const [expandedUsthadId, setExpandedUsthadId] = useState<string | null>(null)
@@ -674,19 +683,54 @@ export function PrincipalDashboard() {
     onConfirm: () => void
   } | null>(null)
 
-  const handleExportCampusDailyAttendancePdf = async () => {
-    if (dailyPdfBusy) return
+  const availablePdfYears = useMemo(
+    () => getAvailableYears([pdfExportYear, new Date().getFullYear()]),
+    [pdfExportYear],
+  )
+
+  const handleExportAttendanceVectorPdf = async (
+    kind: 'daily' | 'monthly' | 'yearly',
+    classOverride?: string,
+  ) => {
+    if (dailyPdfBusy || pdfExportBusy) return
+    const targetClass = classOverride ?? pdfExportClass
     setDailyPdfBusy(true)
+    setPdfExportBusy(kind)
     try {
-      await exportPrincipalDailyAttendanceVectorPdf({
-        principalName: principal.name,
-        dateIso: selectedDate,
-        semester: getActiveSemester(),
-        periodSubmissionsMap: periodSubmissions,
-      })
+      if (kind === 'daily') {
+        await exportPrincipalDailyAttendanceVectorPdf({
+          principalName: principal.name,
+          dateIso: selectedDate,
+          semester: getActiveSemester(),
+          periodSubmissionsMap: periodSubmissions,
+          filterClassName: targetClass === 'ALL' ? undefined : targetClass,
+        })
+      } else if (kind === 'monthly') {
+        await exportPrincipalMonthlyAttendanceVectorPdf({
+          principalName: principal.name,
+          className: targetClass === 'ALL' ? 'ALL' : targetClass,
+          year: pdfExportYear,
+          monthIndex: pdfExportMonthIdx,
+          overrides: attendanceOverrides,
+          customNotices,
+        })
+      } else {
+        await exportPrincipalYearlyAttendanceVectorPdf({
+          principalName: principal.name,
+          className: targetClass === 'ALL' ? 'ALL' : targetClass,
+          year: pdfExportYear,
+          overrides: attendanceOverrides,
+          customNotices,
+        })
+      }
     } finally {
       setDailyPdfBusy(false)
+      setPdfExportBusy(null)
     }
+  }
+
+  const handleExportCampusDailyAttendancePdf = async () => {
+    await handleExportAttendanceVectorPdf('daily', 'ALL')
   }
 
   // Enrich all students across all 11 batches
@@ -2330,6 +2374,136 @@ export function PrincipalDashboard() {
               </button>
             </div>
 
+            {/* CLASS-WISE ATTENDANCE VECTOR PDF DOWNLOADS (DAILY / MONTHLY / YEARLY) */}
+            <div className="flex w-full min-w-0 flex-col gap-3 rounded-2xl bg-card p-3.5 sm:p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-[#0095F6]/12 text-[#0077CC] dark:text-[#0095F6]">
+                    <FileText className="size-4" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-bold tracking-wider text-[#0077CC] uppercase dark:text-[#0095F6]">
+                      Vector PDF Reports
+                    </p>
+                    <h2 className="truncate font-display text-sm font-bold text-foreground">
+                      Class Attendance Downloads (Daily · Monthly · Yearly)
+                    </h2>
+                  </div>
+                </div>
+                <span className="font-mono text-[11px] font-semibold text-muted-foreground tabular-nums">
+                  {pdfExportClass === 'ALL' ? 'All 11 Classes' : `Class ${pdfExportClass}`}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <ThemeSelect
+                  id="principal-pdf-class"
+                  aria-label="Select Class for Attendance PDF"
+                  value={pdfExportClass}
+                  onChange={(e) => setPdfExportClass(e.target.value)}
+                  className="h-9 w-full rounded-xl bg-muted/65 px-3 text-xs font-semibold text-foreground outline-none"
+                >
+                  <option value="ALL">All 11 Classes</option>
+                  {ALL_ACADEMY_CLASS_NAMES.map((cls) => (
+                    <option key={cls} value={cls}>
+                      Class {cls}
+                    </option>
+                  ))}
+                </ThemeSelect>
+
+                <ThemeSelect
+                  id="principal-pdf-month"
+                  aria-label="Select Month for Monthly Attendance PDF"
+                  value={pdfExportMonthIdx}
+                  onChange={(e) => setPdfExportMonthIdx(Number(e.target.value))}
+                  className="h-9 w-full rounded-xl bg-muted/65 px-3 text-xs font-semibold text-foreground outline-none"
+                >
+                  {[
+                    'January',
+                    'February',
+                    'March',
+                    'April',
+                    'May',
+                    'June',
+                    'July',
+                    'August',
+                    'September',
+                    'October',
+                    'November',
+                    'December',
+                  ].map((mName, idx) => (
+                    <option key={mName} value={idx}>
+                      {mName}
+                    </option>
+                  ))}
+                </ThemeSelect>
+
+                <ThemeSelect
+                  id="principal-pdf-year"
+                  aria-label="Select Year for Monthly & Yearly Attendance PDF"
+                  value={pdfExportYear}
+                  onChange={(e) => setPdfExportYear(Number(e.target.value))}
+                  className="h-9 w-full rounded-xl bg-muted/65 px-3 font-mono text-xs font-semibold text-foreground tabular-nums outline-none"
+                >
+                  {availablePdfYears.map((yr) => (
+                    <option key={yr} value={yr}>
+                      Year {yr}
+                    </option>
+                  ))}
+                </ThemeSelect>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={Boolean(pdfExportBusy)}
+                  onClick={() => void handleExportAttendanceVectorPdf('daily')}
+                  className="h-9 w-full rounded-xl bg-foreground px-2.5 text-xs font-semibold text-background hover:bg-foreground/90"
+                  title={`Download Daily Attendance Vector PDF for ${pdfExportClass === 'ALL' ? 'All 11 Classes' : `Class ${pdfExportClass}`} (${selectedDate})`}
+                >
+                  {pdfExportBusy === 'daily' ? (
+                    <Loader2 className="mr-1.5 size-3.5 shrink-0 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Download className="mr-1.5 size-3.5 shrink-0" aria-hidden="true" />
+                  )}
+                  <span className="truncate">Daily PDF</span>
+                </Button>
+
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={Boolean(pdfExportBusy)}
+                  onClick={() => void handleExportAttendanceVectorPdf('monthly')}
+                  className="h-9 w-full rounded-xl bg-[#0095F6] px-2.5 text-xs font-semibold text-white hover:bg-[#0077CC]"
+                  title={`Download Monthly Attendance Vector PDF for ${pdfExportClass === 'ALL' ? 'All 11 Classes' : `Class ${pdfExportClass}`}`}
+                >
+                  {pdfExportBusy === 'monthly' ? (
+                    <Loader2 className="mr-1.5 size-3.5 shrink-0 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <CalendarDays className="mr-1.5 size-3.5 shrink-0" aria-hidden="true" />
+                  )}
+                  <span className="truncate">Monthly PDF</span>
+                </Button>
+
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={Boolean(pdfExportBusy)}
+                  onClick={() => void handleExportAttendanceVectorPdf('yearly')}
+                  className="h-9 w-full rounded-xl bg-emerald-600 px-2.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                  title={`Download Yearly Attendance Vector PDF for ${pdfExportClass === 'ALL' ? 'All 11 Classes' : `Class ${pdfExportClass}`} (${pdfExportYear})`}
+                >
+                  {pdfExportBusy === 'yearly' ? (
+                    <Loader2 className="mr-1.5 size-3.5 shrink-0 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <CalendarCheck className="mr-1.5 size-3.5 shrink-0" aria-hidden="true" />
+                  )}
+                  <span className="truncate">Yearly PDF</span>
+                </Button>
+              </div>
+            </div>
+
             {/* VIEW A: 11-CLASS COMPACT TAP GRID (Mobile) + MATRIX TABLE (Desktop) */}
             {monitorView === 'classes' && (
               <Panel
@@ -2475,7 +2649,7 @@ export function PrincipalDashboard() {
                             <td className="px-3.5 py-3 whitespace-nowrap">
                               <p className="font-semibold text-foreground whitespace-nowrap">{row.usthad.name}</p>
                               <p className="text-[11px] text-[#0077CC] dark:text-[#0095F6] tabular-nums whitespace-nowrap">
-                                {row.usthad.staffId} • {row.usthad.specialization.split('&')[0]}
+                                <span className="font-mono font-semibold">{row.usthad.staffId}</span> • {row.usthad.specialization.split('&')[0]}
                               </p>
                             </td>
 
@@ -2486,7 +2660,7 @@ export function PrincipalDashboard() {
                                     key={cl.leaderId}
                                     className="text-[11px] text-muted-foreground whitespace-nowrap"
                                   >
-                                    <strong className="text-[#0077CC] dark:text-[#0095F6]">{cl.leaderId}:</strong>{' '}
+                                    <strong className="font-mono text-[#0077CC] dark:text-[#0095F6]">{cl.leaderId}:</strong>{' '}
                                     {cl.studentName}
                                   </span>
                                 ))}
@@ -2590,6 +2764,54 @@ export function PrincipalDashboard() {
                         </option>
                       ))}
                     </ThemeSelect>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={Boolean(pdfExportBusy)}
+                      onClick={() => void handleExportAttendanceVectorPdf('daily', selectedClassName)}
+                      className="h-9 rounded-full px-3 text-xs font-semibold"
+                      title={`Download Class ${selectedClassName} Daily Attendance Vector PDF`}
+                    >
+                      {pdfExportBusy === 'daily' ? (
+                        <Loader2 className="mr-1 size-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Download className="mr-1 size-3.5" aria-hidden="true" />
+                      )}
+                      Daily
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={Boolean(pdfExportBusy)}
+                      onClick={() => void handleExportAttendanceVectorPdf('monthly', selectedClassName)}
+                      className="h-9 rounded-full px-3 text-xs font-semibold"
+                      title={`Download Class ${selectedClassName} Monthly Attendance Vector PDF`}
+                    >
+                      {pdfExportBusy === 'monthly' ? (
+                        <Loader2 className="mr-1 size-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <CalendarDays className="mr-1 size-3.5" aria-hidden="true" />
+                      )}
+                      Monthly
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={Boolean(pdfExportBusy)}
+                      onClick={() => void handleExportAttendanceVectorPdf('yearly', selectedClassName)}
+                      className="h-9 rounded-full px-3 text-xs font-semibold"
+                      title={`Download Class ${selectedClassName} Yearly Attendance Vector PDF`}
+                    >
+                      {pdfExportBusy === 'yearly' ? (
+                        <Loader2 className="mr-1 size-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <CalendarCheck className="mr-1 size-3.5" aria-hidden="true" />
+                      )}
+                      Yearly
+                    </Button>
                     <Button
                       type="button"
                       size="sm"

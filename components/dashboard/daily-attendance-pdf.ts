@@ -6,16 +6,21 @@ import {
   CLASS_USTHADS,
   getActiveSemester,
   getClassSemesterTimetableByClassName,
+  getEffectiveStudentAttendance,
   getUsthadActiveLeaveForDate,
   getUsthadEffectivePeriodsForDate,
   isNonTeachingTimetableSlot,
   loadActiveOnLeaveStudentsForClass,
+  loadAttendanceOverrides,
+  loadCustomNotices,
   loadPeriodAttendanceSubmissions,
   normalizeArabicTimetableText,
   normalizeClassName,
   sanitizeTimetableTeacher,
   students,
+  type AttendanceOverrideMap,
   type ClassUsthad,
+  type Notice,
   type PeriodAttendanceSubmission,
 } from '@/components/dashboard/data'
 import {
@@ -99,6 +104,7 @@ async function initVectorAttendancePdf(orientation: 'portrait' | 'landscape' = '
   })
 
   let hasPoppins = false
+  let hasSora = false
   let hasElMessiri = false
   let hasUthman = false
   let logoDataUrl: string | null = null
@@ -107,6 +113,7 @@ async function initVectorAttendancePdf(orientation: 'portrait' | 'landscape' = '
     const assets = await loadVectorPdfAssets()
     registerOfficialVectorPdfFonts(pdf, assets)
     hasPoppins = true
+    hasSora = true
     hasElMessiri = true
     hasUthman = true
     logoDataUrl = assets.logoDataUrl
@@ -122,6 +129,14 @@ async function initVectorAttendancePdf(orientation: 'portrait' | 'landscape' = '
     }
   }
 
+  const setSoraFont = (style: 'normal' | 'semibold' | 'bold') => {
+    if (hasSora) {
+      pdf.setFont('Sora', style)
+    } else {
+      setLatinFont(style)
+    }
+  }
+
   const setBrandFont = () => {
     if (hasElMessiri) {
       pdf.setFont('ElMessiri', 'bold')
@@ -130,7 +145,7 @@ async function initVectorAttendancePdf(orientation: 'portrait' | 'landscape' = '
     }
   }
 
-  return { pdf, logoDataUrl, hasUthman, setLatinFont, setBrandFont }
+  return { pdf, logoDataUrl, hasUthman, setLatinFont, setSoraFont, setBrandFont }
 }
 
 function drawAcademyHeader(params: {
@@ -304,7 +319,7 @@ export async function exportUsthadDailyAttendanceVectorPdf(params: {
   const subsMap = params.periodSubmissionsMap ?? loadPeriodAttendanceSubmissions()
   const slots = getUsthadEffectivePeriodsForDate(usthad, dateIso, semester, subsMap)
 
-  const { pdf, logoDataUrl, hasUthman, setLatinFont, setBrandFont } =
+  const { pdf, logoDataUrl, hasUthman, setLatinFont, setSoraFont, setBrandFont } =
     await initVectorAttendancePdf('portrait')
 
   const pageW = pdf.internal.pageSize.getWidth()
@@ -639,7 +654,7 @@ export async function exportUsthadDailyAttendanceVectorPdf(params: {
       pdf.text(fitText(pdf, st.name, sCols[1].w - 3), sx + 2, y + 4.1)
       sx += sCols[1].w
 
-      setLatinFont('normal')
+      setSoraFont('normal')
       pdf.setTextColor(71, 85, 105)
       pdf.text(fitText(pdf, st.admissionNo, sCols[2].w - 3), sx + 2, y + 4.1)
       sx += sCols[2].w
@@ -705,7 +720,7 @@ export async function exportPrincipalDailyAttendanceVectorPdf(params: {
       )
     : ALL_ACADEMY_CLASS_NAMES
 
-  const { pdf, logoDataUrl, hasUthman, setLatinFont, setBrandFont } =
+  const { pdf, logoDataUrl, hasUthman, setLatinFont, setSoraFont, setBrandFont } =
     await initVectorAttendancePdf('landscape')
 
   const pageW = pdf.internal.pageSize.getWidth()
@@ -1150,11 +1165,180 @@ export async function exportPrincipalDailyAttendanceVectorPdf(params: {
     y += 5
   }
 
+  // When a single class is selected, also include a crisp Student-by-Student Period Attendance Matrix
+  if (classBlocks.length === 1) {
+    const singleBlk = classBlocks[0]
+    const classStudents = students.filter(
+      (s) => normalizeClassName(s.className) === normalizeClassName(singleBlk.className),
+    )
+    const liveLeaveMap = loadActiveOnLeaveStudentsForClass(singleBlk.className, dateIso)
+    const periods = singleBlk.periodItems
+
+    if (classStudents.length > 0 && periods.length > 0) {
+      ensureSpace(26)
+      setLatinFont('bold')
+      pdf.setFontSize(8.8)
+      pdf.setTextColor(15, 23, 42)
+      pdf.text(
+        `Student-by-Student Period Attendance Matrix — Class ${singleBlk.className} (${readableDate})`,
+        marginX,
+        y,
+      )
+      y += 3.2
+
+      const fixedLeftW = 8 + 26 + 52 // # + Adm No + Name = 86mm
+      const fixedRightW = 12 + 12 + 12 + 48 // P + A + L + Remarks = 84mm
+      const periodZoneW = Math.max(40, contentW - fixedLeftW - fixedRightW)
+      const pColW = periodZoneW / periods.length
+
+      const drawMatrixHeader = () => {
+        pdf.setFillColor(15, 23, 42)
+        pdf.rect(marginX, y, contentW, 6.4, 'F')
+        setLatinFont('bold')
+        pdf.setFontSize(6.7)
+        pdf.setTextColor(255, 255, 255)
+        let mx = marginX
+        pdf.text('#', mx + 2, y + 4.3)
+        mx += 8
+        pdf.text('Adm No', mx + 2, y + 4.3)
+        mx += 26
+        pdf.text('Student Name', mx + 2, y + 4.3)
+        mx += 52
+        periods.forEach((p) => {
+          setSoraFont('bold')
+          pdf.text(`P${p.periodIndex}`, mx + pColW / 2, y + 4.3, { align: 'center' })
+          mx += pColW
+        })
+        setLatinFont('bold')
+        pdf.text('P', mx + 6, y + 4.3, { align: 'center' })
+        mx += 12
+        pdf.text('A', mx + 6, y + 4.3, { align: 'center' })
+        mx += 12
+        pdf.text('L', mx + 6, y + 4.3, { align: 'center' })
+        mx += 12
+        pdf.text('Day Remarks', mx + 2, y + 4.3)
+        y += 6.4
+      }
+
+      drawMatrixHeader()
+
+      classStudents.forEach((st, idx) => {
+        if (y + 6.4 > pageH - 16) {
+          pdf.addPage()
+          y = 14
+          drawMatrixHeader()
+        }
+        const liveLeave = liveLeaveMap[st.id]
+        let pCount = 0
+        let aCount = 0
+        let lCount = 0
+        const reasons = new Set<string>()
+        const codes: Array<'P' | 'A' | 'L' | 'NH' | '—'> = periods.map((p) => {
+          if (p.isAutoNotHeld || p.sub?.sessionStatus === 'not-held') return 'NH'
+          if (!p.hasRecords) return '—'
+          const stStatus = liveLeave ? 'leave' : (p.sub?.records?.[st.id] ?? 'present')
+          if (stStatus === 'absent') {
+            aCount += 1
+            const r = p.sub?.reasons?.[st.id]
+            if (r) reasons.add(r)
+            return 'A'
+          }
+          if (stStatus === 'leave') {
+            lCount += 1
+            const r = liveLeave?.reason || p.sub?.reasons?.[st.id]
+            if (r) reasons.add(r)
+            return 'L'
+          }
+          pCount += 1
+          return 'P'
+        })
+
+        const rh = 6
+        if (lCount > 0) {
+          pdf.setFillColor(254, 226, 226)
+          pdf.rect(marginX, y, contentW, rh, 'F')
+        } else if (aCount > 0) {
+          pdf.setFillColor(254, 242, 242)
+          pdf.rect(marginX, y, contentW, rh, 'F')
+        } else if (idx % 2 === 1) {
+          pdf.setFillColor(248, 250, 252)
+          pdf.rect(marginX, y, contentW, rh, 'F')
+        }
+        pdf.setDrawColor(226, 232, 240)
+        pdf.setLineWidth(0.15)
+        pdf.line(marginX, y + rh, marginX + contentW, y + rh)
+
+        let mx = marginX
+        setSoraFont('normal')
+        pdf.setFontSize(6.8)
+        pdf.setTextColor(100, 116, 139)
+        pdf.text(String(idx + 1).padStart(2, '0'), mx + 2, y + 4.1)
+        mx += 8
+
+        setSoraFont('semibold')
+        pdf.setTextColor(0, 119, 204)
+        pdf.text(fitText(pdf, st.admissionNo, 24), mx + 2, y + 4.1)
+        mx += 26
+
+        setLatinFont(aCount > 0 || lCount > 0 ? 'bold' : 'normal')
+        pdf.setTextColor(15, 23, 42)
+        pdf.text(fitText(pdf, st.name, 50), mx + 2, y + 4.1)
+        mx += 52
+
+        codes.forEach((code) => {
+          setSoraFont(code === 'P' || code === 'A' || code === 'L' ? 'bold' : 'normal')
+          if (code === 'P') pdf.setTextColor(0, 130, 62)
+          else if (code === 'A' || code === 'L') pdf.setTextColor(220, 38, 38)
+          else pdf.setTextColor(148, 163, 184)
+          pdf.text(code, mx + pColW / 2, y + 4.1, { align: 'center' })
+          mx += pColW
+        })
+
+        setSoraFont('bold')
+        pdf.setTextColor(0, 130, 62)
+        pdf.text(String(pCount), mx + 6, y + 4.1, { align: 'center' })
+        mx += 12
+
+        pdf.setTextColor(aCount > 0 ? 220 : 100, aCount > 0 ? 38 : 116, aCount > 0 ? 38 : 139)
+        pdf.text(String(aCount), mx + 6, y + 4.1, { align: 'center' })
+        mx += 12
+
+        pdf.setTextColor(lCount > 0 ? 220 : 100, lCount > 0 ? 38 : 116, lCount > 0 ? 38 : 139)
+        pdf.text(String(lCount), mx + 6, y + 4.1, { align: 'center' })
+        mx += 12
+
+        setLatinFont('normal')
+        pdf.setFontSize(6.5)
+        const remarkStr =
+          reasons.size > 0
+            ? Array.from(reasons).join('; ')
+            : liveLeave
+              ? `On Leave (${liveLeave.reason || 'Approved'})`
+              : aCount === 0 && lCount === 0 && pCount > 0
+                ? 'Full Day Present'
+                : '—'
+        pdf.setTextColor(aCount > 0 || lCount > 0 ? 185 : 100, aCount > 0 || lCount > 0 ? 28 : 116, aCount > 0 || lCount > 0 ? 28 : 139)
+        pdf.text(fitText(pdf, remarkStr, contentW - (mx - marginX) - 2), mx + 2, y + 4.1)
+
+        y += rh
+      })
+
+      y += 5
+    }
+  }
+
   // Principal Signature Strip
   ensureSpace(16)
   y += 2
   pdf.setDrawColor(148, 163, 184)
   pdf.setLineWidth(0.25)
+  if (classBlocks.length === 1) {
+    pdf.line(marginX, y + 8, marginX + 60, y + 8)
+    setLatinFont('semibold')
+    pdf.setFontSize(7.4)
+    pdf.setTextColor(51, 65, 85)
+    pdf.text(`${classBlocks[0].classUsthadName} · Class Usthad`, marginX, y + 12.2)
+  }
   pdf.line(pageW - marginX - 66, y + 8, pageW - marginX, y + 8)
   setLatinFont('semibold')
   pdf.setFontSize(7.6)
@@ -1164,12 +1348,1029 @@ export async function exportPrincipalDailyAttendanceVectorPdf(params: {
   drawFooterPageNumbers(
     pdf,
     setLatinFont,
-    `ICS Academy Manhappatta · Principal Daily Attendance Master Vector PDF · ${dateIso}`,
+    `ICS Academy Manhappatta · Principal Daily Attendance Vector PDF · ${filterClassName ? `Class ${filterClassName}` : 'All 11 Classes'} · ${dateIso}`,
   )
 
   const blob = pdf.output('blob')
   const suffix = filterClassName
     ? filterClassName.replace(/\s+/g, '_')
     : 'All_11_Classes'
-  await downloadBlobOnDevice(blob, `ICS_Principal_Attendance_${suffix}_${dateIso}.pdf`)
+  await downloadBlobOnDevice(blob, `ICS_Daily_Attendance_${suffix}_${dateIso}.pdf`)
+}
+
+const MONTH_FULL_NAMES = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+] as const
+
+const MONTH_SHORT_NAMES = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const
+
+/**
+ * Generates a crisp 100% Vector PDF of Monthly Attendance for a specific class
+ * or All 11 Classes for the Principal.
+ */
+export async function exportPrincipalMonthlyAttendanceVectorPdf(params: {
+  principalName: string
+  className: string | 'ALL'
+  year: number
+  monthIndex: number // 0..11
+  overrides?: AttendanceOverrideMap
+  customNotices?: Notice[]
+}): Promise<void> {
+  const { principalName, className, year } = params
+  const safeMonthIdx = Math.max(0, Math.min(11, Math.floor(params.monthIndex)))
+  const monthId = `${year}-${String(safeMonthIdx + 1).padStart(2, '0')}`
+  const monthName = MONTH_FULL_NAMES[safeMonthIdx] ?? 'Month'
+  const overrides = params.overrides ?? loadAttendanceOverrides()
+  const notices = params.customNotices ?? loadCustomNotices()
+
+  const isAll = className === 'ALL'
+  const targetClasses = isAll
+    ? ALL_ACADEMY_CLASS_NAMES
+    : ALL_ACADEMY_CLASS_NAMES.filter(
+        (c) => normalizeClassName(c) === normalizeClassName(className),
+      )
+
+  const { pdf, logoDataUrl, setLatinFont, setSoraFont, setBrandFont } =
+    await initVectorAttendancePdf('portrait')
+
+  const pageW = pdf.internal.pageSize.getWidth()
+  const pageH = pdf.internal.pageSize.getHeight()
+  const marginX = 12
+  const contentW = pageW - marginX * 2
+
+  let y = drawAcademyHeader({
+    pdf,
+    logoDataUrl,
+    setLatinFont,
+    setBrandFont,
+    title: isAll
+      ? `PRINCIPAL MONTHLY ATTENDANCE REPORT — ALL 11 CLASSES (VECTOR PDF)`
+      : `PRINCIPAL MONTHLY ATTENDANCE REPORT — CLASS ${className} (VECTOR PDF)`,
+    subtitleLeft: `Prepared for ${principalName} (Principal) · ICS Academy Manhappatta`,
+    subtitleRight: `${monthName} ${year} (${monthId})`,
+  })
+
+  const ensureSpace = (neededMm: number) => {
+    if (y + neededMm > pageH - 16) {
+      pdf.addPage()
+      y = 14
+    }
+  }
+
+  let totalStudentsAll = 0
+  let totalPresentAll = 0
+  let totalAbsentAll = 0
+  let totalLeaveAll = 0
+  let totalWorkingAll = 0
+  let sampleOpenDays = 0
+  let sampleClosedDays = 0
+
+  const classDatasets = targetClasses.map((cls) => {
+    const classUsthad = CLASS_USTHADS.find(
+      (u) => normalizeClassName(u.className) === normalizeClassName(cls),
+    )
+    const batchStudents = students.filter(
+      (s) => normalizeClassName(s.className) === normalizeClassName(cls),
+    )
+
+    let clsPresent = 0
+    let clsAbsent = 0
+    let clsLeave = 0
+    let clsWorking = 0
+    let clsOpenDays = 0
+    let clsClosedDays = 0
+    let clsHolidayNote = ''
+
+    const rows = batchStudents.map((st) => {
+      const eff = getEffectiveStudentAttendance(st, overrides, notices, year)
+      const mRec = eff.monthlyAttendance.find((m) => m.id === monthId)
+      const present = mRec?.present ?? 0
+      const absent = mRec?.absent ?? 0
+      const leave = mRec?.leave ?? 0
+      const working = mRec?.workingDays ?? present + absent + leave
+      const openDays = mRec?.openDays ?? 0
+      const closedDays = mRec?.closedDays ?? 0
+      const rate = working > 0 ? Math.round((present / working) * 1000) / 10 : null
+
+      const ov = overrides[`${st.id}__${monthId}`]
+      const remarkParts: string[] = []
+      if (ov?.absentReason) remarkParts.push(`A: ${ov.absentReason}`)
+      if (ov?.leaveReason) remarkParts.push(`L: ${ov.leaveReason}`)
+      if (mRec?.officialHolidayNote && !clsHolidayNote) {
+        clsHolidayNote = mRec.officialHolidayNote
+      }
+
+      clsPresent += present
+      clsAbsent += absent
+      clsLeave += leave
+      clsWorking += working
+      clsOpenDays = Math.max(clsOpenDays, openDays)
+      clsClosedDays = Math.max(clsClosedDays, closedDays)
+
+      return {
+        student: st,
+        present,
+        absent,
+        leave,
+        working,
+        openDays,
+        closedDays,
+        rate,
+        remarks: remarkParts.join(' · '),
+      }
+    })
+
+    totalStudentsAll += batchStudents.length
+    totalPresentAll += clsPresent
+    totalAbsentAll += clsAbsent
+    totalLeaveAll += clsLeave
+    totalWorkingAll += clsWorking
+    sampleOpenDays = Math.max(sampleOpenDays, clsOpenDays)
+    sampleClosedDays = Math.max(sampleClosedDays, clsClosedDays)
+
+    const clsAvgRate =
+      clsWorking > 0 ? Math.round((clsPresent / clsWorking) * 1000) / 10 : null
+
+    return {
+      className: cls,
+      usthadName: classUsthad?.name ?? 'Unassigned',
+      usthadStaffId: classUsthad?.staffId ?? '',
+      holidayNote: clsHolidayNote,
+      openDays: clsOpenDays,
+      closedDays: clsClosedDays,
+      clsPresent,
+      clsAbsent,
+      clsLeave,
+      clsWorking,
+      clsAvgRate,
+      rows,
+    }
+  })
+
+  const overallAvgRate =
+    totalWorkingAll > 0 ? `${(Math.round((totalPresentAll / totalWorkingAll) * 1000) / 10).toFixed(1)}%` : '—'
+
+  // KPI strip
+  const kpis = [
+    { label: 'STUDENTS', value: String(totalStudentsAll), color: [15, 23, 42] as const },
+    { label: 'AVG ATTENDANCE', value: overallAvgRate, color: [0, 130, 62] as const },
+    { label: 'OPEN DAYS', value: String(sampleOpenDays), color: [0, 119, 204] as const },
+    { label: 'HOLIDAYS / CLOSED', value: String(sampleClosedDays), color: [180, 83, 9] as const },
+    { label: 'TOTAL ABSENT', value: String(totalAbsentAll), color: [220, 38, 38] as const },
+    { label: 'TOTAL LEAVE', value: String(totalLeaveAll), color: [220, 38, 38] as const },
+  ]
+  const kGap = 2.4
+  const kW = (contentW - kGap * (kpis.length - 1)) / kpis.length
+  kpis.forEach((k, i) => {
+    const cx = marginX + i * (kW + kGap)
+    pdf.setFillColor(248, 250, 252)
+    pdf.setDrawColor(226, 232, 240)
+    pdf.setLineWidth(0.25)
+    pdf.roundedRect(cx, y, kW, 13, 2, 2, 'FD')
+    setLatinFont('bold')
+    pdf.setFontSize(5.7)
+    pdf.setTextColor(100, 116, 139)
+    pdf.text(k.label, cx + 2.2, y + 4.3)
+    setSoraFont('bold')
+    pdf.setFontSize(9.8)
+    pdf.setTextColor(k.color[0], k.color[1], k.color[2])
+    pdf.text(k.value, cx + 2.2, y + 10.4)
+  })
+  y += 16.5
+
+  // Overview table when all classes are exported
+  if (classDatasets.length > 1) {
+    setLatinFont('bold')
+    pdf.setFontSize(8.6)
+    pdf.setTextColor(15, 23, 42)
+    pdf.text(`Campus Monthly Summary — ${monthName} ${year}`, marginX, y)
+    y += 3
+
+    const ovCols = [
+      { label: 'Class', w: 18 },
+      { label: 'Class Usthad', w: 56 },
+      { label: 'Staff ID', w: 20 },
+      { label: 'Std', w: 12 },
+      { label: 'Open', w: 13 },
+      { label: 'Present', w: 17 },
+      { label: 'Absent', w: 16 },
+      { label: 'Leave', w: 15 },
+      { label: 'Avg %', w: contentW - 167 },
+    ]
+    pdf.setFillColor(15, 23, 42)
+    pdf.rect(marginX, y, contentW, 6.2, 'F')
+    setLatinFont('bold')
+    pdf.setFontSize(6.7)
+    pdf.setTextColor(255, 255, 255)
+    let cx = marginX
+    ovCols.forEach((c) => {
+      pdf.text(c.label, cx + 1.8, y + 4.2)
+      cx += c.w
+    })
+    y += 6.2
+
+    classDatasets.forEach((ds, idx) => {
+      ensureSpace(6.5)
+      const rh = 6
+      if (idx % 2 === 1) {
+        pdf.setFillColor(248, 250, 252)
+        pdf.rect(marginX, y, contentW, rh, 'F')
+      }
+      pdf.setDrawColor(226, 232, 240)
+      pdf.setLineWidth(0.16)
+      pdf.line(marginX, y + rh, marginX + contentW, y + rh)
+
+      let rx = marginX
+      setLatinFont('bold')
+      pdf.setFontSize(7.1)
+      pdf.setTextColor(15, 23, 42)
+      pdf.text(ds.className, rx + 1.8, y + 4.1)
+      rx += ovCols[0].w
+
+      setLatinFont('normal')
+      pdf.setTextColor(51, 65, 85)
+      pdf.text(fitText(pdf, ds.usthadName, ovCols[1].w - 2.5), rx + 1.8, y + 4.1)
+      rx += ovCols[1].w
+
+      setSoraFont('semibold')
+      pdf.setTextColor(0, 119, 204)
+      pdf.text(ds.usthadStaffId || '—', rx + 1.8, y + 4.1)
+      rx += ovCols[2].w
+
+      setSoraFont('normal')
+      pdf.setTextColor(15, 23, 42)
+      pdf.text(String(ds.rows.length), rx + 1.8, y + 4.1)
+      rx += ovCols[3].w
+
+      pdf.text(String(ds.openDays), rx + 1.8, y + 4.1)
+      rx += ovCols[4].w
+
+      setSoraFont('semibold')
+      pdf.setTextColor(0, 130, 62)
+      pdf.text(String(ds.clsPresent), rx + 1.8, y + 4.1)
+      rx += ovCols[5].w
+
+      pdf.setTextColor(ds.clsAbsent > 0 ? 220 : 100, ds.clsAbsent > 0 ? 38 : 116, ds.clsAbsent > 0 ? 38 : 139)
+      pdf.text(String(ds.clsAbsent), rx + 1.8, y + 4.1)
+      rx += ovCols[6].w
+
+      pdf.setTextColor(ds.clsLeave > 0 ? 220 : 100, ds.clsLeave > 0 ? 38 : 116, ds.clsLeave > 0 ? 38 : 139)
+      pdf.text(String(ds.clsLeave), rx + 1.8, y + 4.1)
+      rx += ovCols[7].w
+
+      setSoraFont('bold')
+      const rateColor =
+        ds.clsAvgRate === null
+          ? [100, 116, 139]
+          : ds.clsAvgRate >= 90
+            ? [0, 130, 62]
+            : ds.clsAvgRate >= 75
+              ? [0, 119, 204]
+              : [220, 38, 38]
+      pdf.setTextColor(rateColor[0], rateColor[1], rateColor[2])
+      pdf.text(ds.clsAvgRate !== null ? `${ds.clsAvgRate.toFixed(1)}%` : '—', rx + 1.8, y + 4.1)
+
+      y += rh
+    })
+    y += 7
+  }
+
+  // Class-by-class Student Monthly Attendance Roster
+  const sCols = [
+    { label: '#', w: 8 },
+    { label: 'Adm No', w: 26 },
+    { label: 'Student Name', w: 48 },
+    { label: 'Open', w: 12 },
+    { label: 'Work', w: 12 },
+    { label: 'Present', w: 14 },
+    { label: 'Absent', w: 13 },
+    { label: 'Leave', w: 13 },
+    { label: 'Rate %', w: 15 },
+    { label: 'Remarks / Reasons', w: contentW - 161 },
+  ]
+
+  const drawRosterHeader = () => {
+    pdf.setFillColor(241, 245, 249)
+    pdf.rect(marginX, y, contentW, 6.2, 'F')
+    setLatinFont('bold')
+    pdf.setFontSize(6.6)
+    pdf.setTextColor(51, 65, 85)
+    let sx = marginX
+    sCols.forEach((c) => {
+      pdf.text(c.label, sx + 1.8, y + 4.2)
+      sx += c.w
+    })
+    y += 6.2
+  }
+
+  for (const ds of classDatasets) {
+    ensureSpace(26)
+
+    // Class Header Strip
+    pdf.setFillColor(240, 249, 255)
+    pdf.setDrawColor(186, 230, 253)
+    pdf.setLineWidth(0.3)
+    const stripH = ds.holidayNote ? 12.2 : 8.4
+    pdf.roundedRect(marginX, y, contentW, stripH, 1.6, 1.6, 'FD')
+
+    setLatinFont('bold')
+    pdf.setFontSize(8.2)
+    pdf.setTextColor(3, 105, 161)
+    pdf.text(`Class ${ds.className}  —  ${ds.usthadName}`, marginX + 3, y + 5.4)
+
+    if (ds.usthadStaffId) {
+      const prefixW = pdf.getTextWidth(`Class ${ds.className}  —  ${ds.usthadName} `)
+      setSoraFont('semibold')
+      pdf.setFontSize(7.4)
+      pdf.setTextColor(0, 119, 204)
+      pdf.text(`(${ds.usthadStaffId})`, marginX + 3 + prefixW, y + 5.4)
+    }
+
+    setSoraFont('bold')
+    pdf.setFontSize(7.2)
+    pdf.setTextColor(51, 65, 85)
+    pdf.text(
+      `Students: ${ds.rows.length}  |  Open: ${ds.openDays}  |  Closed: ${ds.closedDays}  |  Avg: ${ds.clsAvgRate !== null ? `${ds.clsAvgRate.toFixed(1)}%` : '—'}`,
+      marginX + contentW - 3,
+      y + 5.4,
+      { align: 'right' },
+    )
+
+    if (ds.holidayNote) {
+      setLatinFont('normal')
+      pdf.setFontSize(6.5)
+      pdf.setTextColor(180, 83, 9)
+      pdf.text(fitText(pdf, `Official Holidays: ${ds.holidayNote}`, contentW - 6), marginX + 3, y + 10.2)
+    }
+
+    y += stripH + 1.5
+    drawRosterHeader()
+
+    ds.rows.forEach((row, idx) => {
+      if (y + 6.4 > pageH - 16) {
+        pdf.addPage()
+        y = 14
+        drawRosterHeader()
+      }
+
+      const rh = 6
+      if (row.rate !== null && row.rate < 75) {
+        pdf.setFillColor(254, 242, 242)
+        pdf.rect(marginX, y, contentW, rh, 'F')
+      } else if (idx % 2 === 1) {
+        pdf.setFillColor(248, 250, 252)
+        pdf.rect(marginX, y, contentW, rh, 'F')
+      }
+      pdf.setDrawColor(226, 232, 240)
+      pdf.setLineWidth(0.15)
+      pdf.line(marginX, y + rh, marginX + contentW, y + rh)
+
+      let sx = marginX
+      setSoraFont('normal')
+      pdf.setFontSize(6.7)
+      pdf.setTextColor(100, 116, 139)
+      pdf.text(String(idx + 1).padStart(2, '0'), sx + 1.8, y + 4.1)
+      sx += sCols[0].w
+
+      setSoraFont('semibold')
+      pdf.setTextColor(0, 119, 204)
+      pdf.text(fitText(pdf, row.student.admissionNo, sCols[1].w - 2.5), sx + 1.8, y + 4.1)
+      sx += sCols[1].w
+
+      setLatinFont('normal')
+      pdf.setTextColor(15, 23, 42)
+      pdf.text(fitText(pdf, row.student.name, sCols[2].w - 2.5), sx + 1.8, y + 4.1)
+      sx += sCols[2].w
+
+      setSoraFont('normal')
+      pdf.setTextColor(71, 85, 105)
+      pdf.text(String(row.openDays), sx + 1.8, y + 4.1)
+      sx += sCols[3].w
+
+      pdf.text(String(row.working), sx + 1.8, y + 4.1)
+      sx += sCols[4].w
+
+      setSoraFont('semibold')
+      pdf.setTextColor(0, 130, 62)
+      pdf.text(String(row.present), sx + 1.8, y + 4.1)
+      sx += sCols[5].w
+
+      pdf.setTextColor(row.absent > 0 ? 220 : 100, row.absent > 0 ? 38 : 116, row.absent > 0 ? 38 : 139)
+      pdf.text(String(row.absent), sx + 1.8, y + 4.1)
+      sx += sCols[6].w
+
+      pdf.setTextColor(row.leave > 0 ? 220 : 100, row.leave > 0 ? 38 : 116, row.leave > 0 ? 38 : 139)
+      pdf.text(String(row.leave), sx + 1.8, y + 4.1)
+      sx += sCols[7].w
+
+      setSoraFont('bold')
+      const rc =
+        row.rate === null
+          ? [100, 116, 139]
+          : row.rate >= 90
+            ? [0, 130, 62]
+            : row.rate >= 75
+              ? [0, 119, 204]
+              : [220, 38, 38]
+      pdf.setTextColor(rc[0], rc[1], rc[2])
+      pdf.text(row.rate !== null ? `${row.rate.toFixed(1)}%` : '—', sx + 1.8, y + 4.1)
+      sx += sCols[8].w
+
+      setLatinFont('normal')
+      pdf.setFontSize(6.3)
+      pdf.setTextColor(71, 85, 105)
+      pdf.text(fitText(pdf, row.remarks || '—', sCols[9].w - 2.5), sx + 1.8, y + 4.1)
+
+      y += rh
+    })
+
+    // Class Total Footer Row
+    ensureSpace(7.5)
+    pdf.setFillColor(241, 245, 249)
+    pdf.rect(marginX, y, contentW, 6.4, 'F')
+    pdf.setDrawColor(148, 163, 184)
+    pdf.setLineWidth(0.25)
+    pdf.line(marginX, y + 6.4, marginX + contentW, y + 6.4)
+    setLatinFont('bold')
+    pdf.setFontSize(6.9)
+    pdf.setTextColor(15, 23, 42)
+    pdf.text(`Class ${ds.className} Total (${ds.rows.length} Students)`, marginX + 1.8, y + 4.3)
+    setSoraFont('bold')
+    let fx = marginX + sCols[0].w + sCols[1].w + sCols[2].w + sCols[3].w
+    pdf.text(String(ds.clsWorking), fx + 1.8, y + 4.3)
+    fx += sCols[4].w
+    pdf.setTextColor(0, 130, 62)
+    pdf.text(String(ds.clsPresent), fx + 1.8, y + 4.3)
+    fx += sCols[5].w
+    pdf.setTextColor(220, 38, 38)
+    pdf.text(String(ds.clsAbsent), fx + 1.8, y + 4.3)
+    fx += sCols[6].w
+    pdf.text(String(ds.clsLeave), fx + 1.8, y + 4.3)
+    fx += sCols[7].w
+    pdf.setTextColor(0, 119, 204)
+    pdf.text(ds.clsAvgRate !== null ? `${ds.clsAvgRate.toFixed(1)}%` : '—', fx + 1.8, y + 4.3)
+    y += 11
+  }
+
+  // Signature Strip
+  ensureSpace(17)
+  y += 2
+  pdf.setDrawColor(148, 163, 184)
+  pdf.setLineWidth(0.25)
+  if (classDatasets.length === 1) {
+    pdf.line(marginX, y + 8, marginX + 58, y + 8)
+    setLatinFont('semibold')
+    pdf.setFontSize(7.2)
+    pdf.setTextColor(51, 65, 85)
+    pdf.text(`${classDatasets[0].usthadName} · Class Usthad`, marginX, y + 12)
+  }
+  pdf.line(pageW - marginX - 60, y + 8, pageW - marginX, y + 8)
+  setLatinFont('semibold')
+  pdf.setFontSize(7.4)
+  pdf.setTextColor(15, 23, 42)
+  pdf.text(`${principalName} · Principal`, pageW - marginX, y + 12, { align: 'right' })
+
+  drawFooterPageNumbers(
+    pdf,
+    setLatinFont,
+    `ICS Academy Manhappatta · Monthly Attendance Vector PDF · ${isAll ? 'All 11 Classes' : `Class ${className}`} · ${monthName} ${year}`,
+  )
+
+  const blob = pdf.output('blob')
+  const suffix = isAll ? 'All_11_Classes' : className.replace(/\s+/g, '_')
+  await downloadBlobOnDevice(blob, `ICS_Monthly_Attendance_${suffix}_${monthId}.pdf`)
+}
+
+/**
+ * Generates a crisp 100% Vector PDF (A4 Landscape) of Yearly Attendance
+ * (Jan–Dec monthly % matrix + yearly totals) for a specific class or All 11 Classes.
+ */
+export async function exportPrincipalYearlyAttendanceVectorPdf(params: {
+  principalName: string
+  className: string | 'ALL'
+  year: number
+  overrides?: AttendanceOverrideMap
+  customNotices?: Notice[]
+}): Promise<void> {
+  const { principalName, className, year } = params
+  const overrides = params.overrides ?? loadAttendanceOverrides()
+  const notices = params.customNotices ?? loadCustomNotices()
+
+  const isAll = className === 'ALL'
+  const targetClasses = isAll
+    ? ALL_ACADEMY_CLASS_NAMES
+    : ALL_ACADEMY_CLASS_NAMES.filter(
+        (c) => normalizeClassName(c) === normalizeClassName(className),
+      )
+
+  const { pdf, logoDataUrl, setLatinFont, setSoraFont, setBrandFont } =
+    await initVectorAttendancePdf('landscape')
+
+  const pageW = pdf.internal.pageSize.getWidth()
+  const pageH = pdf.internal.pageSize.getHeight()
+  const marginX = 12
+  const contentW = pageW - marginX * 2 // 273mm on A4 landscape
+
+  let y = drawAcademyHeader({
+    pdf,
+    logoDataUrl,
+    setLatinFont,
+    setBrandFont,
+    title: isAll
+      ? `PRINCIPAL YEARLY ATTENDANCE MASTER REPORT — ALL 11 CLASSES (VECTOR PDF)`
+      : `PRINCIPAL YEARLY ATTENDANCE REPORT — CLASS ${className} (VECTOR PDF)`,
+    subtitleLeft: `Prepared for ${principalName} (Principal) · ICS Academy Manhappatta`,
+    subtitleRight: `Academic Year ${year} (Jan – Dec ${year})`,
+  })
+
+  const ensureSpace = (neededMm: number) => {
+    if (y + neededMm > pageH - 16) {
+      pdf.addPage()
+      y = 14
+    }
+  }
+
+  let totalStudentsAll = 0
+  let totalPresentAll = 0
+  let totalAbsentAll = 0
+  let totalLeaveAll = 0
+  let totalWorkingAll = 0
+  let maxYearOpenDays = 0
+  let maxYearClosedDays = 0
+
+  const classDatasets = targetClasses.map((cls) => {
+    const classUsthad = CLASS_USTHADS.find(
+      (u) => normalizeClassName(u.className) === normalizeClassName(cls),
+    )
+    const batchStudents = students.filter(
+      (s) => normalizeClassName(s.className) === normalizeClassName(cls),
+    )
+
+    let clsPresent = 0
+    let clsAbsent = 0
+    let clsLeave = 0
+    let clsWorking = 0
+    let clsOpen = 0
+    let clsClosed = 0
+
+    const monthTotals = Array.from({ length: 12 }, () => ({ present: 0, working: 0 }))
+
+    const rows = batchStudents.map((st) => {
+      const eff = getEffectiveStudentAttendance(st, overrides, notices, year)
+      const monthRates: Array<number | null> = Array.from({ length: 12 }, (_, mIdx) => {
+        const mId = `${year}-${String(mIdx + 1).padStart(2, '0')}`
+        const mRec = eff.monthlyAttendance.find((m) => m.id === mId)
+        if (!mRec || mRec.workingDays <= 0) return null
+        monthTotals[mIdx].present += mRec.present
+        monthTotals[mIdx].working += mRec.workingDays
+        return Math.round((mRec.present / mRec.workingDays) * 100)
+      })
+
+      const present = eff.attendance.present
+      const absent = eff.attendance.absent
+      const leave = eff.attendance.leave
+      const working = eff.attendance.workingDays
+      const openDays = eff.attendance.openDays
+      const closedDays = eff.attendance.closedDays
+      const yearRate = working > 0 ? Math.round((present / working) * 1000) / 10 : null
+
+      clsPresent += present
+      clsAbsent += absent
+      clsLeave += leave
+      clsWorking += working
+      clsOpen = Math.max(clsOpen, openDays)
+      clsClosed = Math.max(clsClosed, closedDays)
+
+      return {
+        student: st,
+        monthRates,
+        present,
+        absent,
+        leave,
+        working,
+        yearRate,
+      }
+    })
+
+    totalStudentsAll += batchStudents.length
+    totalPresentAll += clsPresent
+    totalAbsentAll += clsAbsent
+    totalLeaveAll += clsLeave
+    totalWorkingAll += clsWorking
+    maxYearOpenDays = Math.max(maxYearOpenDays, clsOpen)
+    maxYearClosedDays = Math.max(maxYearClosedDays, clsClosed)
+
+    const clsAvgRate =
+      clsWorking > 0 ? Math.round((clsPresent / clsWorking) * 1000) / 10 : null
+    const monthAvgRates = monthTotals.map((mt) =>
+      mt.working > 0 ? Math.round((mt.present / mt.working) * 100) : null,
+    )
+
+    return {
+      className: cls,
+      usthadName: classUsthad?.name ?? 'Unassigned',
+      usthadStaffId: classUsthad?.staffId ?? '',
+      openDays: clsOpen,
+      closedDays: clsClosed,
+      clsPresent,
+      clsAbsent,
+      clsLeave,
+      clsWorking,
+      clsAvgRate,
+      monthAvgRates,
+      rows,
+    }
+  })
+
+  const overallYearRate =
+    totalWorkingAll > 0 ? `${(Math.round((totalPresentAll / totalWorkingAll) * 1000) / 10).toFixed(1)}%` : '—'
+
+  // KPI strip
+  const kpis = [
+    { label: 'TOTAL STUDENTS', value: String(totalStudentsAll), color: [15, 23, 42] as const },
+    { label: `YEAR ${year} AVG %`, value: overallYearRate, color: [0, 130, 62] as const },
+    { label: 'YEAR OPEN DAYS', value: String(maxYearOpenDays), color: [0, 119, 204] as const },
+    { label: 'CLOSED / HOLIDAYS', value: String(maxYearClosedDays), color: [180, 83, 9] as const },
+    { label: 'TOTAL PRESENT', value: String(totalPresentAll), color: [0, 130, 62] as const },
+    { label: 'ABSENT / LEAVE', value: `${totalAbsentAll}A · ${totalLeaveAll}L`, color: [220, 38, 38] as const },
+  ]
+  const kGap = 2.6
+  const kW = (contentW - kGap * (kpis.length - 1)) / kpis.length
+  kpis.forEach((k, i) => {
+    const cx = marginX + i * (kW + kGap)
+    pdf.setFillColor(248, 250, 252)
+    pdf.setDrawColor(226, 232, 240)
+    pdf.setLineWidth(0.25)
+    pdf.roundedRect(cx, y, kW, 13, 2, 2, 'FD')
+    setLatinFont('bold')
+    pdf.setFontSize(6.2)
+    pdf.setTextColor(100, 116, 139)
+    pdf.text(k.label, cx + 2.6, y + 4.3)
+    setSoraFont('bold')
+    pdf.setFontSize(10.2)
+    pdf.setTextColor(k.color[0], k.color[1], k.color[2])
+    pdf.text(k.value, cx + 2.6, y + 10.4)
+  })
+  y += 16.5
+
+  // Campus Yearly Overview Table when All 11 Classes selected
+  if (classDatasets.length > 1) {
+    setLatinFont('bold')
+    pdf.setFontSize(8.8)
+    pdf.setTextColor(15, 23, 42)
+    pdf.text(`Campus-Wide Yearly Attendance Overview (${year})`, marginX, y)
+    y += 3
+
+    const ovCols = [
+      { label: 'Class', w: 20 },
+      { label: 'Class Usthad', w: 68 },
+      { label: 'Staff ID', w: 24 },
+      { label: 'Students', w: 20 },
+      { label: 'Open Days', w: 22 },
+      { label: 'Working', w: 24 },
+      { label: 'Present', w: 25 },
+      { label: 'Absent', w: 22 },
+      { label: 'Leave', w: 22 },
+      { label: 'Year Avg %', w: contentW - 247 },
+    ]
+    pdf.setFillColor(15, 23, 42)
+    pdf.rect(marginX, y, contentW, 6.4, 'F')
+    setLatinFont('bold')
+    pdf.setFontSize(7)
+    pdf.setTextColor(255, 255, 255)
+    let cx = marginX
+    ovCols.forEach((c) => {
+      pdf.text(c.label, cx + 2, y + 4.3)
+      cx += c.w
+    })
+    y += 6.4
+
+    classDatasets.forEach((ds, idx) => {
+      ensureSpace(6.5)
+      const rh = 6.1
+      if (idx % 2 === 1) {
+        pdf.setFillColor(248, 250, 252)
+        pdf.rect(marginX, y, contentW, rh, 'F')
+      }
+      pdf.setDrawColor(226, 232, 240)
+      pdf.setLineWidth(0.16)
+      pdf.line(marginX, y + rh, marginX + contentW, y + rh)
+
+      let rx = marginX
+      setLatinFont('bold')
+      pdf.setFontSize(7.2)
+      pdf.setTextColor(15, 23, 42)
+      pdf.text(ds.className, rx + 2, y + 4.2)
+      rx += ovCols[0].w
+
+      setLatinFont('normal')
+      pdf.setTextColor(51, 65, 85)
+      pdf.text(fitText(pdf, ds.usthadName, ovCols[1].w - 3), rx + 2, y + 4.2)
+      rx += ovCols[1].w
+
+      setSoraFont('semibold')
+      pdf.setTextColor(0, 119, 204)
+      pdf.text(ds.usthadStaffId || '—', rx + 2, y + 4.2)
+      rx += ovCols[2].w
+
+      setSoraFont('normal')
+      pdf.setTextColor(15, 23, 42)
+      pdf.text(String(ds.rows.length), rx + 2, y + 4.2)
+      rx += ovCols[3].w
+
+      pdf.text(String(ds.openDays), rx + 2, y + 4.2)
+      rx += ovCols[4].w
+
+      pdf.text(String(ds.clsWorking), rx + 2, y + 4.2)
+      rx += ovCols[5].w
+
+      setSoraFont('semibold')
+      pdf.setTextColor(0, 130, 62)
+      pdf.text(String(ds.clsPresent), rx + 2, y + 4.2)
+      rx += ovCols[6].w
+
+      pdf.setTextColor(ds.clsAbsent > 0 ? 220 : 100, ds.clsAbsent > 0 ? 38 : 116, ds.clsAbsent > 0 ? 38 : 139)
+      pdf.text(String(ds.clsAbsent), rx + 2, y + 4.2)
+      rx += ovCols[7].w
+
+      pdf.setTextColor(ds.clsLeave > 0 ? 220 : 100, ds.clsLeave > 0 ? 38 : 116, ds.clsLeave > 0 ? 38 : 139)
+      pdf.text(String(ds.clsLeave), rx + 2, y + 4.2)
+      rx += ovCols[8].w
+
+      setSoraFont('bold')
+      const rc =
+        ds.clsAvgRate === null
+          ? [100, 116, 139]
+          : ds.clsAvgRate >= 90
+            ? [0, 130, 62]
+            : ds.clsAvgRate >= 75
+              ? [0, 119, 204]
+              : [220, 38, 38]
+      pdf.setTextColor(rc[0], rc[1], rc[2])
+      pdf.text(ds.clsAvgRate !== null ? `${ds.clsAvgRate.toFixed(1)}%` : '—', rx + 2, y + 4.2)
+
+      y += rh
+    })
+    y += 7
+  }
+
+  // Per-class 12-month Student Yearly Matrix
+  const colNumW = 8
+  const colAdmW = 25
+  const colNameW = 44
+  const colMonthW = 11.5 // 12 * 11.5 = 138mm
+  const colWorkW = 11
+  const colPW = 11
+  const colAW = 10
+  const colLW = 10
+  const colYearPctW = contentW - (colNumW + colAdmW + colNameW + colMonthW * 12 + colWorkW + colPW + colAW + colLW) // 16mm
+
+  const drawYearMatrixHeader = () => {
+    pdf.setFillColor(15, 23, 42)
+    pdf.rect(marginX, y, contentW, 6.4, 'F')
+    setLatinFont('bold')
+    pdf.setFontSize(6.5)
+    pdf.setTextColor(255, 255, 255)
+    let x = marginX
+    pdf.text('#', x + 1.8, y + 4.3)
+    x += colNumW
+    pdf.text('Adm No', x + 1.8, y + 4.3)
+    x += colAdmW
+    pdf.text('Student Name', x + 1.8, y + 4.3)
+    x += colNameW
+    MONTH_SHORT_NAMES.forEach((mLabel) => {
+      pdf.text(mLabel, x + colMonthW / 2, y + 4.3, { align: 'center' })
+      x += colMonthW
+    })
+    pdf.text('Work', x + colWorkW / 2, y + 4.3, { align: 'center' })
+    x += colWorkW
+    pdf.text('P', x + colPW / 2, y + 4.3, { align: 'center' })
+    x += colPW
+    pdf.text('A', x + colAW / 2, y + 4.3, { align: 'center' })
+    x += colAW
+    pdf.text('L', x + colLW / 2, y + 4.3, { align: 'center' })
+    x += colLW
+    pdf.text('Year %', x + colYearPctW / 2, y + 4.3, { align: 'center' })
+    y += 6.4
+  }
+
+  for (const ds of classDatasets) {
+    ensureSpace(26)
+
+    // Class Section Header Strip
+    pdf.setFillColor(240, 249, 255)
+    pdf.setDrawColor(186, 230, 253)
+    pdf.setLineWidth(0.3)
+    pdf.roundedRect(marginX, y, contentW, 8.4, 1.5, 1.5, 'FD')
+
+    setLatinFont('bold')
+    pdf.setFontSize(8.4)
+    pdf.setTextColor(3, 105, 161)
+    pdf.text(`Class ${ds.className}  —  Class Usthad: ${ds.usthadName}`, marginX + 3, y + 5.5)
+    if (ds.usthadStaffId) {
+      const wPrefix = pdf.getTextWidth(`Class ${ds.className}  —  Class Usthad: ${ds.usthadName} `)
+      setSoraFont('semibold')
+      pdf.setFontSize(7.5)
+      pdf.setTextColor(0, 119, 204)
+      pdf.text(`(${ds.usthadStaffId})`, marginX + 3 + wPrefix, y + 5.5)
+    }
+
+    setSoraFont('bold')
+    pdf.setFontSize(7.3)
+    pdf.setTextColor(51, 65, 85)
+    pdf.text(
+      `Students: ${ds.rows.length}  |  Open: ${ds.openDays}  |  Closed: ${ds.closedDays}  |  Year Avg: ${ds.clsAvgRate !== null ? `${ds.clsAvgRate.toFixed(1)}%` : '—'}`,
+      marginX + contentW - 3,
+      y + 5.5,
+      { align: 'right' },
+    )
+    y += 9.8
+
+    drawYearMatrixHeader()
+
+    ds.rows.forEach((row, idx) => {
+      if (y + 6.4 > pageH - 16) {
+        pdf.addPage()
+        y = 14
+        drawYearMatrixHeader()
+      }
+
+      const rh = 6
+      if (row.yearRate !== null && row.yearRate < 75) {
+        pdf.setFillColor(254, 242, 242)
+        pdf.rect(marginX, y, contentW, rh, 'F')
+      } else if (idx % 2 === 1) {
+        pdf.setFillColor(248, 250, 252)
+        pdf.rect(marginX, y, contentW, rh, 'F')
+      }
+      pdf.setDrawColor(226, 232, 240)
+      pdf.setLineWidth(0.15)
+      pdf.line(marginX, y + rh, marginX + contentW, y + rh)
+
+      let x = marginX
+      setSoraFont('normal')
+      pdf.setFontSize(6.6)
+      pdf.setTextColor(100, 116, 139)
+      pdf.text(String(idx + 1).padStart(2, '0'), x + 1.8, y + 4.1)
+      x += colNumW
+
+      setSoraFont('semibold')
+      pdf.setTextColor(0, 119, 204)
+      pdf.text(fitText(pdf, row.student.admissionNo, colAdmW - 2.4), x + 1.8, y + 4.1)
+      x += colAdmW
+
+      setLatinFont('normal')
+      pdf.setTextColor(15, 23, 42)
+      pdf.text(fitText(pdf, row.student.name, colNameW - 2.4), x + 1.8, y + 4.1)
+      x += colNameW
+
+      row.monthRates.forEach((mr) => {
+        setSoraFont(mr !== null ? 'normal' : 'normal')
+        pdf.setFontSize(6.3)
+        if (mr === null) {
+          pdf.setTextColor(148, 163, 184)
+          pdf.text('—', x + colMonthW / 2, y + 4.1, { align: 'center' })
+        } else {
+          if (mr >= 90) pdf.setTextColor(0, 130, 62)
+          else if (mr >= 75) pdf.setTextColor(15, 23, 42)
+          else pdf.setTextColor(220, 38, 38)
+          pdf.text(`${mr}%`, x + colMonthW / 2, y + 4.1, { align: 'center' })
+        }
+        x += colMonthW
+      })
+
+      setSoraFont('normal')
+      pdf.setFontSize(6.6)
+      pdf.setTextColor(51, 65, 85)
+      pdf.text(String(row.working), x + colWorkW / 2, y + 4.1, { align: 'center' })
+      x += colWorkW
+
+      setSoraFont('semibold')
+      pdf.setTextColor(0, 130, 62)
+      pdf.text(String(row.present), x + colPW / 2, y + 4.1, { align: 'center' })
+      x += colPW
+
+      pdf.setTextColor(row.absent > 0 ? 220 : 100, row.absent > 0 ? 38 : 116, row.absent > 0 ? 38 : 139)
+      pdf.text(String(row.absent), x + colAW / 2, y + 4.1, { align: 'center' })
+      x += colAW
+
+      pdf.setTextColor(row.leave > 0 ? 220 : 100, row.leave > 0 ? 38 : 116, row.leave > 0 ? 38 : 139)
+      pdf.text(String(row.leave), x + colLW / 2, y + 4.1, { align: 'center' })
+      x += colLW
+
+      setSoraFont('bold')
+      const rc =
+        row.yearRate === null
+          ? [100, 116, 139]
+          : row.yearRate >= 90
+            ? [0, 130, 62]
+            : row.yearRate >= 75
+              ? [0, 119, 204]
+              : [220, 38, 38]
+      pdf.setTextColor(rc[0], rc[1], rc[2])
+      pdf.text(
+        row.yearRate !== null ? `${row.yearRate.toFixed(1)}%` : '—',
+        x + colYearPctW / 2,
+        y + 4.1,
+        { align: 'center' },
+      )
+
+      y += rh
+    })
+
+    // Class Yearly Average Footer Row
+    ensureSpace(7.5)
+    pdf.setFillColor(241, 245, 249)
+    pdf.rect(marginX, y, contentW, 6.4, 'F')
+    pdf.setDrawColor(148, 163, 184)
+    pdf.setLineWidth(0.25)
+    pdf.line(marginX, y + 6.4, marginX + contentW, y + 6.4)
+
+    setLatinFont('bold')
+    pdf.setFontSize(6.8)
+    pdf.setTextColor(15, 23, 42)
+    pdf.text(`Class ${ds.className} Average / Totals`, marginX + 1.8, y + 4.3)
+
+    let fx = marginX + colNumW + colAdmW + colNameW
+    setSoraFont('semibold')
+    pdf.setFontSize(6.3)
+    ds.monthAvgRates.forEach((mr) => {
+      pdf.setTextColor(mr === null ? 148 : 3, mr === null ? 163 : 105, mr === null ? 184 : 161)
+      pdf.text(mr !== null ? `${mr}%` : '—', fx + colMonthW / 2, y + 4.3, { align: 'center' })
+      fx += colMonthW
+    })
+    setSoraFont('bold')
+    pdf.setFontSize(6.7)
+    pdf.setTextColor(15, 23, 42)
+    pdf.text(String(ds.clsWorking), fx + colWorkW / 2, y + 4.3, { align: 'center' })
+    fx += colWorkW
+    pdf.setTextColor(0, 130, 62)
+    pdf.text(String(ds.clsPresent), fx + colPW / 2, y + 4.3, { align: 'center' })
+    fx += colPW
+    pdf.setTextColor(220, 38, 38)
+    pdf.text(String(ds.clsAbsent), fx + colAW / 2, y + 4.3, { align: 'center' })
+    fx += colAW
+    pdf.text(String(ds.clsLeave), fx + colLW / 2, y + 4.3, { align: 'center' })
+    fx += colLW
+    pdf.setTextColor(0, 119, 204)
+    pdf.text(
+      ds.clsAvgRate !== null ? `${ds.clsAvgRate.toFixed(1)}%` : '—',
+      fx + colYearPctW / 2,
+      y + 4.3,
+      { align: 'center' },
+    )
+    y += 11
+  }
+
+  // Signature Strip
+  ensureSpace(17)
+  y += 2
+  pdf.setDrawColor(148, 163, 184)
+  pdf.setLineWidth(0.25)
+  if (classDatasets.length === 1) {
+    pdf.line(marginX, y + 8, marginX + 62, y + 8)
+    setLatinFont('semibold')
+    pdf.setFontSize(7.4)
+    pdf.setTextColor(51, 65, 85)
+    pdf.text(`${classDatasets[0].usthadName} · Class Usthad`, marginX, y + 12.2)
+  }
+  pdf.line(pageW - marginX - 66, y + 8, pageW - marginX, y + 8)
+  setLatinFont('semibold')
+  pdf.setFontSize(7.6)
+  pdf.setTextColor(15, 23, 42)
+  pdf.text(`${principalName} · Principal`, pageW - marginX, y + 12.2, { align: 'right' })
+
+  drawFooterPageNumbers(
+    pdf,
+    setLatinFont,
+    `ICS Academy Manhappatta · Yearly Attendance Vector PDF · ${isAll ? 'All 11 Classes' : `Class ${className}`} · Year ${year}`,
+  )
+
+  const blob = pdf.output('blob')
+  const suffix = isAll ? 'All_11_Classes' : className.replace(/\s+/g, '_')
+  await downloadBlobOnDevice(blob, `ICS_Yearly_Attendance_${suffix}_${year}.pdf`)
 }

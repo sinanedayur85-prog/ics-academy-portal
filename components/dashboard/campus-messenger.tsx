@@ -8595,7 +8595,7 @@ export function CampusMessenger({
                                     {messengerStudentName}
                                   </p>
                                   <p className="truncate text-[10px] text-muted-foreground">
-                                    Class {st.className} • {st.admissionNo}
+                                    Class {st.className} • <span className="font-mono tabular-nums">{st.admissionNo}</span>
                                   </p>
                                 </div>
                               </div>

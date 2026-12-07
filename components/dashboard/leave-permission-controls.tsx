@@ -326,7 +326,7 @@ export function LeavePermissionControls({
                       </span>
                     </div>
                     <p className="text-[11px] text-muted-foreground">
-                      {student.className} • {student.admissionNo}
+                      {student.className} • <span className="font-mono tabular-nums">{student.admissionNo}</span>
                     </p>
                   </div>
                 </div>

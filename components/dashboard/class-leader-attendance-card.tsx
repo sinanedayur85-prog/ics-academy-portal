@@ -1492,13 +1492,13 @@ export function ClassLeaderAttendanceCard({
                         </span>
                       )}
                       {(isStaffViewer || student.id === leader.id) && (
-                        <span className="text-xs text-muted-foreground tabular-nums sm:hidden">
+                        <span className="font-mono text-xs text-muted-foreground tabular-nums sm:hidden">
                           {student.admissionNo}
                         </span>
                       )}
                     </div>
 
-                    <span className="hidden text-xs font-medium text-muted-foreground tabular-nums sm:inline">
+                    <span className="hidden font-mono text-xs font-medium text-muted-foreground tabular-nums sm:inline">
                       {isStaffViewer || student.id === leader.id
                         ? student.admissionNo
                         : ''}

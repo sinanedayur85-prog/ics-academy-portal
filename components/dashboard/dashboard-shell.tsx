@@ -378,7 +378,7 @@ export function DashboardShell({ isClassLeader = false }: DashboardShellProps) {
                       setMobileAttendanceSubTab('class-leader')
                     }
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-[#0095F6]/14 px-3 py-0.5 text-xs font-semibold tracking-wide text-[#0077CC] dark:text-[#0095F6] transition-colors hover:bg-[#0095F6]/22"
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#0095F6]/14 px-3 py-0.5 font-mono text-xs font-semibold tracking-wide text-[#0077CC] dark:text-[#0095F6] transition-colors hover:bg-[#0095F6]/22"
                 >
                   <UserCheck className="size-3.5" aria-hidden="true" />
                   {leaderId}

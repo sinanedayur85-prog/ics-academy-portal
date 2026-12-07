@@ -170,7 +170,7 @@
 
 @theme inline {
   --font-sans: 'SoraDigits', 'Poppins', var(--font-poppins), 'KFGQPC Uthman Taha Naskh', 'Noto Nastaliq Urdu', 'Noto Serif Malayalam', ui-sans-serif, system-ui, sans-serif;
-  --font-mono: 'SoraDigits', 'Poppins', var(--font-poppins), 'KFGQPC Uthman Taha Naskh', 'Noto Serif Malayalam', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'Sora', var(--font-sora), 'KFGQPC Uthman Taha Naskh', 'Noto Serif Malayalam', ui-sans-serif, system-ui, sans-serif;
   --font-display: 'Sora', var(--font-sora), 'KFGQPC Uthman Taha Naskh', 'Noto Serif Malayalam', ui-sans-serif, system-ui, sans-serif;
   --font-brand: 'El Messiri Local', 'El Messiri', var(--font-el-messiri), ui-serif, Georgia, serif;
   --font-malayalam: 'SoraDigits', 'Noto Serif Malayalam', 'KFGQPC Uthman Taha Naskh', var(--font-poppins), 'Poppins', serif;
@@ -278,13 +278,17 @@
   font-family: 'El Messiri Local', 'El Messiri', var(--font-el-messiri), ui-serif, Georgia, serif;
 }
 
-.font-poppins,
+.font-poppins {
+  font-family: 'SoraDigits', 'Poppins', var(--font-poppins), 'KFGQPC Uthman Taha Naskh', ui-sans-serif, system-ui, sans-serif !important;
+}
+
+.font-sora,
 .font-mono,
 code,
 kbd,
 samp,
 pre {
-  font-family: 'SoraDigits', 'Poppins', var(--font-poppins), 'KFGQPC Uthman Taha Naskh', ui-sans-serif, system-ui, sans-serif !important;
+  font-family: 'Sora', var(--font-sora), 'KFGQPC Uthman Taha Naskh', 'Noto Serif Malayalam', ui-sans-serif, system-ui, sans-serif !important;
 }
 
 .font-malayalam {

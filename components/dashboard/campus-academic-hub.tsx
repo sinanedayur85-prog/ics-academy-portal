@@ -325,7 +325,7 @@ export function StarOfTheMonthSpotlight({
 
             <div className="min-w-0">
               <p className="text-xs font-semibold text-[#0077CC] dark:text-[#0095F6]">
-                #1 Ranked Performer · {winner.student.admissionNo}
+                #1 Ranked Performer · <span className="font-mono tabular-nums">{winner.student.admissionNo}</span>
               </p>
               <h4 className="truncate font-display text-xl font-bold text-foreground sm:text-2xl dark:text-white">
                 {winner.student.name}

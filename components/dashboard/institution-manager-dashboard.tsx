@@ -1018,7 +1018,7 @@ export function InstitutionManagerDashboard() {
                         </span>
                       </div>
                       <p className="mt-1 text-[11px] text-muted-foreground">
-                        {info.staffId} · {info.reason}
+                        <span className="font-mono">{info.staffId}</span> · {info.reason}
                       </p>
                       <p className="mt-0.5 font-mono text-[10.5px] text-muted-foreground">
                         Departed {info.sinceDate} {info.sinceTime ? `at ${info.sinceTime}` : ''}

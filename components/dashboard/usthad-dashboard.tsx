@@ -3115,7 +3115,7 @@ export function UsthadDashboard() {
 
                   <div className="min-w-0 flex-1 text-center sm:text-left">
                     <p className="text-xs font-medium text-[#0077CC] dark:text-[#0095F6]">
-                      {selectedStudent.admissionNo} · {usthad.className}
+                      <span className="font-mono tabular-nums">{selectedStudent.admissionNo}</span> · {usthad.className}
                     </p>
                     <h3 className="mt-0.5 font-display text-lg font-semibold text-foreground">
                       {selectedStudent.name}
@@ -4187,7 +4187,7 @@ export function UsthadDashboard() {
 
                   {isReturningOtherUsthad ? (
                     <p className="rounded-xl bg-[#0095F6]/10 px-3 py-2 text-xs font-medium text-[#0077CC] dark:text-[#38BDF8]">
-                      Select the exact return date &amp; time for <strong>{effectiveMyLeaveTarget.name}</strong> ({effectiveMyLeaveTarget.staffId}) and tap Confirm below.
+                      Select the exact return date &amp; time for <strong>{effectiveMyLeaveTarget.name}</strong> (<span className="font-mono">{effectiveMyLeaveTarget.staffId}</span>) and tap Confirm below.
                     </p>
                   ) : (
                     <div className="grid grid-cols-2 gap-1.5 rounded-full bg-popover p-1">

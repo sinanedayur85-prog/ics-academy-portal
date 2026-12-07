@@ -895,7 +895,7 @@ export function LoginPortal({
                                   ? 'Enter Leader ID (e.g. CL-14-01)'
                                   : 'Enter Student Admission ID (e.g. ICS2K261401)'
                         }
-                        className="h-11 flex-1 rounded-2xl bg-background dark:bg-black"
+                        className="h-11 flex-1 rounded-2xl bg-background font-mono dark:bg-black"
                       />
                       <Button
                         type="submit"
@@ -1055,7 +1055,7 @@ export function LoginPortal({
                               onChange={() => {
                                 if (isInvalid) setInvalidRoleId(null)
                               }}
-                              className="h-11 rounded-2xl bg-background dark:bg-black"
+                              className="h-11 rounded-2xl bg-background font-mono dark:bg-black"
                             />
                           </div>
 
