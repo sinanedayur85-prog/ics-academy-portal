@@ -49,6 +49,7 @@ import {
   getEffectiveStudentAttendance,
   isHsMergedSchoolClass,
   isNonTeachingTimetableSlot,
+  getActiveLeaveSortTimestampMs,
   loadActiveOnLeaveStudentsForClass,
   loadActiveOnLeaveUsthads,
   loadAllUsthadLeaveRecordsLocal,
@@ -179,7 +180,10 @@ export function InstitutionManagerDashboard() {
 
   const studentOnLeaveMap = useMemo(() => {
     void leaveTick
-    const combined: Record<string, { reason: string; sinceDate: string; sinceTime: string }> = {}
+    const combined: Record<
+      string,
+      { reason: string; sinceDate: string; sinceTime: string; createdAtMs?: number }
+    > = {}
     for (const cls of ALL_ACADEMY_CLASS_NAMES) {
       const clsMap = loadActiveOnLeaveStudentsForClass(cls, selectedDate)
       for (const [sid, info] of Object.entries(clsMap)) {
@@ -245,7 +249,13 @@ export function InstitutionManagerDashboard() {
   const totalConductedToday = classOverviewRows.reduce((s, r) => s + r.conductedToday, 0)
   const totalTeachingToday = classOverviewRows.reduce((s, r) => s + r.teachingPeriods, 0)
   const activeOnLeaveUsthadsList = useMemo(
-    () => Object.values(activeOnLeaveUsthads),
+    () =>
+      Object.values(activeOnLeaveUsthads).sort((a, b) => {
+        const aMs = a.isHolidayAuto ? 0 : getActiveLeaveSortTimestampMs(a)
+        const bMs = b.isHolidayAuto ? 0 : getActiveLeaveSortTimestampMs(b)
+        if (bMs !== aMs) return bMs - aMs
+        return (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0)
+      }),
     [activeOnLeaveUsthads],
   )
   const pairedUsthadLeaveLog = useMemo(
@@ -255,7 +265,7 @@ export function InstitutionManagerDashboard() {
 
   const filteredStudents = useMemo(() => {
     const q = studentQuery.trim().toLowerCase()
-    return students.filter((st) => {
+    const filtered = students.filter((st) => {
       if (
         directoryClassFilter !== 'ALL' &&
         normalizeClassName(st.className) !== normalizeClassName(directoryClassFilter)
@@ -272,6 +282,17 @@ export function InstitutionManagerDashboard() {
         st.className.toLowerCase().includes(q)
       )
     })
+    if (directoryStatusFilter === 'leave') {
+      return [...filtered].sort((a, b) => {
+        const aInfo = studentOnLeaveMap[a.id]
+        const bInfo = studentOnLeaveMap[b.id]
+        const aMs = getActiveLeaveSortTimestampMs(aInfo)
+        const bMs = getActiveLeaveSortTimestampMs(bInfo)
+        if (bMs !== aMs) return bMs - aMs
+        return (bInfo?.createdAtMs ?? 0) - (aInfo?.createdAtMs ?? 0)
+      })
+    }
+    return filtered
   }, [studentQuery, directoryClassFilter, directoryStatusFilter, studentOnLeaveMap])
 
   function handleSavePrincipalChange() {

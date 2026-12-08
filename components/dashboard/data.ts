@@ -7151,8 +7151,11 @@ export function ensureStudentLeavesRtdbSync(): void {
 export function loadActiveOnLeaveStudentsForClass(
   className: string,
   targetDateIso?: string,
-): Record<string, { reason: string; sinceDate: string; sinceTime: string }> {
-  const result: Record<string, { reason: string; sinceDate: string; sinceTime: string }> = {}
+): Record<string, { reason: string; sinceDate: string; sinceTime: string; createdAtMs?: number }> {
+  const result: Record<
+    string,
+    { reason: string; sinceDate: string; sinceTime: string; createdAtMs?: number }
+  > = {}
   if (typeof window === 'undefined' || !className) return result
   const targetNorm = normalizeClassName(className)
   const roster = students.filter((s) => normalizeClassName(s.className) === targetNorm)
@@ -7194,6 +7197,7 @@ export function loadActiveOnLeaveStudentsForClass(
           : 'On Leave',
       sinceDate: rawDate || leaveDateIso,
       sinceTime: String(latest.timeString ?? latest.time ?? ''),
+      createdAtMs: Number(latest.createdAtMs ?? latest.createdAt ?? 0) || 0,
     }
   }
   const notices = loadCustomNotices()
@@ -7203,13 +7207,42 @@ export function loadActiveOnLeaveStudentsForClass(
       if (!result[stu.id]) {
         result[stu.id] = {
           reason: holidayCheck.title || 'Official Holiday',
-          sinceDate: holidayCheck.sinceDate || targetDateIso || formatDateKey(new Date().getFullYear(), new Date().getMonth() + 1, new Date().getDate()),
+          sinceDate:
+            holidayCheck.sinceDate ||
+            targetDateIso ||
+            formatDateKey(new Date().getFullYear(), new Date().getMonth() + 1, new Date().getDate()),
           sinceTime: holidayCheck.sinceTime || 'Official Notice',
+          createdAtMs: 0,
         }
       }
     }
   }
   return result
+}
+
+/**
+ * Computes a numeric timestamp (ms) for an active leave record based on its
+ * departure date & time (falling back to createdAtMs). Used to sort all
+ * "On Leave" lists strictly newest-departed first (earliest departed last).
+ */
+export function getActiveLeaveSortTimestampMs(
+  input?: {
+    dateString?: string
+    timeString?: string
+    sinceDate?: string
+    sinceTime?: string
+    createdAtMs?: number
+  } | null,
+): number {
+  if (!input) return 0
+  const dateStr = String(input.dateString ?? input.sinceDate ?? '').trim()
+  const timeStr = String(input.timeString ?? input.sinceTime ?? '').trim()
+  const parsedMs = parseLeaveDateTimeToMs(dateStr, timeStr)
+  if (typeof parsedMs === 'number' && Number.isFinite(parsedMs) && parsedMs > 0) {
+    return parsedMs
+  }
+  const created = Number(input.createdAtMs ?? 0)
+  return Number.isFinite(created) && created > 0 ? created : 0
 }
 
 export const LEAVE_OTHER_OPTION = 'Other' as const

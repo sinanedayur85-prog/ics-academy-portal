@@ -33,6 +33,7 @@ export interface ICSNativeBridgeInterface {
   canUseFullScreenIntent?: () => boolean;
   openFullScreenIntentSettings?: () => void;
   scheduleUsthadAlarms?: (scheduleJson: string) => void;
+  stopActiveAlarm?: () => void;
 }
 
 declare global {
@@ -103,6 +104,17 @@ export function syncNativeAndroidUsthadAlarms(payload: unknown): void {
     }
   } catch {
     // Ignore on older APK builds without native AlarmManager scheduler
+  }
+}
+
+export function stopNativeAndroidActiveAlarm(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (typeof window.ICSNativeBridge?.stopActiveAlarm === 'function') {
+      window.ICSNativeBridge.stopActiveAlarm();
+    }
+  } catch {
+    // Ignore on older APK builds without stopActiveAlarm
   }
 }
 

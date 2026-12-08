@@ -488,6 +488,8 @@ export interface ServerUsthadAlarmSettingsPayload {
   classAlarmEnabled: boolean
   tenMinOrbitVoiceEnabled: boolean
   fivePmArabicCheckEnabled: boolean
+  soundEnabled?: boolean
+  vibrationEnabled?: boolean
   durationSeconds: 15 | 30 | 45
   onLeaveDateKey?: string
 }

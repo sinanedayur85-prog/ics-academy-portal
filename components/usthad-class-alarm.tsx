@@ -37,6 +37,7 @@ import {
   dispatchNotificationNavigation,
   isAndroidNativeApp,
   setPendingClassAttendanceTarget,
+  stopNativeAndroidActiveAlarm,
   syncNativeAndroidUsthadAlarms,
   triggerSystemNotification,
 } from '@/lib/mobile-pdf'
@@ -568,6 +569,37 @@ export function UsthadAlarmSettingsButton({
     setSettings((prev) => {
       const next = { ...prev, [key]: value }
       saveUsthadAlarmSettings(usthadId, next)
+      if (value === false) {
+        stopNativeAndroidActiveAlarm()
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('ics-stop-active-alarm'))
+        }
+      }
+      return next
+    })
+  }
+
+  const allAlarmsActive =
+    settings.classAlarmEnabled ||
+    settings.tenMinOrbitVoiceEnabled ||
+    settings.fivePmArabicCheckEnabled
+
+  const toggleAllAlarms = () => {
+    const nextEnabled = !allAlarmsActive
+    setSettings((prev) => {
+      const next: UsthadAlarmSettings = {
+        ...prev,
+        classAlarmEnabled: nextEnabled,
+        tenMinOrbitVoiceEnabled: nextEnabled,
+        fivePmArabicCheckEnabled: nextEnabled,
+      }
+      saveUsthadAlarmSettings(usthadId, next)
+      if (!nextEnabled) {
+        stopNativeAndroidActiveAlarm()
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('ics-stop-active-alarm'))
+        }
+      }
       return next
     })
   }
@@ -663,6 +695,44 @@ export function UsthadAlarmSettingsButton({
               </div>
 
               <div className="flex flex-col gap-3.5 overflow-y-auto px-5 py-4">
+                {/* Master Alarm Switch */}
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={allAlarmsActive}
+                  onClick={toggleAllAlarms}
+                  className={cn(
+                    'flex w-full min-w-0 items-center justify-between gap-3 rounded-2xl border px-4 py-3.5 text-left transition-colors',
+                    allAlarmsActive
+                      ? 'border-[#0095F6]/35 bg-[#0095F6]/10 hover:bg-[#0095F6]/15'
+                      : 'border-border/70 bg-muted/60 hover:bg-muted/80',
+                  )}
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-bold text-foreground">
+                      {allAlarmsActive ? 'Alarms Enabled (ON)' : 'All Alarms Turned OFF'}
+                    </p>
+                    <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+                      {allAlarmsActive
+                        ? 'Tap to pause all class alarms and daily reminders on this phone'
+                        : 'No class, +10m, or 5:00 PM alarms will ring until turned back ON'}
+                    </p>
+                  </div>
+                  <span
+                    className={cn(
+                      'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors',
+                      allAlarmsActive ? 'bg-[#0095F6]' : 'bg-muted-foreground/35',
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'inline-block size-5 transform rounded-full bg-white shadow transition-transform',
+                        allAlarmsActive ? 'translate-x-5.5' : 'translate-x-0.5',
+                      )}
+                    />
+                  </span>
+                </button>
+
                 {/* Toggle Rows */}
                 {(
                   [
@@ -684,7 +754,7 @@ export function UsthadAlarmSettingsButton({
                     {
                       key: 'soundEnabled' as const,
                       title: 'Alarm Sound',
-                      desc: 'Play bell chime when class or 5:00 PM alarm triggers',
+                      desc: 'Play alarm tone when class or 5:00 PM alarm triggers',
                     },
                     {
                       key: 'vibrationEnabled' as const,
@@ -1046,13 +1116,32 @@ export function UsthadClassAlarmManager() {
   // React immediately when timetable, notices/holidays, substitutes, leave, settings, login, or Phone Owner changes
   useEffect(() => {
     const bump = () => setScheduleVersion((v) => v + 1)
+    const onSettingsChanged = () => {
+      bump()
+      const current = activeAlarmRef.current
+      if (current && !current.slotKey.startsWith('preview-')) {
+        const latestSettings = loadUsthadAlarmSettings(current.usthadId)
+        const stillEnabled =
+          current.kind === 'five-pm-arabic'
+            ? latestSettings.fivePmArabicCheckEnabled
+            : latestSettings.classAlarmEnabled
+        if (!stillEnabled) {
+          dismissAlarm()
+        }
+      }
+    }
+    const onStopActiveAlarm = () => {
+      dismissAlarm()
+      dismissTenMinNotice()
+    }
     window.addEventListener('ics-academy-config-updated', bump)
     window.addEventListener('ics-period-attendance-updated', bump)
     window.addEventListener('ics-campus-sync', bump)
     window.addEventListener('ics-auth-updated', bump)
     window.addEventListener('ics-device-owner-changed', bump)
     window.addEventListener(USTHAD_LEAVE_RECORDS_UPDATED_EVENT, bump)
-    window.addEventListener(USTHAD_ALARM_SETTINGS_EVENT, bump)
+    window.addEventListener(USTHAD_ALARM_SETTINGS_EVENT, onSettingsChanged)
+    window.addEventListener('ics-stop-active-alarm', onStopActiveAlarm)
     return () => {
       window.removeEventListener('ics-academy-config-updated', bump)
       window.removeEventListener('ics-period-attendance-updated', bump)
@@ -1060,9 +1149,10 @@ export function UsthadClassAlarmManager() {
       window.removeEventListener('ics-auth-updated', bump)
       window.removeEventListener('ics-device-owner-changed', bump)
       window.removeEventListener(USTHAD_LEAVE_RECORDS_UPDATED_EVENT, bump)
-      window.removeEventListener(USTHAD_ALARM_SETTINGS_EVENT, bump)
+      window.removeEventListener(USTHAD_ALARM_SETTINGS_EVENT, onSettingsChanged)
+      window.removeEventListener('ics-stop-active-alarm', onStopActiveAlarm)
     }
-  }, [])
+  }, [dismissAlarm, dismissTenMinNotice])
 
   // Listen for Settings manual preview triggers
   useEffect(() => {
@@ -1185,6 +1275,8 @@ export function UsthadClassAlarmManager() {
           classAlarmEnabled: false,
           tenMinOrbitVoiceEnabled: false,
           fivePmArabicCheckEnabled: false,
+          soundEnabled: false,
+          vibrationEnabled: false,
           durationSeconds: 30,
         },
       })
@@ -1237,6 +1329,8 @@ export function UsthadClassAlarmManager() {
         classAlarmEnabled: settings.classAlarmEnabled,
         tenMinOrbitVoiceEnabled: settings.tenMinOrbitVoiceEnabled,
         fivePmArabicCheckEnabled: settings.fivePmArabicCheckEnabled,
+        soundEnabled: settings.soundEnabled,
+        vibrationEnabled: settings.vibrationEnabled,
         durationSeconds: settings.durationSeconds,
         ...(isOnLeaveToday ? { onLeaveDateKey: todayKey } : {}),
       },
@@ -1419,11 +1513,24 @@ export function UsthadClassAlarmManager() {
       const settings = loadUsthadAlarmSettings(canonicalId)
       const now = new Date()
       const dateKey = getLocalDateKey(now)
+      const rawKind = (rawPayload?.alarmKind || '').trim()
+
+      // Strictly respect user alarm settings & Usthad leave status even for incoming push popups
+      if (getUsthadActiveLeaveForDate(usthad, dateKey)) {
+        return
+      }
+      if (rawKind === 'five-pm-arabic') {
+        if (!settings.fivePmArabicCheckEnabled) return
+      } else if (rawKind === 'ten-min-reminder') {
+        if (!settings.tenMinOrbitVoiceEnabled) return
+      } else {
+        if (!settings.classAlarmEnabled) return
+      }
+
       const scheduled = getUsthadEffectivePeriodsForDate(usthad, dateKey, CURRENT_SEMESTER).filter(
         (s) => !s.substitutedToUsthad,
       )
       const submissions = loadPeriodAttendanceSubmissions()
-      const rawKind = (rawPayload?.alarmKind || '').trim()
 
       // Extract class & period hints from href if present
       let hintClass = ''
@@ -1665,10 +1772,10 @@ export function UsthadClassAlarmManager() {
                   <Volume2 className="relative size-4" aria-hidden="true" />
                 </span>
                 <div className="min-w-0">
-                  <p className="text-[11px] font-bold text-[#38B6FF]">
+                  <p className="font-arabic text-[12px] font-bold text-[#38B6FF]">
                     تذكير تسجيل الحضور · Orbit
                   </p>
-                  <p dir="ltr" className="truncate text-[11px] text-slate-300">
+                  <p dir="ltr" className="truncate font-mono text-[11px] text-slate-300">
                     {tenMinNotice.slot.className} · {tenMinNotice.slot.periodLabel}
                   </p>
                 </div>
@@ -1688,15 +1795,15 @@ export function UsthadClassAlarmManager() {
               onClick={handleOpenTenMinAttendance}
               className="block w-full px-4 py-4 text-right transition-colors hover:bg-white/[0.04] active:bg-white/[0.08]"
             >
-              <p className="text-base font-bold leading-relaxed text-white">
+              <p className="font-arabic text-base font-bold leading-relaxed text-white">
                 {tenMinNotice.arabicMessage}
               </p>
               <div className="mt-3 flex items-center justify-between gap-2 rounded-xl bg-[#0095F6] px-3.5 py-2.5 text-xs font-bold text-white">
-                <span className="flex items-center gap-1.5">
+                <span className="flex items-center gap-1.5 font-arabic">
                   <ClipboardCheck className="size-4 shrink-0" aria-hidden="true" />
                   افتح سجل الحضور الآن
                 </span>
-                <span dir="ltr" className="text-[11px] opacity-90">
+                <span dir="ltr" className="font-mono text-[11px] opacity-90">
                   {tenMinNotice.slot.className}
                 </span>
               </div>
@@ -1751,7 +1858,7 @@ export function UsthadClassAlarmManager() {
                       className={cn(
                         'text-[11px] font-bold',
                         isFivePmArabic
-                          ? 'text-emerald-400'
+                          ? 'font-arabic text-emerald-400'
                           : 'tracking-[0.18em] text-[#38B6FF] uppercase',
                       )}
                     >
@@ -1788,11 +1895,11 @@ export function UsthadClassAlarmManager() {
                   <>
                     <h2
                       id="ics-class-alarm-heading"
-                      className="text-balance text-2xl font-bold leading-relaxed text-white sm:text-3xl"
+                      className="font-arabic text-balance text-2xl font-bold leading-relaxed text-white sm:text-3xl"
                     >
                       هل قمت بتدريس الحصة اليوم؟
                     </h2>
-                    <p className="mt-2 text-xs text-slate-300">
+                    <p className="mt-2 font-arabic text-xs leading-relaxed text-slate-300">
                       يوجد تسجيل حضور معلق لهذا اليوم. اختر (نعم) لتسجيل الحضور أو (لا) لتحديد عدم إقامة الحصة.
                     </p>
 
@@ -1801,12 +1908,15 @@ export function UsthadClassAlarmManager() {
                         dir="ltr"
                         className="mt-4 rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3 text-center"
                       >
-                        <p className="text-[11px] font-semibold text-[#38B6FF]">
+                        <p className="font-mono text-[11px] font-semibold text-[#38B6FF]">
                           Class {focusedSlot.className} · {focusedSlot.periodLabel} · {focusedSlot.time}
                         </p>
                         <p
                           dir={isArabicSubject ? 'rtl' : 'ltr'}
-                          className="mt-1 text-base font-bold text-white"
+                          className={cn(
+                            'mt-1 text-base font-bold text-white',
+                            isArabicSubject ? 'font-arabic text-lg' : 'font-display',
+                          )}
                         >
                           {focusedSlot.subject}
                         </p>
@@ -1815,7 +1925,7 @@ export function UsthadClassAlarmManager() {
                   </>
                 ) : (
                   <>
-                    <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#38B6FF]">
+                    <div className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-[#38B6FF]">
                       <Clock className="size-3.5" aria-hidden="true" />
                       <span>
                         {combinedClassTitle} · {focusedSlot?.periodLabel} · {activeAlarm.timeRange}
@@ -1828,7 +1938,7 @@ export function UsthadClassAlarmManager() {
                       className={cn(
                         'mt-3 text-balance font-bold text-white',
                         isArabicSubject
-                          ? 'text-3xl leading-relaxed'
+                          ? 'font-arabic text-3xl leading-relaxed'
                           : 'font-display text-2xl leading-snug',
                       )}
                     >
@@ -1848,7 +1958,7 @@ export function UsthadClassAlarmManager() {
                         type="button"
                         onClick={() => setSelectedClassIndex(idx)}
                         className={cn(
-                          'min-h-[36px] rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors',
+                          'min-h-[36px] rounded-xl px-3 py-1.5 font-mono text-xs font-semibold transition-colors',
                           idx === selectedClassIndex
                             ? 'bg-[#0095F6] text-white'
                             : 'bg-white/10 text-slate-200 hover:bg-white/15',
@@ -1869,7 +1979,7 @@ export function UsthadClassAlarmManager() {
                       <button
                         type="button"
                         onClick={() => handleOpenClassAttendance('mark')}
-                        className="flex min-h-[54px] w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-4 text-lg font-bold text-white shadow-lg transition-transform active:scale-[0.98] hover:bg-emerald-500"
+                        className="flex min-h-[54px] w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-4 font-arabic text-lg font-bold text-white shadow-lg transition-transform active:scale-[0.98] hover:bg-emerald-500"
                       >
                         <Check className="size-5 shrink-0 stroke-[2.75]" aria-hidden="true" />
                         <span>نعم</span>
@@ -1878,7 +1988,7 @@ export function UsthadClassAlarmManager() {
                       <button
                         type="button"
                         onClick={() => handleOpenClassAttendance('not_held')}
-                        className="flex min-h-[54px] w-full items-center justify-center gap-2 rounded-2xl bg-red-600 px-4 text-lg font-bold text-white shadow-lg transition-transform active:scale-[0.98] hover:bg-red-500"
+                        className="flex min-h-[54px] w-full items-center justify-center gap-2 rounded-2xl bg-red-600 px-4 font-arabic text-lg font-bold text-white shadow-lg transition-transform active:scale-[0.98] hover:bg-red-500"
                       >
                         <X className="size-5 shrink-0 stroke-[2.75]" aria-hidden="true" />
                         <span>لا</span>
@@ -1888,7 +1998,7 @@ export function UsthadClassAlarmManager() {
                     <button
                       type="button"
                       onClick={dismissAlarm}
-                      className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-white/10 px-5 text-xs font-semibold text-slate-200 transition-colors active:scale-[0.98] hover:bg-white/16"
+                      className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-white/10 px-5 font-arabic text-xs font-semibold text-slate-200 transition-colors active:scale-[0.98] hover:bg-white/16"
                     >
                       <BellOff className="size-4 shrink-0" aria-hidden="true" />
                       <span>إيقاف المنبه الآن</span>

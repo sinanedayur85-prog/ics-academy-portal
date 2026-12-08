@@ -137,6 +137,7 @@ import {
   isNonTeachingTimetableSlot,
   leaveReasons,
   loadAcademyAdminConfig,
+  getActiveLeaveSortTimestampMs,
   loadActiveOnLeaveUsthads,
   loadAttendanceOverrides,
   loadCustomNotices,
@@ -988,7 +989,17 @@ export function PrincipalDashboard() {
           item.student.className.toLowerCase().includes(q)
         )
       })
-      .sort((a, b) => compareAcademyClassOrder(a.student.className, b.student.className))
+      .sort((a, b) => {
+        if (directoryStatusFilter === 'leave') {
+          const aMs = getActiveLeaveSortTimestampMs(a.activeLeaveEntry)
+          const bMs = getActiveLeaveSortTimestampMs(b.activeLeaveEntry)
+          if (bMs !== aMs) return bMs - aMs
+          const createdDiff =
+            (b.activeLeaveEntry?.createdAtMs ?? 0) - (a.activeLeaveEntry?.createdAtMs ?? 0)
+          if (createdDiff !== 0) return createdDiff
+        }
+        return compareAcademyClassOrder(a.student.className, b.student.className)
+      })
   }, [
     enrichedCampusStudents,
     directoryClassFilter,

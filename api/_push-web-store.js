@@ -846,6 +846,8 @@ export function sanitizeAlarmSchedulePayload(raw) {
     classAlarmEnabled: rawSettings.classAlarmEnabled !== false,
     tenMinOrbitVoiceEnabled: rawSettings.tenMinOrbitVoiceEnabled !== false,
     fivePmArabicCheckEnabled: rawSettings.fivePmArabicCheckEnabled !== false,
+    soundEnabled: rawSettings.soundEnabled !== false,
+    vibrationEnabled: rawSettings.vibrationEnabled !== false,
     durationSeconds: rawDuration === 15 || rawDuration === 45 ? rawDuration : 30,
     ...(typeof rawSettings.onLeaveDateKey === 'string' &&
     /^\d{4}-\d{2}-\d{2}$/.test(rawSettings.onLeaveDateKey.trim())
@@ -918,6 +920,8 @@ export async function listUsthadAlarmSchedules() {
           classAlarmEnabled: rawSettings.classAlarmEnabled !== false,
           tenMinOrbitVoiceEnabled: rawSettings.tenMinOrbitVoiceEnabled !== false,
           fivePmArabicCheckEnabled: rawSettings.fivePmArabicCheckEnabled !== false,
+          soundEnabled: rawSettings.soundEnabled !== false,
+          vibrationEnabled: rawSettings.vibrationEnabled !== false,
           durationSeconds: rawDuration === 15 || rawDuration === 45 ? rawDuration : 30,
           onLeaveDateKey:
             typeof rawSettings.onLeaveDateKey === 'string' ? rawSettings.onLeaveDateKey.trim() : '',

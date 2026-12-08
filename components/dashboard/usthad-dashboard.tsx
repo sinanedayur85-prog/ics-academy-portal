@@ -118,6 +118,7 @@ import {
   isUsthadAssignedClassUsthadOfBatch,
   isUsthadStaffSecretary,
   leaveReasons,
+  getActiveLeaveSortTimestampMs,
   loadActiveOnLeaveUsthads,
   loadAllUsthadLeaveRecordsLocal,
   loadAttendanceOverrides,
@@ -1129,7 +1130,12 @@ export function UsthadDashboard() {
 
   const allActiveOnLeaveUsthads = useMemo(() => {
     void usthadLeaveVersion
-    return Object.values(loadActiveOnLeaveUsthads(undefined, customNotices))
+    return Object.values(loadActiveOnLeaveUsthads(undefined, customNotices)).sort((a, b) => {
+      const aMs = a.isHolidayAuto ? 0 : getActiveLeaveSortTimestampMs(a)
+      const bMs = b.isHolidayAuto ? 0 : getActiveLeaveSortTimestampMs(b)
+      if (bMs !== aMs) return bMs - aMs
+      return (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0)
+    })
   }, [usthadLeaveVersion, customNotices])
 
   // Digital Library Kitab Uploader State
@@ -1248,7 +1254,15 @@ export function UsthadDashboard() {
   }, [classStudents, attendanceOverrides, customNotices, classLeaveMap])
 
   const studentsCurrentlyOnLeave = useMemo(
-    () => enrichedClassStudents.filter((item) => item.isOnLeave),
+    () =>
+      enrichedClassStudents
+        .filter((item) => item.isOnLeave)
+        .sort((a, b) => {
+          const aMs = getActiveLeaveSortTimestampMs(a.activeLeaveEntry)
+          const bMs = getActiveLeaveSortTimestampMs(b.activeLeaveEntry)
+          if (bMs !== aMs) return bMs - aMs
+          return (b.activeLeaveEntry?.createdAtMs ?? 0) - (a.activeLeaveEntry?.createdAtMs ?? 0)
+        }),
     [enrichedClassStudents],
   )
 
@@ -1260,7 +1274,7 @@ export function UsthadDashboard() {
 
   const filteredRoster = useMemo(() => {
     const q = rosterSearch.trim().toLowerCase()
-    return enrichedClassStudents.filter((item) => {
+    const filtered = enrichedClassStudents.filter((item) => {
       if (rosterFilter === 'academy' && item.isOnLeave) return false
       if (rosterFilter === 'leave' && !item.isOnLeave) return false
       if (!q) return true
@@ -1269,6 +1283,15 @@ export function UsthadDashboard() {
         item.student.admissionNo.toLowerCase().includes(q)
       )
     })
+    if (rosterFilter === 'leave') {
+      return [...filtered].sort((a, b) => {
+        const aMs = getActiveLeaveSortTimestampMs(a.activeLeaveEntry)
+        const bMs = getActiveLeaveSortTimestampMs(b.activeLeaveEntry)
+        if (bMs !== aMs) return bMs - aMs
+        return (b.activeLeaveEntry?.createdAtMs ?? 0) - (a.activeLeaveEntry?.createdAtMs ?? 0)
+      })
+    }
+    return filtered
   }, [enrichedClassStudents, rosterFilter, rosterSearch])
 
   const leaveScopeOnLeave = useMemo(() => {
@@ -1289,6 +1312,12 @@ export function UsthadDashboard() {
         }
       })
       .filter((item) => item.isOnLeave)
+      .sort((a, b) => {
+        const aMs = getActiveLeaveSortTimestampMs(a.activeLeaveEntry)
+        const bMs = getActiveLeaveSortTimestampMs(b.activeLeaveEntry)
+        if (bMs !== aMs) return bMs - aMs
+        return (b.activeLeaveEntry?.createdAtMs ?? 0) - (a.activeLeaveEntry?.createdAtMs ?? 0)
+      })
   }, [filteredLeaveScopeStudents, classLeaveMap, customNotices])
 
   const allClassLeaveLogs = useMemo(() => {
