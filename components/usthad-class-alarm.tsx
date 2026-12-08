@@ -36,6 +36,7 @@ import { fetchTtsSpeechAudio } from '@/lib/ai-chat-client'
 import {
   dispatchNotificationNavigation,
   isAndroidNativeApp,
+  previewNativeAndroidAlarmPopup,
   setPendingClassAttendanceTarget,
   stopNativeAndroidActiveAlarm,
   syncNativeAndroidUsthadAlarms,
@@ -124,6 +125,13 @@ export function saveUsthadAlarmSettings(
     const parsed: Record<string, UsthadAlarmSettings> = raw ? JSON.parse(raw) : {}
     const key = getCanonicalUsthadId(usthadId)
     parsed[key] = next
+    const owner = getPrimaryDeviceOwnerIdentity()
+    if (owner?.actorId && (owner.role === 'usthad' || owner.role === 'principal')) {
+      const ownerCanonical = getCanonicalUsthadId(owner.actorId)
+      if (ownerCanonical) {
+        parsed[ownerCanonical] = next
+      }
+    }
     parsed.__default__ = next
     window.localStorage.setItem(ALARM_SETTINGS_STORAGE_KEY, JSON.stringify(parsed))
     window.dispatchEvent(new CustomEvent(USTHAD_ALARM_SETTINGS_EVENT, { detail: { key, next } }))
@@ -557,26 +565,60 @@ export function UsthadAlarmSettingsButton({
   const [settings, setSettings] = useState<UsthadAlarmSettings>(() =>
     loadUsthadAlarmSettings(usthadId),
   )
+  const [statusFeedback, setStatusFeedback] = useState<string | null>(null)
+  const feedbackTimerRef = useRef<number | null>(null)
+
+  const showFeedback = useCallback((msg: string) => {
+    setStatusFeedback(msg)
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current)
+    }
+    feedbackTimerRef.current = window.setTimeout(() => {
+      setStatusFeedback(null)
+    }, 2600)
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current !== null) {
+        window.clearTimeout(feedbackTimerRef.current)
+      }
+    }
+  }, [])
 
   useEffect(() => {
     setSettings(loadUsthadAlarmSettings(usthadId))
   }, [usthadId, open])
 
+  useEffect(() => {
+    const onExternalUpdate = () => {
+      setSettings(loadUsthadAlarmSettings(usthadId))
+    }
+    window.addEventListener(USTHAD_ALARM_SETTINGS_EVENT, onExternalUpdate)
+    return () => window.removeEventListener(USTHAD_ALARM_SETTINGS_EVENT, onExternalUpdate)
+  }, [usthadId])
+
+  const commitNextSettings = (next: UsthadAlarmSettings, stoppedAny: boolean, label?: string) => {
+    setSettings(next)
+    saveUsthadAlarmSettings(usthadId, next)
+    if (stoppedAny) {
+      stopNativeAndroidActiveAlarm()
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('ics-stop-active-alarm'))
+      }
+    }
+    if (label) {
+      showFeedback(label)
+    }
+  }
+
   const updateSetting = <K extends keyof UsthadAlarmSettings>(
     key: K,
     value: UsthadAlarmSettings[K],
+    label?: string,
   ) => {
-    setSettings((prev) => {
-      const next = { ...prev, [key]: value }
-      saveUsthadAlarmSettings(usthadId, next)
-      if (value === false) {
-        stopNativeAndroidActiveAlarm()
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('ics-stop-active-alarm'))
-        }
-      }
-      return next
-    })
+    const next: UsthadAlarmSettings = { ...settings, [key]: value }
+    commitNextSettings(next, value === false, label)
   }
 
   const allAlarmsActive =
@@ -586,25 +628,24 @@ export function UsthadAlarmSettingsButton({
 
   const toggleAllAlarms = () => {
     const nextEnabled = !allAlarmsActive
-    setSettings((prev) => {
-      const next: UsthadAlarmSettings = {
-        ...prev,
-        classAlarmEnabled: nextEnabled,
-        tenMinOrbitVoiceEnabled: nextEnabled,
-        fivePmArabicCheckEnabled: nextEnabled,
-      }
-      saveUsthadAlarmSettings(usthadId, next)
-      if (!nextEnabled) {
-        stopNativeAndroidActiveAlarm()
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('ics-stop-active-alarm'))
-        }
-      }
-      return next
-    })
+    const next: UsthadAlarmSettings = {
+      ...settings,
+      classAlarmEnabled: nextEnabled,
+      tenMinOrbitVoiceEnabled: nextEnabled,
+      fivePmArabicCheckEnabled: nextEnabled,
+    }
+    commitNextSettings(
+      next,
+      !nextEnabled,
+      nextEnabled ? 'All alarms turned ON and scheduled' : 'All alarms turned OFF',
+    )
   }
 
   const handleTestAlarmSound = () => {
+    if (!settings.soundEnabled && !settings.vibrationEnabled) {
+      showFeedback('Turn ON Alarm Sound or Vibration to test')
+      return
+    }
     const ctx = getOrCreateAudioContext()
     if (ctx && settings.soundEnabled) {
       playSingleAcademyBellBurst(ctx, settings.ringtone)
@@ -618,6 +659,16 @@ export function UsthadAlarmSettingsButton({
         // Ignore vibrate errors
       }
     }
+    showFeedback(`Playing ${settings.ringtone === 'classic' ? 'Classic Bell' : settings.ringtone === 'gentle' ? 'Gentle Pulse' : 'Academy Chime'}`)
+  }
+
+  const handlePreviewClassAlarm = () => {
+    setOpen(false)
+    window.dispatchEvent(
+      new CustomEvent('ics-preview-class-alarm', {
+        detail: { usthadId },
+      }),
+    )
   }
 
   const handlePreviewFivePm = () => {
@@ -637,6 +688,15 @@ export function UsthadAlarmSettingsButton({
       }),
     )
   }
+
+  const deviceOwner = open ? getPrimaryDeviceOwnerIdentity() : null
+  const isThisUsthadDeviceOwner = Boolean(
+    deviceOwner &&
+      (deviceOwner.role === 'usthad' || deviceOwner.role === 'principal') &&
+      (getCanonicalUsthadId(deviceOwner.actorId) === getCanonicalUsthadId(usthadId) ||
+        (deviceOwner.role === 'principal' &&
+          getCanonicalUsthadId(ACADEMY_PRINCIPAL.usthadId) === getCanonicalUsthadId(usthadId))),
+  )
 
   return (
     <>
@@ -695,6 +755,18 @@ export function UsthadAlarmSettingsButton({
               </div>
 
               <div className="flex flex-col gap-3.5 overflow-y-auto px-5 py-4">
+                {!isThisUsthadDeviceOwner && (
+                  <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-[11px] leading-relaxed text-amber-800 dark:text-amber-300">
+                    Alarms only ring on this phone when your account is set as <strong>Phone Owner</strong> in the Profile menu.
+                  </div>
+                )}
+
+                {statusFeedback && (
+                  <div className="rounded-xl border border-[#0095F6]/30 bg-[#0095F6]/10 px-3 py-2 text-center text-[11px] font-semibold text-[#0077CC] dark:text-[#38B6FF]">
+                    {statusFeedback}
+                  </div>
+                )}
+
                 {/* Master Alarm Switch */}
                 <button
                   type="button"
@@ -714,7 +786,7 @@ export function UsthadAlarmSettingsButton({
                     </p>
                     <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
                       {allAlarmsActive
-                        ? 'Tap to pause all class alarms and daily reminders on this phone'
+                        ? 'Tap to turn off all class alarms and daily reminders on this phone'
                         : 'No class, +10m, or 5:00 PM alarms will ring until turned back ON'}
                     </p>
                   </div>
@@ -739,7 +811,7 @@ export function UsthadAlarmSettingsButton({
                     {
                       key: 'classAlarmEnabled' as const,
                       title: 'Class Start Alarm',
-                      desc: 'Ring automatically when your scheduled period starts',
+                      desc: 'Ring automatically with app sound when your period starts',
                     },
                     {
                       key: 'tenMinOrbitVoiceEnabled' as const,
@@ -754,7 +826,7 @@ export function UsthadAlarmSettingsButton({
                     {
                       key: 'soundEnabled' as const,
                       title: 'Alarm Sound',
-                      desc: 'Play alarm tone when class or 5:00 PM alarm triggers',
+                      desc: 'Play ICS Academy chime tone when alarms trigger',
                     },
                     {
                       key: 'vibrationEnabled' as const,
@@ -770,7 +842,13 @@ export function UsthadAlarmSettingsButton({
                       type="button"
                       role="switch"
                       aria-checked={active}
-                      onClick={() => updateSetting(item.key, !active)}
+                      onClick={() =>
+                        updateSetting(
+                          item.key,
+                          !active,
+                          `${item.title}: ${!active ? 'ON' : 'OFF'}`,
+                        )
+                      }
                       className="flex w-full min-w-0 items-center justify-between gap-3 rounded-2xl bg-muted/45 px-3.5 py-3 text-left transition-colors hover:bg-muted/70"
                     >
                       <div className="min-w-0 flex-1">
@@ -798,7 +876,12 @@ export function UsthadAlarmSettingsButton({
 
                 {/* Ringtone Style */}
                 <div className="rounded-2xl bg-muted/45 p-3.5">
-                  <p className="text-xs font-bold text-foreground">Alarm Ringtone</p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-bold text-foreground">App Alarm Sound</p>
+                    <span className="text-[10px] font-medium text-muted-foreground">
+                      Used in app &amp; closed-app alarm
+                    </span>
+                  </div>
                   <div className="mt-2 grid grid-cols-3 gap-1.5">
                     {(
                       [
@@ -813,7 +896,7 @@ export function UsthadAlarmSettingsButton({
                           key={tone.id}
                           type="button"
                           onClick={() => {
-                            updateSetting('ringtone', tone.id)
+                            updateSetting('ringtone', tone.id, `Sound set to ${tone.label}`)
                             const ctx = getOrCreateAudioContext()
                             if (ctx && settings.soundEnabled) {
                               playSingleAcademyBellBurst(ctx, tone.id)
@@ -843,7 +926,9 @@ export function UsthadAlarmSettingsButton({
                         <button
                           key={sec}
                           type="button"
-                          onClick={() => updateSetting('durationSeconds', sec)}
+                          onClick={() =>
+                            updateSetting('durationSeconds', sec, `Duration set to ${sec}s`)
+                          }
                           className={cn(
                             'flex min-h-[36px] items-center justify-center rounded-xl px-2 font-mono text-xs font-bold tabular-nums transition-colors',
                             selected
@@ -878,14 +963,24 @@ export function UsthadAlarmSettingsButton({
                       Test Orbit Arabic
                     </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handlePreviewFivePm}
-                    className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl bg-[#0095F6]/14 px-3 text-xs font-bold text-[#0077CC] hover:bg-[#0095F6]/20 active:scale-[0.98] dark:text-[#0095F6]"
-                  >
-                    <AlarmClock className="size-3.5 shrink-0" aria-hidden="true" />
-                    Preview 5:00 PM Arabic Check (نعم / لا)
-                  </button>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={handlePreviewClassAlarm}
+                      className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-[#0095F6]/14 px-2.5 text-xs font-bold text-[#0077CC] hover:bg-[#0095F6]/20 active:scale-[0.98] dark:text-[#0095F6]"
+                    >
+                      <AlarmClock className="size-3.5 shrink-0" aria-hidden="true" />
+                      Preview Class Alarm
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handlePreviewFivePm}
+                      className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-emerald-500/14 px-2.5 text-xs font-bold text-emerald-700 hover:bg-emerald-500/20 active:scale-[0.98] dark:text-emerald-400"
+                    >
+                      <AlarmClock className="size-3.5 shrink-0" aria-hidden="true" />
+                      Preview 5 PM (نعم/لا)
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1156,6 +1251,69 @@ export function UsthadClassAlarmManager() {
 
   // Listen for Settings manual preview triggers
   useEffect(() => {
+    const onPreviewClassAlarm = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ usthadId?: string }>).detail
+      const eligible = resolveEligibleUsthadForCurrentDevice()
+      const targetUsthad =
+        eligible?.usthad ??
+        (detail?.usthadId
+          ? OFFICIAL_CLASS_USTHADS.find(
+              (u) => getCanonicalUsthadId(u.id) === getCanonicalUsthadId(detail.usthadId || ''),
+            )
+          : undefined)
+      if (!targetUsthad) return
+      const canonicalId = getCanonicalUsthadId(targetUsthad.id)
+      const dateKey = getLocalDateKey(new Date())
+      const settings = loadUsthadAlarmSettings(canonicalId)
+      const allSlots = getUsthadEffectivePeriodsForDate(
+        targetUsthad,
+        dateKey,
+        CURRENT_SEMESTER,
+      ).filter((s) => !s.substitutedToUsthad)
+      const sampleSlot: UsthadEffectivePeriodSlot = allSlots[0] ?? {
+        className: targetUsthad.className || 'BS 3',
+        periodIndex: 1,
+        periodLabel: 'Period 1',
+        time: '08:00 – 08:45 am',
+        subject: 'فتح المعين',
+        teacher: targetUsthad.shortName || targetUsthad.name,
+        isSubstituteSlot: false,
+      }
+
+      // On Android APK, preview the real native closed-app ClassAlarmActivity with bundled fonts & app chime
+      const launchedNative = previewNativeAndroidAlarmPopup({
+        alarmKind: 'class-start',
+        title: `Class Time • ${sampleSlot.className} (${sampleSlot.periodLabel})`,
+        body: `${sampleSlot.subject} • ${sampleSlot.time}`,
+        classLabel: sampleSlot.className,
+        periodLabel: sampleSlot.periodLabel,
+        subject: sampleSlot.subject,
+        timeRange: sampleSlot.time,
+        durationSeconds: settings.durationSeconds,
+        ringtone: settings.ringtone,
+        soundEnabled: settings.soundEnabled,
+        vibrationEnabled: settings.vibrationEnabled,
+      })
+      if (launchedNative) return
+
+      startRingingAlarm(
+        {
+          kind: 'class-start',
+          slotKey: `preview-class-${Date.now()}`,
+          usthadId: canonicalId,
+          usthadStaffId: targetUsthad.staffId || '',
+          usthadName: targetUsthad.name,
+          roleHint: eligible?.roleHint ?? (targetUsthad.isPrincipalRole ? 'principal' : 'usthad'),
+          startMinutes: parseTimetableStartMinutes(sampleSlot.time) || 8 * 60,
+          timeRange: sampleSlot.time,
+          classes: [sampleSlot],
+          startedAtMs: Date.now(),
+          durationSeconds: settings.durationSeconds,
+        },
+        settings,
+      )
+    }
+
     const onPreviewFivePm = (ev: Event) => {
       const detail = (ev as CustomEvent<{ usthadId?: string }>).detail
       const eligible = resolveEligibleUsthadForCurrentDevice()
@@ -1195,6 +1353,22 @@ export function UsthadClassAlarmManager() {
                   isSubstituteSlot: false,
                 },
               ]
+      const primary = previewSlots[0]
+      const launchedNative = previewNativeAndroidAlarmPopup({
+        alarmKind: 'five-pm-arabic',
+        title: 'هل قمت بتدريس الحصة اليوم؟',
+        body: `${primary.className} · ${primary.subject}`,
+        classLabel: primary.className,
+        periodLabel: primary.periodLabel,
+        subject: primary.subject,
+        timeRange: '5:00 PM Daily Check',
+        durationSeconds: 30,
+        ringtone: settings.ringtone,
+        soundEnabled: settings.soundEnabled,
+        vibrationEnabled: settings.vibrationEnabled,
+      })
+      if (launchedNative) return
+
       startRingingAlarm(
         {
           kind: 'five-pm-arabic',
@@ -1252,9 +1426,11 @@ export function UsthadClassAlarmManager() {
       })
     }
 
+    window.addEventListener('ics-preview-class-alarm', onPreviewClassAlarm)
     window.addEventListener('ics-preview-five-pm-arabic', onPreviewFivePm)
     window.addEventListener('ics-preview-ten-min-orbit-voice', onPreviewTenMinVoice)
     return () => {
+      window.removeEventListener('ics-preview-class-alarm', onPreviewClassAlarm)
       window.removeEventListener('ics-preview-five-pm-arabic', onPreviewFivePm)
       window.removeEventListener('ics-preview-ten-min-orbit-voice', onPreviewTenMinVoice)
     }
@@ -1277,6 +1453,7 @@ export function UsthadClassAlarmManager() {
           fivePmArabicCheckEnabled: false,
           soundEnabled: false,
           vibrationEnabled: false,
+          ringtone: 'chime',
           durationSeconds: 30,
         },
       })
@@ -1331,6 +1508,7 @@ export function UsthadClassAlarmManager() {
         fivePmArabicCheckEnabled: settings.fivePmArabicCheckEnabled,
         soundEnabled: settings.soundEnabled,
         vibrationEnabled: settings.vibrationEnabled,
+        ringtone: settings.ringtone,
         durationSeconds: settings.durationSeconds,
         ...(isOnLeaveToday ? { onLeaveDateKey: todayKey } : {}),
       },

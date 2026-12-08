@@ -490,6 +490,7 @@ export interface ServerUsthadAlarmSettingsPayload {
   fivePmArabicCheckEnabled: boolean
   soundEnabled?: boolean
   vibrationEnabled?: boolean
+  ringtone?: 'chime' | 'classic' | 'gentle'
   durationSeconds: 15 | 30 | 45
   onLeaveDateKey?: string
 }

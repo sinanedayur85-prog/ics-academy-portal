@@ -842,12 +842,16 @@ export function sanitizeAlarmSchedulePayload(raw) {
 
   const rawSettings = raw?.settings && typeof raw.settings === 'object' ? raw.settings : {}
   const rawDuration = Number(rawSettings.durationSeconds)
+  const rawRingtone = String(rawSettings.ringtone || '').trim()
+  const ringtone =
+    rawRingtone === 'classic' || rawRingtone === 'gentle' ? rawRingtone : 'chime'
   const settings = {
     classAlarmEnabled: rawSettings.classAlarmEnabled !== false,
     tenMinOrbitVoiceEnabled: rawSettings.tenMinOrbitVoiceEnabled !== false,
     fivePmArabicCheckEnabled: rawSettings.fivePmArabicCheckEnabled !== false,
     soundEnabled: rawSettings.soundEnabled !== false,
     vibrationEnabled: rawSettings.vibrationEnabled !== false,
+    ringtone,
     durationSeconds: rawDuration === 15 || rawDuration === 45 ? rawDuration : 30,
     ...(typeof rawSettings.onLeaveDateKey === 'string' &&
     /^\d{4}-\d{2}-\d{2}$/.test(rawSettings.onLeaveDateKey.trim())
@@ -922,6 +926,10 @@ export async function listUsthadAlarmSchedules() {
           fivePmArabicCheckEnabled: rawSettings.fivePmArabicCheckEnabled !== false,
           soundEnabled: rawSettings.soundEnabled !== false,
           vibrationEnabled: rawSettings.vibrationEnabled !== false,
+          ringtone:
+            rawSettings.ringtone === 'classic' || rawSettings.ringtone === 'gentle'
+              ? rawSettings.ringtone
+              : 'chime',
           durationSeconds: rawDuration === 15 || rawDuration === 45 ? rawDuration : 30,
           onLeaveDateKey:
             typeof rawSettings.onLeaveDateKey === 'string' ? rawSettings.onLeaveDateKey.trim() : '',

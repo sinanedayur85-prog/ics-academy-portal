@@ -34,6 +34,7 @@ export interface ICSNativeBridgeInterface {
   openFullScreenIntentSettings?: () => void;
   scheduleUsthadAlarms?: (scheduleJson: string) => void;
   stopActiveAlarm?: () => void;
+  previewNativeAlarmPopup?: (alarmJson: string) => void;
 }
 
 declare global {
@@ -116,6 +117,31 @@ export function stopNativeAndroidActiveAlarm(): void {
   } catch {
     // Ignore on older APK builds without stopActiveAlarm
   }
+}
+
+export function previewNativeAndroidAlarmPopup(payload: {
+  alarmKind: 'class-start' | 'five-pm-arabic' | 'ten-min-reminder';
+  title: string;
+  body: string;
+  classLabel: string;
+  periodLabel: string;
+  subject: string;
+  timeRange: string;
+  durationSeconds: number;
+  ringtone: 'chime' | 'classic' | 'gentle';
+  soundEnabled: boolean;
+  vibrationEnabled: boolean;
+}): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (typeof window.ICSNativeBridge?.previewNativeAlarmPopup === 'function') {
+      window.ICSNativeBridge.previewNativeAlarmPopup(JSON.stringify(payload));
+      return true;
+    }
+  } catch {
+    // Fall back to web preview on older APKs
+  }
+  return false;
 }
 
 export interface ParsedNotificationTarget {
