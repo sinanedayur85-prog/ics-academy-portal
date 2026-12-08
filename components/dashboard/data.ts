@@ -22,6 +22,7 @@ import {
   handleFirestoreError,
   OperationType,
   rtdb,
+  RTDB_DATABASE_URL,
   sanitizeRtdbKey,
 } from '@/src/lib/firebase'
 
@@ -1972,6 +1973,9 @@ export function ensureCleanLaunchStorage(): void {
     for (let i = 0; i < window.localStorage.length; i++) {
       const k = window.localStorage.key(i)
       if (!k) continue
+      // Never delete live v2 Firebase-synced keys (e.g. ics_leave_records_v2_*, ics_period_attendance_v2, etc.)
+      // because Firebase boot listeners may already have hydrated them on a fresh APK install.
+      if (k.includes('_v2')) continue
       if (
         k.startsWith('ics_attendance_overrides') ||
         k.startsWith('ics_custom_notices') ||
@@ -6005,6 +6009,8 @@ export async function pushCampusSyncToServer(payload: {
 
 export async function pullCampusStateFromServer(): Promise<void> {
   if (typeof window === 'undefined') return
+  void fetchStudentLeavesFromRtdbRest()
+  void fetchUsthadLeavesFromRtdbRest()
   const bases = Array.from(new Set(getOrderedSyncBases()))
   const session = getCurrentSessionIdentity()
   const queryParams = new URLSearchParams({
@@ -7056,6 +7062,91 @@ export type StudentLeaveRecordLite = {
 }
 
 let studentLeavesRtdbSyncStarted = false
+let studentLeavesHydratedFromCloud = false
+let studentLeavesRestFetchInFlight: Promise<boolean> | null = null
+let lastStudentLeavesRestFetchMs = 0
+let latestRemoteStudentLeavesRaw: Record<
+  string,
+  { studentId?: string; updatedAtMs?: number; entries?: unknown }
+> | null = null
+let studentLeavesVisibilityHooked = false
+
+function normalizeRtdbEntriesList(raw: unknown): unknown[] {
+  if (Array.isArray(raw)) return raw.filter((item) => item && typeof item === 'object')
+  if (raw && typeof raw === 'object') {
+    return Object.values(raw as Record<string, unknown>).filter(
+      (item) => item && typeof item === 'object',
+    )
+  }
+  return []
+}
+
+function applyStudentLeavesSnapshotToLocal(
+  raw: Record<string, { studentId?: string; updatedAtMs?: number; entries?: unknown }> | null,
+): boolean {
+  if (typeof window === 'undefined' || !raw || typeof raw !== 'object') return false
+  ensureCleanLaunchStorage()
+  latestRemoteStudentLeavesRaw = raw
+  studentLeavesHydratedFromCloud = true
+  let anyChanged = false
+  for (const [key, payload] of Object.entries(raw)) {
+    if (!payload || typeof payload !== 'object') continue
+    const safeId = sanitizeLeaveStudentId(payload.studentId || key)
+    if (!safeId) continue
+    const remoteEntries = normalizeRtdbEntriesList(payload.entries)
+    const storageKey = `ics_leave_records_v2_${safeId}`
+    const serialized = JSON.stringify(remoteEntries)
+    try {
+      const prev = window.localStorage.getItem(storageKey)
+      if (prev !== serialized) {
+        window.localStorage.setItem(storageKey, serialized)
+        anyChanged = true
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+  if (anyChanged) {
+    window.dispatchEvent(new CustomEvent(LEAVE_RECORDS_UPDATED_EVENT))
+  }
+  return anyChanged
+}
+
+export async function fetchStudentLeavesFromRtdbRest(force = false): Promise<boolean> {
+  if (typeof window === 'undefined') return false
+  const now = Date.now()
+  if (!force && studentLeavesHydratedFromCloud && now - lastStudentLeavesRestFetchMs < 8_000) {
+    if (latestRemoteStudentLeavesRaw) {
+      applyStudentLeavesSnapshotToLocal(latestRemoteStudentLeavesRaw)
+    }
+    return true
+  }
+  if (studentLeavesRestFetchInFlight) return studentLeavesRestFetchInFlight
+  lastStudentLeavesRestFetchMs = now
+  studentLeavesRestFetchInFlight = (async () => {
+    try {
+      const res = await fetch(`${RTDB_DATABASE_URL}/${RTDB_STUDENT_LEAVES_PATH}.json`, {
+        method: 'GET',
+        cache: 'no-store',
+      })
+      if (!res.ok) return false
+      const data = (await res.json()) as Record<
+        string,
+        { studentId?: string; updatedAtMs?: number; entries?: unknown }
+      > | null
+      if (data && typeof data === 'object') {
+        applyStudentLeavesSnapshotToLocal(data)
+        return true
+      }
+      return false
+    } catch {
+      return false
+    } finally {
+      studentLeavesRestFetchInFlight = null
+    }
+  })()
+  return studentLeavesRestFetchInFlight
+}
 
 export function sanitizeLeaveStudentId(studentId: string): string {
   return String(studentId || '').replace(/[^a-zA-Z0-9_-]/g, '')
@@ -7080,6 +7171,7 @@ export function saveStudentLeaveRecordsLocalAndSync(
   entries: unknown[],
 ): void {
   if (typeof window === 'undefined') return
+  ensureCleanLaunchStorage()
   const safeId = sanitizeLeaveStudentId(studentId)
   if (!safeId) return
   const list = Array.isArray(entries) ? entries.slice(0, 50) : []
@@ -7094,21 +7186,53 @@ export function saveStudentLeaveRecordsLocalAndSync(
 
   try {
     const cleanEntries = JSON.parse(JSON.stringify(list))
-    void rtdbSet(
-      rtdbRef(rtdb, `${RTDB_STUDENT_LEAVES_PATH}/${sanitizeRtdbKey(safeId)}`),
-      {
-        studentId: safeId,
-        updatedAtMs: Date.now(),
-        entries: cleanEntries,
-      },
-    ).catch(() => {})
+    const payload = {
+      studentId: safeId,
+      updatedAtMs: Date.now(),
+      entries: cleanEntries,
+    }
+    const rtdbKey = sanitizeRtdbKey(safeId)
+    void rtdbSet(rtdbRef(rtdb, `${RTDB_STUDENT_LEAVES_PATH}/${rtdbKey}`), payload).catch(() => {
+      // Fallback to HTTPS REST PUT if WebSocket RTDB client is temporarily disconnected
+      void fetch(`${RTDB_DATABASE_URL}/${RTDB_STUDENT_LEAVES_PATH}/${encodeURIComponent(rtdbKey)}.json`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }).catch(() => {})
+    })
   } catch {
     // Ignore RTDB write errors when offline
   }
 }
 
 export function ensureStudentLeavesRtdbSync(): void {
-  if (typeof window === 'undefined' || studentLeavesRtdbSyncStarted) return
+  if (typeof window === 'undefined') return
+  ensureCleanLaunchStorage()
+
+  // Re-apply cached cloud snapshot immediately in case storage was cleared or component mounted after boot
+  if (latestRemoteStudentLeavesRaw) {
+    applyStudentLeavesSnapshotToLocal(latestRemoteStudentLeavesRaw)
+  }
+
+  // Always ensure an immediate HTTPS REST hydration runs if WebSocket hasn't delivered cloud records yet
+  if (!studentLeavesHydratedFromCloud) {
+    void fetchStudentLeavesFromRtdbRest()
+  }
+
+  if (!studentLeavesVisibilityHooked) {
+    studentLeavesVisibilityHooked = true
+    const rehydrateOnResume = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchStudentLeavesFromRtdbRest()
+      }
+    }
+    window.addEventListener('online', () => {
+      void fetchStudentLeavesFromRtdbRest(true)
+    })
+    document.addEventListener('visibilitychange', rehydrateOnResume)
+  }
+
+  if (studentLeavesRtdbSyncStarted) return
   studentLeavesRtdbSyncStarted = true
   try {
     onValue(
@@ -7116,35 +7240,18 @@ export function ensureStudentLeavesRtdbSync(): void {
       (snapshot) => {
         const raw = snapshot.val() as Record<
           string,
-          { studentId?: string; updatedAtMs?: number; entries?: unknown[] }
+          { studentId?: string; updatedAtMs?: number; entries?: unknown }
         > | null
-        if (!raw || typeof raw !== 'object') return
-        let anyChanged = false
-        for (const [key, payload] of Object.entries(raw)) {
-          if (!payload || typeof payload !== 'object') continue
-          const safeId = sanitizeLeaveStudentId(payload.studentId || key)
-          if (!safeId) continue
-          const remoteEntries = Array.isArray(payload.entries) ? payload.entries : []
-          const storageKey = `ics_leave_records_v2_${safeId}`
-          const serialized = JSON.stringify(remoteEntries)
-          try {
-            const prev = window.localStorage.getItem(storageKey)
-            if (prev !== serialized) {
-              window.localStorage.setItem(storageKey, serialized)
-              anyChanged = true
-            }
-          } catch {
-            // Ignore storage errors
-          }
-        }
-        if (anyChanged) {
-          window.dispatchEvent(new CustomEvent(LEAVE_RECORDS_UPDATED_EVENT))
-        }
+        applyStudentLeavesSnapshotToLocal(raw)
       },
-      () => {},
+      () => {
+        studentLeavesRtdbSyncStarted = false
+        void fetchStudentLeavesFromRtdbRest(true)
+      },
     )
   } catch {
     studentLeavesRtdbSyncStarted = false
+    void fetchStudentLeavesFromRtdbRest(true)
   }
 }
 
@@ -7317,11 +7424,88 @@ export function loadAllUsthadLeaveRecordsLocal(): UsthadLeaveEntry[] {
   return all.sort((a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0))
 }
 
+let usthadLeavesHydratedFromCloud = false
+let usthadLeavesRestFetchInFlight: Promise<boolean> | null = null
+let lastUsthadLeavesRestFetchMs = 0
+let latestRemoteUsthadLeavesRaw: Record<
+  string,
+  { usthadId?: string; updatedAtMs?: number; entries?: unknown }
+> | null = null
+let usthadLeavesVisibilityHooked = false
+
+function applyUsthadLeavesSnapshotToLocal(
+  raw: Record<string, { usthadId?: string; updatedAtMs?: number; entries?: unknown }> | null,
+): boolean {
+  if (typeof window === 'undefined' || !raw || typeof raw !== 'object') return false
+  ensureCleanLaunchStorage()
+  latestRemoteUsthadLeavesRaw = raw
+  usthadLeavesHydratedFromCloud = true
+  let anyChanged = false
+  for (const [key, payload] of Object.entries(raw)) {
+    if (!payload || typeof payload !== 'object') continue
+    const canonical = getCanonicalUsthadId(payload.usthadId || key)
+    if (!canonical) continue
+    const remoteEntries = normalizeRtdbEntriesList(payload.entries)
+    const storageKey = getUsthadLeaveStorageKey(canonical)
+    const serialized = JSON.stringify(remoteEntries)
+    try {
+      const prev = window.localStorage.getItem(storageKey)
+      if (prev !== serialized) {
+        window.localStorage.setItem(storageKey, serialized)
+        anyChanged = true
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+  if (anyChanged) {
+    window.dispatchEvent(new CustomEvent(USTHAD_LEAVE_RECORDS_UPDATED_EVENT))
+  }
+  return anyChanged
+}
+
+export async function fetchUsthadLeavesFromRtdbRest(force = false): Promise<boolean> {
+  if (typeof window === 'undefined') return false
+  const now = Date.now()
+  if (!force && usthadLeavesHydratedFromCloud && now - lastUsthadLeavesRestFetchMs < 8_000) {
+    if (latestRemoteUsthadLeavesRaw) {
+      applyUsthadLeavesSnapshotToLocal(latestRemoteUsthadLeavesRaw)
+    }
+    return true
+  }
+  if (usthadLeavesRestFetchInFlight) return usthadLeavesRestFetchInFlight
+  lastUsthadLeavesRestFetchMs = now
+  usthadLeavesRestFetchInFlight = (async () => {
+    try {
+      const res = await fetch(`${RTDB_DATABASE_URL}/${RTDB_USTHAD_LEAVES_PATH}.json`, {
+        method: 'GET',
+        cache: 'no-store',
+      })
+      if (!res.ok) return false
+      const data = (await res.json()) as Record<
+        string,
+        { usthadId?: string; updatedAtMs?: number; entries?: unknown }
+      > | null
+      if (data && typeof data === 'object') {
+        applyUsthadLeavesSnapshotToLocal(data)
+        return true
+      }
+      return false
+    } catch {
+      return false
+    } finally {
+      usthadLeavesRestFetchInFlight = null
+    }
+  })()
+  return usthadLeavesRestFetchInFlight
+}
+
 export function saveUsthadLeaveRecordsLocalAndSync(
   usthadId: string,
   list: UsthadLeaveEntry[],
 ): void {
   if (typeof window === 'undefined' || !usthadId) return
+  ensureCleanLaunchStorage()
   const canonical = getCanonicalUsthadId(usthadId)
   const safeKey = sanitizeLeaveStudentId(canonical)
   const sorted = [...list].sort(
@@ -7338,18 +7522,50 @@ export function saveUsthadLeaveRecordsLocalAndSync(
 
   try {
     const cleanEntries = JSON.parse(JSON.stringify(sorted))
-    void rtdbSet(rtdbRef(rtdb, `${RTDB_USTHAD_LEAVES_PATH}/${sanitizeRtdbKey(safeKey)}`), {
+    const payload = {
       usthadId: canonical,
       updatedAtMs: Date.now(),
       entries: cleanEntries,
-    }).catch(() => {})
+    }
+    const rtdbKey = sanitizeRtdbKey(safeKey)
+    void rtdbSet(rtdbRef(rtdb, `${RTDB_USTHAD_LEAVES_PATH}/${rtdbKey}`), payload).catch(() => {
+      void fetch(`${RTDB_DATABASE_URL}/${RTDB_USTHAD_LEAVES_PATH}/${encodeURIComponent(rtdbKey)}.json`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }).catch(() => {})
+    })
   } catch {
     // Ignore RTDB write errors when offline
   }
 }
 
 export function ensureUsthadLeavesRtdbSync(): void {
-  if (typeof window === 'undefined' || usthadLeavesRtdbSyncStarted) return
+  if (typeof window === 'undefined') return
+  ensureCleanLaunchStorage()
+
+  if (latestRemoteUsthadLeavesRaw) {
+    applyUsthadLeavesSnapshotToLocal(latestRemoteUsthadLeavesRaw)
+  }
+
+  if (!usthadLeavesHydratedFromCloud) {
+    void fetchUsthadLeavesFromRtdbRest()
+  }
+
+  if (!usthadLeavesVisibilityHooked) {
+    usthadLeavesVisibilityHooked = true
+    const rehydrateOnResume = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchUsthadLeavesFromRtdbRest()
+      }
+    }
+    window.addEventListener('online', () => {
+      void fetchUsthadLeavesFromRtdbRest(true)
+    })
+    document.addEventListener('visibilitychange', rehydrateOnResume)
+  }
+
+  if (usthadLeavesRtdbSyncStarted) return
   usthadLeavesRtdbSyncStarted = true
   try {
     onValue(
@@ -7357,35 +7573,18 @@ export function ensureUsthadLeavesRtdbSync(): void {
       (snapshot) => {
         const raw = snapshot.val() as Record<
           string,
-          { usthadId?: string; updatedAtMs?: number; entries?: unknown[] }
+          { usthadId?: string; updatedAtMs?: number; entries?: unknown }
         > | null
-        if (!raw || typeof raw !== 'object') return
-        let anyChanged = false
-        for (const [key, payload] of Object.entries(raw)) {
-          if (!payload || typeof payload !== 'object') continue
-          const canonical = getCanonicalUsthadId(payload.usthadId || key)
-          if (!canonical) continue
-          const remoteEntries = Array.isArray(payload.entries) ? payload.entries : []
-          const storageKey = getUsthadLeaveStorageKey(canonical)
-          const serialized = JSON.stringify(remoteEntries)
-          try {
-            const prev = window.localStorage.getItem(storageKey)
-            if (prev !== serialized) {
-              window.localStorage.setItem(storageKey, serialized)
-              anyChanged = true
-            }
-          } catch {
-            // Ignore storage errors
-          }
-        }
-        if (anyChanged) {
-          window.dispatchEvent(new CustomEvent(USTHAD_LEAVE_RECORDS_UPDATED_EVENT))
-        }
+        applyUsthadLeavesSnapshotToLocal(raw)
       },
-      () => {},
+      () => {
+        usthadLeavesRtdbSyncStarted = false
+        void fetchUsthadLeavesFromRtdbRest(true)
+      },
     )
   } catch {
     usthadLeavesRtdbSyncStarted = false
+    void fetchUsthadLeavesFromRtdbRest(true)
   }
 }
 
@@ -8079,6 +8278,7 @@ export function getAttendancePeriodTimeLockStatus(
 // Start real-time Firebase Firestore campus config & period attendance listeners on browser boot
 if (typeof window !== 'undefined') {
   try {
+    ensureCleanLaunchStorage()
     ensureLiveCampusFirestoreSync()
     ensureStudentLeavesRtdbSync()
     ensureUsthadLeavesRtdbSync()
