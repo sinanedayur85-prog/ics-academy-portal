@@ -3572,6 +3572,7 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
       periodIndex: number
       periodLabel: string
       subject: string
+      onlyForDateKey?: string
     }[]
   }
   interface ServerSyncedHolidayWindow {
@@ -3592,6 +3593,8 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
     slots: ServerSyncedAlarmSlot[]
     holidays: ServerSyncedHolidayWindow[]
     settings: ServerSyncedAlarmSettings
+    recordedTodayDateKey?: string
+    recordedTodayKeys?: string[]
     updatedAtMs: number
   }
 
@@ -3602,7 +3605,15 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
   app.post('/api/push/sync-usthad-alarm-schedule', (req, res) => {
     res.setHeader('Content-Type', 'application/json')
     try {
-      const { actorId, actorName, slots, holidays, settings } = req.body ?? {}
+      const {
+        actorId,
+        actorName,
+        slots,
+        holidays,
+        settings,
+        recordedTodayDateKey,
+        recordedTodayKeys,
+      } = req.body ?? {}
       if (!isValidPushActorId(actorId)) {
         res.status(400).json({ error: 'Valid Usthad actorId is required.' })
         return
@@ -3632,6 +3643,10 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
                 periodLabel:
                   typeof c.periodLabel === 'string' ? c.periodLabel.trim().slice(0, 40) : 'Period',
                 subject: typeof c.subject === 'string' ? c.subject.trim().slice(0, 120) : 'Class',
+                ...(typeof c.onlyForDateKey === 'string' &&
+                /^\d{4}-\d{2}-\d{2}$/.test(c.onlyForDateKey.trim())
+                  ? { onlyForDateKey: c.onlyForDateKey.trim() }
+                  : {}),
               })),
             }))
         : []
@@ -3671,6 +3686,22 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
           : {}),
       }
 
+      const cleanRecordedDateKey =
+        typeof recordedTodayDateKey === 'string' &&
+        /^\d{4}-\d{2}-\d{2}$/.test(recordedTodayDateKey.trim())
+          ? recordedTodayDateKey.trim()
+          : undefined
+      const cleanRecordedKeys = Array.isArray(recordedTodayKeys)
+        ? Array.from(
+            new Set(
+              recordedTodayKeys
+                .filter((k): k is string => typeof k === 'string' && k.trim().length > 0)
+                .map((k) => k.trim().toUpperCase().slice(0, 64))
+                .slice(0, 120),
+            ),
+          )
+        : undefined
+
       usthadAlarmSchedulesByActorId.set(actorId, {
         actorId,
         actorName:
@@ -3680,6 +3711,9 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
         slots: cleanSlots,
         holidays: cleanHolidays,
         settings: cleanSettings,
+        ...(cleanRecordedDateKey
+          ? { recordedTodayDateKey: cleanRecordedDateKey, recordedTodayKeys: cleanRecordedKeys || [] }
+          : {}),
         updatedAtMs: Date.now(),
       })
 
@@ -3793,6 +3827,18 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
     }
   }
 
+  const buildServerRecordedPeriodKey = (className: string, periodIndex: number): string => {
+    const normClass = String(className || '')
+      .replace(/^class\s+/i, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+    const pIdx = Math.max(1, Math.min(16, Math.floor(Number(periodIndex) || 1)))
+    return `${normClass || 'CLASS'}__${pIdx}`
+  }
+
   setInterval(() => {
     if (usthadAlarmSchedulesByActorId.size === 0) return
     const ist = getCurrentIstClockParts()
@@ -3803,12 +3849,39 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
     // Auto-skip Fridays
     if (ist.weekday === 'Fri') return
 
+    // Gather all periods already recorded today (by ANY Usthad or Class Leader) in server state
+    const serverRecordedTodaySet = new Set<string>()
+    if (campusState.periodSubmissions && typeof campusState.periodSubmissions === 'object') {
+      for (const rawSub of Object.values(campusState.periodSubmissions)) {
+        if (!rawSub || typeof rawSub !== 'object') continue
+        const sub = rawSub as { date?: unknown; className?: unknown; periodIndex?: unknown }
+        if (sub.date === ist.dateKey && typeof sub.className === 'string') {
+          serverRecordedTodaySet.add(
+            buildServerRecordedPeriodKey(sub.className, Number(sub.periodIndex) || 1),
+          )
+        }
+      }
+    }
+
     for (const schedule of usthadAlarmSchedulesByActorId.values()) {
       if (schedule.settings?.onLeaveDateKey === ist.dateKey) continue
-      const activeDayClasses: (ServerSyncedAlarmSlot['classes'][number] & { timeRange: string })[] = []
+
+      const effectiveRecordedSet = new Set<string>(serverRecordedTodaySet)
+      if (schedule.recordedTodayDateKey === ist.dateKey && Array.isArray(schedule.recordedTodayKeys)) {
+        for (const rk of schedule.recordedTodayKeys) {
+          if (typeof rk === 'string' && rk.trim()) {
+            effectiveRecordedSet.add(rk.trim().toUpperCase())
+          }
+        }
+      }
+      const isPeriodMarked = (cls: { className: string; periodIndex: number }) =>
+        effectiveRecordedSet.has(buildServerRecordedPeriodKey(cls.className, cls.periodIndex))
+
+      const pendingDayClasses: (ServerSyncedAlarmSlot['classes'][number] & { timeRange: string })[] = []
 
       for (const slot of schedule.slots) {
         const activeClasses = slot.classes.filter((cls) => {
+          if (cls.onlyForDateKey && cls.onlyForDateKey !== ist.dateKey) return false
           const normCls = cls.className.trim().toUpperCase()
           return !schedule.holidays.some(
             (h) =>
@@ -3819,11 +3892,12 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
                 h.targetClasses.includes(normCls)),
           )
         })
-        for (const c of activeClasses) {
-          activeDayClasses.push({ ...c, timeRange: slot.timeRange })
+        const unrecordedClasses = activeClasses.filter((cls) => !isPeriodMarked(cls))
+        for (const c of unrecordedClasses) {
+          pendingDayClasses.push({ ...c, timeRange: slot.timeRange })
         }
 
-        // 1) Exact Class Start Alarm (with 3-minute drift guard)
+        // 1) Exact Class Start Alarm — skip completely if attendance already recorded by Usthad or Leader
         if (
           schedule.settings.classAlarmEnabled &&
           ist.minuteOfDay >= slot.startMinutes &&
@@ -3832,11 +3906,11 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
           const dedupKey = `${ist.dateKey}__${schedule.actorId}__${slot.startMinutes}`
           if (!firedServerAlarmKeys.has(dedupKey)) {
             firedServerAlarmKeys.add(dedupKey)
-            if (activeClasses.length > 0) {
-              const primary = activeClasses[0]
+            if (unrecordedClasses.length > 0) {
+              const primary = unrecordedClasses[0]
               const classLabel =
-                activeClasses.length > 1
-                  ? activeClasses.map((c) => c.className).join(' & ')
+                unrecordedClasses.length > 1
+                  ? unrecordedClasses.map((c) => c.className).join(' & ')
                   : primary.className
               const notifId = `class_alarm_${schedule.actorId}_${ist.dateKey}_${slot.startMinutes}`
               const href = `#usthad-attendance?class=${encodeURIComponent(primary.className)}&period=${primary.periodIndex}&action=mark&alarmPopup=1&alarmKind=class-start`
@@ -3859,7 +3933,7 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
           }
         }
 
-        // 2) +10 Min Attendance Reminder Alarm (with 3-minute drift guard)
+        // 2) +10 Min Attendance Reminder / Arabic Orbit Voice — skip if attendance already recorded
         if (
           schedule.settings.tenMinOrbitVoiceEnabled &&
           ist.minuteOfDay >= slot.startMinutes + 10 &&
@@ -3868,11 +3942,11 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
           const dedupTenKey = `${ist.dateKey}__${schedule.actorId}__tenmin_${slot.startMinutes}`
           if (!firedServerAlarmKeys.has(dedupTenKey)) {
             firedServerAlarmKeys.add(dedupTenKey)
-            if (activeClasses.length > 0) {
-              const primary = activeClasses[0]
+            if (unrecordedClasses.length > 0) {
+              const primary = unrecordedClasses[0]
               const classLabel =
-                activeClasses.length > 1
-                  ? activeClasses.map((c) => c.className).join(' & ')
+                unrecordedClasses.length > 1
+                  ? unrecordedClasses.map((c) => c.className).join(' & ')
                   : primary.className
               const notifId = `tenmin_alarm_${schedule.actorId}_${ist.dateKey}_${slot.startMinutes}`
               const href = `#usthad-attendance?class=${encodeURIComponent(primary.className)}&period=${primary.periodIndex}&action=mark&alarmPopup=1&alarmKind=ten-min-reminder`
@@ -3896,18 +3970,18 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
         }
       }
 
-      // 3) 5:00 PM Daily Arabic Pending-Attendance Check (with 10-minute drift guard)
+      // 3) 5:00 PM Daily Arabic Pending-Attendance Check — ONLY trigger when at least 1 period today was missed
       if (
         schedule.settings.fivePmArabicCheckEnabled &&
         ist.minuteOfDay >= 17 * 60 &&
         ist.minuteOfDay < 17 * 60 + 10 &&
-        activeDayClasses.length > 0
+        pendingDayClasses.length > 0
       ) {
         const dedupFivePmKey = `${ist.dateKey}__${schedule.actorId}__fivepm`
         if (!firedServerAlarmKeys.has(dedupFivePmKey)) {
           firedServerAlarmKeys.add(dedupFivePmKey)
-          const primary = activeDayClasses[0]
-          const classLabel = Array.from(new Set(activeDayClasses.map((c) => c.className))).join(' · ')
+          const primary = pendingDayClasses[0]
+          const classLabel = Array.from(new Set(pendingDayClasses.map((c) => c.className))).join(' · ')
           const notifId = `fivepm_alarm_${schedule.actorId}_${ist.dateKey}`
           const hrefYes = `#usthad-attendance?class=${encodeURIComponent(primary.className)}&period=${primary.periodIndex}&action=mark&alarmPopup=1&alarmKind=five-pm-arabic`
           const hrefNo = `#usthad-attendance?class=${encodeURIComponent(primary.className)}&period=${primary.periodIndex}&action=not_held&alarmPopup=1&alarmKind=five-pm-arabic`

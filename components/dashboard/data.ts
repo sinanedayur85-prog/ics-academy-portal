@@ -3229,6 +3229,80 @@ function isPeriodSubmissionDataIdentical(
   return true
 }
 
+const RTDB_RECORDED_PERIODS_PATH = 'campusChatMeta/__recordedPeriods'
+
+export function buildRecordedPeriodAlarmKey(className: string, periodIndex: number): string {
+  const normClass = normalizeClassName(className)
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+  const pIdx = Number(periodIndex) || 0
+  if (!normClass || pIdx <= 0) return ''
+  return `${normClass}__${pIdx}`
+}
+
+export function isPeriodAttendanceRecorded(
+  submissions: Record<string, PeriodAttendanceSubmission>,
+  dateKey: string,
+  className: string,
+  periodIndex: number,
+): boolean {
+  if (!submissions || !dateKey || !className || !periodIndex) return false
+  const exactKey = `${dateKey}__${className}__${periodIndex}`
+  if (submissions[exactKey]) return true
+  const normTarget = normalizeClassName(className)
+  const targetPIdx = Number(periodIndex) || 0
+  for (const sub of Object.values(submissions)) {
+    if (!sub) continue
+    if (
+      sub.date === dateKey &&
+      Number(sub.periodIndex) === targetPIdx &&
+      normalizeClassName(sub.className) === normTarget
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
+function mirrorRecordedPeriodToRtdb(
+  sub: Pick<PeriodAttendanceSubmission, 'date' | 'className' | 'periodIndex' | 'submittedByName' | 'sessionStatus'>,
+  isDeleted: boolean,
+): void {
+  if (typeof window === 'undefined') return
+  const dateKey = String(sub.date || '').trim()
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return
+  const periodKey = buildRecordedPeriodAlarmKey(sub.className, sub.periodIndex)
+  if (!periodKey) return
+  const path = `${RTDB_RECORDED_PERIODS_PATH}/${dateKey}/${periodKey}`
+  const restUrl = `${RTDB_DATABASE_URL}/${RTDB_RECORDED_PERIODS_PATH}/${encodeURIComponent(dateKey)}/${encodeURIComponent(periodKey)}.json`
+
+  try {
+    if (isDeleted) {
+      void rtdbRemove(rtdbRef(rtdb, path)).catch(() => {
+        void fetch(restUrl, { method: 'DELETE' }).catch(() => {})
+      })
+    } else {
+      const payload = {
+        recordedAtMs: Date.now(),
+        className: normalizeClassName(sub.className),
+        periodIndex: Number(sub.periodIndex) || 0,
+        sessionStatus: sub.sessionStatus || 'conducted',
+        submittedBy: String(sub.submittedByName || '').slice(0, 80),
+      }
+      void rtdbSet(rtdbRef(rtdb, path), payload).catch(() => {
+        void fetch(restUrl, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        }).catch(() => {})
+      })
+    }
+  } catch {
+    // Ignore offline RTDB mirror errors
+  }
+}
+
 export function savePeriodAttendanceSubmissions(
   map: Record<string, PeriodAttendanceSubmission>,
 ): void {
@@ -3295,6 +3369,7 @@ export function savePeriodAttendanceSubmissions(
 
     for (const subItem of changedSubs) {
       void writePeriodAttendanceToFirestore(subItem, { isDeleted: false })
+      mirrorRecordedPeriodToRtdb(subItem, false)
     }
 
     pushCampusSyncToServer({
@@ -3387,6 +3462,7 @@ export function deletePeriodAttendanceSubmission(
       isDeleted: true,
       deletedAtMs,
     })
+    mirrorRecordedPeriodToRtdb(tombstoneSub, true)
 
     pushCampusSyncToServer({
       deletedPeriodKey: key,

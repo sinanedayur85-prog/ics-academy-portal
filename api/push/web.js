@@ -266,7 +266,15 @@ export default async function handler(req, res) {
     }
 
     if (action === 'sync-usthad-alarm-schedule') {
-      const { actorId, actorName, slots, holidays, settings } = body
+      const {
+        actorId,
+        actorName,
+        slots,
+        holidays,
+        settings,
+        recordedTodayDateKey,
+        recordedTodayKeys,
+      } = body
       if (!isValidUsthadOrPrincipalActorId(actorId)) {
         res.status(400).json({ error: 'Valid Usthad actorId is required.' })
         return
@@ -277,6 +285,8 @@ export default async function handler(req, res) {
         slots,
         holidays,
         settings,
+        recordedTodayDateKey,
+        recordedTodayKeys,
       })
       res.status(200).json({
         ok: true,

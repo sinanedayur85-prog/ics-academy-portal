@@ -19,12 +19,14 @@ import {
   CURRENT_SEMESTER,
   OFFICIAL_CLASS_USTHADS,
   USTHAD_LEAVE_RECORDS_UPDATED_EVENT,
+  buildRecordedPeriodAlarmKey,
   getActiveAcademyClosure,
   getCanonicalUsthadId,
   getNoticeTargetClasses,
   getPrimaryDeviceOwnerIdentity,
   getUsthadActiveLeaveForDate,
   getUsthadEffectivePeriodsForDate,
+  isPeriodAttendanceRecorded,
   loadCustomNotices,
   loadPeriodAttendanceSubmissions,
   parseOfficialHolidayWindow,
@@ -1229,9 +1231,31 @@ export function UsthadClassAlarmManager() {
       dismissAlarm()
       dismissTenMinNotice()
     }
+    const onPeriodAttendanceUpdated = () => {
+      bump()
+      const todayKey = getLocalDateKey(new Date())
+      const subs = loadPeriodAttendanceSubmissions()
+      const current = activeAlarmRef.current
+      if (current && !current.slotKey.startsWith('preview-')) {
+        const anyStillPending = current.classes.some(
+          (cls) => !isPeriodAttendanceRecorded(subs, todayKey, cls.className, cls.periodIndex),
+        )
+        if (!anyStillPending) {
+          dismissAlarm()
+        }
+      }
+      setTenMinNotice((prev) => {
+        if (!prev || prev.slotKey.startsWith('preview-')) return prev
+        if (isPeriodAttendanceRecorded(subs, todayKey, prev.slot.className, prev.slot.periodIndex)) {
+          stopVoiceAudio()
+          return null
+        }
+        return prev
+      })
+    }
     window.addEventListener('ics-academy-config-updated', bump)
-    window.addEventListener('ics-period-attendance-updated', bump)
-    window.addEventListener('ics-campus-sync', bump)
+    window.addEventListener('ics-period-attendance-updated', onPeriodAttendanceUpdated)
+    window.addEventListener('ics-campus-sync', onPeriodAttendanceUpdated)
     window.addEventListener('ics-auth-updated', bump)
     window.addEventListener('ics-device-owner-changed', bump)
     window.addEventListener(USTHAD_LEAVE_RECORDS_UPDATED_EVENT, bump)
@@ -1239,15 +1263,15 @@ export function UsthadClassAlarmManager() {
     window.addEventListener('ics-stop-active-alarm', onStopActiveAlarm)
     return () => {
       window.removeEventListener('ics-academy-config-updated', bump)
-      window.removeEventListener('ics-period-attendance-updated', bump)
-      window.removeEventListener('ics-campus-sync', bump)
+      window.removeEventListener('ics-period-attendance-updated', onPeriodAttendanceUpdated)
+      window.removeEventListener('ics-campus-sync', onPeriodAttendanceUpdated)
       window.removeEventListener('ics-auth-updated', bump)
       window.removeEventListener('ics-device-owner-changed', bump)
       window.removeEventListener(USTHAD_LEAVE_RECORDS_UPDATED_EVENT, bump)
       window.removeEventListener(USTHAD_ALARM_SETTINGS_EVENT, onSettingsChanged)
       window.removeEventListener('ics-stop-active-alarm', onStopActiveAlarm)
     }
-  }, [dismissAlarm, dismissTenMinNotice])
+  }, [dismissAlarm, dismissTenMinNotice, stopVoiceAudio])
 
   // Listen for Settings manual preview triggers
   useEffect(() => {
@@ -1497,11 +1521,23 @@ export function UsthadClassAlarmManager() {
       })
     }
 
+    const todaySubmissions = loadPeriodAttendanceSubmissions()
+    const recordedTodayKeys = Array.from(
+      new Set(
+        Object.values(todaySubmissions)
+          .filter((sub) => sub && sub.date === todayKey)
+          .map((sub) => buildRecordedPeriodAlarmKey(sub.className, sub.periodIndex))
+          .filter(Boolean),
+      ),
+    )
+
     const schedulePayload = {
       actorId: canonicalId,
       actorName: usthad.name,
       slots: grouped,
       holidays,
+      recordedTodayDateKey: todayKey,
+      recordedTodayKeys,
       settings: {
         classAlarmEnabled: settings.classAlarmEnabled,
         tenMinOrbitVoiceEnabled: settings.tenMinOrbitVoiceEnabled,
@@ -1559,7 +1595,7 @@ export function UsthadClassAlarmManager() {
         typeof window !== 'undefined' &&
         typeof window.ICSNativeBridge?.scheduleUsthadAlarms === 'function'
 
-      // 1) Exact Class Start Alarm
+      // 1) Exact Class Start Alarm (STRICTLY skip if attendance already recorded by Usthad or Class Leader)
       if (!activeAlarmRef.current && settings.classAlarmEnabled) {
         for (const group of grouped) {
           const slotStartSeconds = group.startMinutes * 60
@@ -1569,18 +1605,19 @@ export function UsthadClassAlarmManager() {
           const slotKey = `${dateKey}__${canonicalId}__${group.startMinutes}`
           if (firedSet.has(slotKey)) continue
 
-          const activeClasses = group.classes.filter((clsSlot) => {
+          const activeUnrecordedClasses = group.classes.filter((clsSlot) => {
             const closure = getActiveAcademyClosure(customNotices, clsSlot.className, nowMs)
-            return !closure.isClosed
+            if (closure.isClosed) return false
+            return !isPeriodAttendanceRecorded(submissions, dateKey, clsSlot.className, clsSlot.periodIndex)
           })
 
-          if (activeClasses.length === 0) {
+          if (activeUnrecordedClasses.length === 0) {
             markFiredKeyForDate(dateKey, slotKey)
             continue
           }
 
           markFiredKeyForDate(dateKey, slotKey)
-          // Native Android AlarmManager already fires ClassAlarmActivity with the phone's single default alarm sound
+          // Native Android AlarmManager already fires ClassAlarmActivity with the ICS Academy app chime
           if (hasNativeAndroidScheduler) {
             return
           }
@@ -1594,7 +1631,7 @@ export function UsthadClassAlarmManager() {
               roleHint,
               startMinutes: group.startMinutes,
               timeRange: group.timeRange,
-              classes: activeClasses,
+              classes: activeUnrecordedClasses,
               startedAtMs: nowMs,
               durationSeconds: settings.durationSeconds,
             },
@@ -1605,6 +1642,7 @@ export function UsthadClassAlarmManager() {
       }
 
       // 2) +10 Minutes After Class Start: Arabic Orbit Voice Attendance Reminder
+      // STRICTLY skip if attendance for this period is already recorded by Usthad or Class Leader
       if (settings.tenMinOrbitVoiceEnabled) {
         for (const group of grouped) {
           const tenMinTriggerSeconds = (group.startMinutes + 10) * 60
@@ -1617,8 +1655,7 @@ export function UsthadClassAlarmManager() {
           const pendingClasses = group.classes.filter((clsSlot) => {
             const closure = getActiveAcademyClosure(customNotices, clsSlot.className, nowMs)
             if (closure.isClosed) return false
-            const subKey = `${dateKey}__${clsSlot.className}__${clsSlot.periodIndex}`
-            return !submissions[subKey]
+            return !isPeriodAttendanceRecorded(submissions, dateKey, clsSlot.className, clsSlot.periodIndex)
           })
 
           markFiredKeyForDate(dateKey, tenMinKey)
@@ -1638,14 +1675,14 @@ export function UsthadClassAlarmManager() {
       }
 
       // 3) 5:00 PM Daily Arabic Pending-Attendance Check (نعم / لا) with 30s Alarm
+      // STRICTLY fires ONLY when at least one of this Usthad's periods today is still unrecorded
       if (!activeAlarmRef.current && settings.fivePmArabicCheckEnabled && now.getHours() === 17) {
         const fivePmKey = `fivepm__${dateKey}__${canonicalId}`
         if (!firedSet.has(fivePmKey)) {
           const pendingSlots = scheduled.filter((clsSlot) => {
             const closure = getActiveAcademyClosure(customNotices, clsSlot.className, nowMs)
             if (closure.isClosed) return false
-            const subKey = `${dateKey}__${clsSlot.className}__${clsSlot.periodIndex}`
-            return !submissions[subKey]
+            return !isPeriodAttendanceRecorded(submissions, dateKey, clsSlot.className, clsSlot.periodIndex)
           })
 
           markFiredKeyForDate(dateKey, fivePmKey)
@@ -1721,27 +1758,19 @@ export function UsthadClassAlarmManager() {
         hintPeriod = Number.parseInt(params.get('period') || '0', 10) || 0
       }
 
+      const customNotices = loadCustomNotices()
+      const nowMs = now.getTime()
+
       if (rawKind === 'five-pm-arabic') {
         const pendingSlots = scheduled.filter((clsSlot) => {
-          const subKey = `${dateKey}__${clsSlot.className}__${clsSlot.periodIndex}`
-          return !submissions[subKey]
+          const closure = getActiveAcademyClosure(customNotices, clsSlot.className, nowMs)
+          if (closure.isClosed) return false
+          return !isPeriodAttendanceRecorded(submissions, dateKey, clsSlot.className, clsSlot.periodIndex)
         })
-        const classesForPopup: UsthadEffectivePeriodSlot[] =
-          pendingSlots.length > 0
-            ? pendingSlots
-            : scheduled.length > 0
-              ? scheduled
-              : [
-                  {
-                    className: hintClass || usthad.className || 'BS 3',
-                    periodIndex: hintPeriod || 1,
-                    periodLabel: rawPayload?.periodLabel || 'Today',
-                    time: rawPayload?.timeRange || '5:00 PM Daily Check',
-                    subject: rawPayload?.subject || 'Daily Attendance Check',
-                    teacher: usthad.shortName || usthad.name,
-                    isSubstituteSlot: false,
-                  },
-                ]
+        // STRICT RULE: 5:00 PM alarm ONLY rings if at least one teaching period today is still unrecorded
+        if (pendingSlots.length === 0) {
+          return
+        }
         startRingingAlarm(
           {
             kind: 'five-pm-arabic',
@@ -1752,7 +1781,7 @@ export function UsthadClassAlarmManager() {
             roleHint,
             startMinutes: 17 * 60,
             timeRange: '5:00 PM Daily Check',
-            classes: classesForPopup,
+            classes: pendingSlots,
             startedAtMs: Date.now(),
             durationSeconds: 30,
           },
@@ -1776,6 +1805,11 @@ export function UsthadClassAlarmManager() {
           teacher: usthad.shortName || usthad.name,
           isSubstituteSlot: false,
         }
+
+      // STRICT RULE: Skip both +10 min Arabic Orbit voice and class-start alarm if attendance is already recorded
+      if (isPeriodAttendanceRecorded(submissions, dateKey, matchedSlot.className, matchedSlot.periodIndex)) {
+        return
+      }
 
       if (rawKind === 'ten-min-reminder') {
         triggerTenMinOrbitReminder({

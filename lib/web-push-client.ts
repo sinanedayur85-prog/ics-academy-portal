@@ -506,6 +506,8 @@ export async function syncUsthadAlarmScheduleToServer(input: {
   slots: ServerUsthadAlarmSlotPayload[]
   holidays: ServerHolidayWindowPayload[]
   settings?: ServerUsthadAlarmSettingsPayload
+  recordedTodayDateKey?: string
+  recordedTodayKeys?: string[]
 }): Promise<void> {
   if (typeof window === 'undefined' || !input.actorId) return
   const bases = cachedVapidInfo
@@ -517,6 +519,8 @@ export async function syncUsthadAlarmScheduleToServer(input: {
     slots: input.slots,
     holidays: input.holidays,
     ...(input.settings ? { settings: input.settings } : {}),
+    ...(input.recordedTodayDateKey ? { recordedTodayDateKey: input.recordedTodayDateKey } : {}),
+    ...(Array.isArray(input.recordedTodayKeys) ? { recordedTodayKeys: input.recordedTodayKeys } : {}),
   })
   for (const base of Array.from(new Set(bases))) {
     try {

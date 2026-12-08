@@ -3443,10 +3443,16 @@ jobs:
           import org.json.JSONArray;
           import org.json.JSONObject;
 
+          import java.io.BufferedReader;
+          import java.io.InputStreamReader;
+          import java.net.HttpURLConnection;
+          import java.net.URL;
           import java.net.URLEncoder;
           import java.util.ArrayList;
           import java.util.Calendar;
           import java.util.HashSet;
+          import java.util.Iterator;
+          import java.util.LinkedHashSet;
           import java.util.List;
           import java.util.Locale;
           import java.util.Set;
@@ -3688,6 +3694,115 @@ jobs:
                   );
               }
 
+              public static String getCurrentIstDateKey() {
+                  Calendar cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata"));
+                  return formatDateKey(cal);
+              }
+
+              public static String normalizePeriodKey(String className, int periodIndex) {
+                  String raw = className != null ? className.trim().toUpperCase(Locale.US) : "";
+                  if (raw.startsWith("CLASS ")) {
+                      raw = raw.substring(6).trim();
+                  }
+                  StringBuilder sb = new StringBuilder();
+                  boolean lastWasUnderscore = true;
+                  for (int i = 0; i < raw.length(); i++) {
+                      char ch = raw.charAt(i);
+                      if ((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')) {
+                          sb.append(ch);
+                          lastWasUnderscore = false;
+                      } else if (!lastWasUnderscore) {
+                          sb.append('_');
+                          lastWasUnderscore = true;
+                      }
+                  }
+                  while (sb.length() > 0 && sb.charAt(sb.length() - 1) == '_') {
+                      sb.deleteCharAt(sb.length() - 1);
+                  }
+                  String normClass = sb.length() > 0 ? sb.toString() : "CLASS";
+                  int pIdx = Math.max(1, Math.min(16, periodIndex));
+                  return normClass + "__" + pIdx;
+              }
+
+              public static Set<String> getLocalRecordedPeriodKeysForDate(Context context, String dateKey) {
+                  Set<String> result = new HashSet<>();
+                  if (context == null || dateKey == null || dateKey.trim().isEmpty()) return result;
+                  try {
+                      SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                      String saved = prefs.getString(KEY_SCHEDULE_JSON, "");
+                      if (saved == null || saved.trim().isEmpty()) return result;
+                      JSONObject root = new JSONObject(saved.trim());
+                      String recordedDate = root.optString("recordedTodayDateKey", "").trim();
+                      if (!dateKey.trim().equals(recordedDate)) return result;
+                      JSONArray arr = root.optJSONArray("recordedTodayKeys");
+                      if (arr != null) {
+                          for (int i = 0; i < arr.length(); i++) {
+                              String k = arr.optString(i, "").trim().toUpperCase(Locale.US);
+                              if (!k.isEmpty()) result.add(k);
+                          }
+                      }
+                  } catch (Exception ignored) {
+                  }
+                  return result;
+              }
+
+              public static Set<String> fetchLiveRecordedPeriodKeysForDate(Context context, String dateKey) {
+                  Set<String> result = getLocalRecordedPeriodKeysForDate(context, dateKey);
+                  if (dateKey == null || dateKey.trim().isEmpty()) return result;
+                  HttpURLConnection conn = null;
+                  try {
+                      String urlStr = "https://ics-academy-push-default-rtdb.asia-southeast1.firebasedatabase.app/campusChatMeta/__recordedPeriods/"
+                          + encodeUrl(dateKey.trim()) + ".json";
+                      URL url = new URL(urlStr);
+                      conn = (HttpURLConnection) url.openConnection();
+                      conn.setRequestMethod("GET");
+                      conn.setConnectTimeout(1800);
+                      conn.setReadTimeout(1800);
+                      conn.setUseCaches(false);
+                      int code = conn.getResponseCode();
+                      if (code >= 200 && code < 300) {
+                          BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream(), "UTF-8"));
+                          StringBuilder sb = new StringBuilder();
+                          String line;
+                          while ((line = reader.readLine()) != null) {
+                              sb.append(line);
+                          }
+                          reader.close();
+                          String body = sb.toString().trim();
+                          if (!body.isEmpty() && !"null".equals(body) && body.startsWith("{")) {
+                              JSONObject obj = new JSONObject(body);
+                              Iterator<String> keys = obj.keys();
+                              while (keys.hasNext()) {
+                                  String key = keys.next();
+                                  Object val = obj.opt(key);
+                                  if (val == null || val == JSONObject.NULL) continue;
+                                  String cleanKey = key != null ? key.trim().toUpperCase(Locale.US) : "";
+                                  if (!cleanKey.isEmpty()) {
+                                      result.add(cleanKey);
+                                  }
+                                  if (val instanceof JSONObject) {
+                                      JSONObject rec = (JSONObject) val;
+                                      String clsName = rec.optString("className", "").trim();
+                                      int pIdx = rec.optInt("periodIndex", 1);
+                                      if (!clsName.isEmpty()) {
+                                          result.add(normalizePeriodKey(clsName, pIdx));
+                                      }
+                                  }
+                              }
+                          }
+                      }
+                  } catch (Exception ignored) {
+                  } finally {
+                      if (conn != null) {
+                          try {
+                              conn.disconnect();
+                          } catch (Exception ignored) {
+                          }
+                      }
+                  }
+                  return result;
+              }
+
               private static boolean isClassHolidayAt(JSONArray holidays, String className, long triggerMs) {
                   if (holidays == null || holidays.length() == 0) return false;
                   String norm = className != null ? className.trim().toUpperCase(Locale.US) : "";
@@ -3733,7 +3848,10 @@ jobs:
                   String timeRange,
                   String hrefYes,
                   String hrefNo,
-                  int durationSec
+                  int durationSec,
+                  String dateKey,
+                  String targetPeriodKeys,
+                  String allDayPeriodsJson
               ) {
                   Intent intent = new Intent(context, ClassAlarmReceiver.class);
                   intent.setAction("com.icsacademy.manhappatta.ACTION_LOCAL_CLASS_ALARM_" + reqCode);
@@ -3748,6 +3866,9 @@ jobs:
                   intent.putExtra("hrefYes", hrefYes);
                   intent.putExtra("hrefNo", hrefNo);
                   intent.putExtra("durationSeconds", durationSec);
+                  intent.putExtra("dateKey", dateKey != null ? dateKey : "");
+                  intent.putExtra("targetPeriodKeys", targetPeriodKeys != null ? targetPeriodKeys : "");
+                  intent.putExtra("allDayPeriodsJson", allDayPeriodsJson != null ? allDayPeriodsJson : "");
 
                   int pendingFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
                       ? (PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)
@@ -3805,6 +3926,16 @@ jobs:
                       int durationSec = settings != null ? Math.max(15, Math.min(60, settings.optInt("durationSeconds", 30))) : 30;
                       String onLeaveDateKey = settings != null ? settings.optString("onLeaveDateKey", "").trim() : "";
 
+                      String recordedTodayDateKey = root.optString("recordedTodayDateKey", "").trim();
+                      Set<String> localRecordedSet = new HashSet<>();
+                      JSONArray recArr = root.optJSONArray("recordedTodayKeys");
+                      if (recArr != null) {
+                          for (int rIdx = 0; rIdx < recArr.length(); rIdx++) {
+                              String rk = recArr.optString(rIdx, "").trim().toUpperCase(Locale.US);
+                              if (!rk.isEmpty()) localRecordedSet.add(rk);
+                          }
+                      }
+
                       TimeZone istTz = TimeZone.getTimeZone("Asia/Kolkata");
                       long nowMs = System.currentTimeMillis();
                       List<Integer> scheduledCodes = new ArrayList<>();
@@ -3844,6 +3975,7 @@ jobs:
                                   String dateKey = formatDateKey(cal);
                                   if (!onLeaveDateKey.isEmpty() && onLeaveDateKey.equals(dateKey)) continue;
 
+                                  boolean checkLocalRecorded = !recordedTodayDateKey.isEmpty() && recordedTodayDateKey.equals(dateKey);
                                   List<JSONObject> activeClasses = new ArrayList<>();
                                   for (int cIdx = 0; cIdx < classes.length(); cIdx++) {
                                       JSONObject c = classes.optJSONObject(cIdx);
@@ -3853,15 +3985,27 @@ jobs:
                                       String clsName = c.optString("className", "").trim();
                                       if (clsName.isEmpty()) continue;
                                       if (isClassHolidayAt(holidays, clsName, triggerMs)) continue;
+                                      int cPeriodIdx = c.optInt("periodIndex", 1);
+                                      if (checkLocalRecorded && localRecordedSet.contains(normalizePeriodKey(clsName, cPeriodIdx))) {
+                                          continue;
+                                      }
                                       activeClasses.add(c);
                                   }
                                   if (activeClasses.isEmpty()) continue;
 
                                   JSONObject primary = activeClasses.get(0);
                                   StringBuilder clsLabelSb = new StringBuilder();
+                                  StringBuilder targetKeysSb = new StringBuilder();
                                   for (int a = 0; a < activeClasses.size(); a++) {
-                                      if (a > 0) clsLabelSb.append(" & ");
-                                      clsLabelSb.append(activeClasses.get(a).optString("className", ""));
+                                      JSONObject ac = activeClasses.get(a);
+                                      String acName = ac.optString("className", "");
+                                      int acPeriod = ac.optInt("periodIndex", 1);
+                                      if (a > 0) {
+                                          clsLabelSb.append(" & ");
+                                          targetKeysSb.append(",");
+                                      }
+                                      clsLabelSb.append(acName);
+                                      targetKeysSb.append(normalizePeriodKey(acName, acPeriod));
                                   }
                                   String classLabel = clsLabelSb.toString();
                                   String primaryClass = primary.optString("className", "");
@@ -3888,7 +4032,8 @@ jobs:
                                   scheduleSingleExactAlarm(
                                       context, am, reqCode, triggerMs, alarmKind, notifId,
                                       title, body, classLabel, periodLabel, subject, timeRange,
-                                      hrefYes, hrefNo, offset == 0 ? durationSec : 15
+                                      hrefYes, hrefNo, offset == 0 ? durationSec : 15,
+                                      dateKey, targetKeysSb.toString(), ""
                                   );
                                   scheduledCodes.add(reqCode);
                                   break;
@@ -3896,7 +4041,7 @@ jobs:
                           }
                       }
 
-                      // 3) Daily 5:00 PM Arabic Check
+                      // 3) Daily 5:00 PM Arabic Check — only schedule if at least one period on that date is still unrecorded
                       if (fivePmEnabled) {
                           for (int dayOffset = 0; dayOffset <= 7; dayOffset++) {
                               Calendar cal = Calendar.getInstance(istTz);
@@ -3914,8 +4059,10 @@ jobs:
                               String dateKey = formatDateKey(cal);
                               if (!onLeaveDateKey.isEmpty() && onLeaveDateKey.equals(dateKey)) continue;
 
+                              boolean checkLocalRecorded = !recordedTodayDateKey.isEmpty() && recordedTodayDateKey.equals(dateKey);
                               JSONObject firstClass = null;
-                              Set<String> classNames = new HashSet<>();
+                              Set<String> classNames = new LinkedHashSet<>();
+                              JSONArray allDayPeriodsArr = new JSONArray();
                               for (int i = 0; i < slots.length(); i++) {
                                   JSONObject slot = slots.optJSONObject(i);
                                   if (slot == null) continue;
@@ -3928,11 +4075,21 @@ jobs:
                                       if (!onlyDate.isEmpty() && !onlyDate.equals(dateKey)) continue;
                                       String clsName = c.optString("className", "").trim();
                                       if (clsName.isEmpty() || isClassHolidayAt(holidays, clsName, triggerMs)) continue;
+                                      int cPeriodIdx = c.optInt("periodIndex", 1);
+                                      String pKey = normalizePeriodKey(clsName, cPeriodIdx);
+                                      if (checkLocalRecorded && localRecordedSet.contains(pKey)) continue;
                                       if (firstClass == null) firstClass = c;
                                       classNames.add(clsName);
+                                      JSONObject item = new JSONObject();
+                                      item.put("key", pKey);
+                                      item.put("className", clsName);
+                                      item.put("periodIndex", cPeriodIdx);
+                                      item.put("periodLabel", c.optString("periodLabel", "Period"));
+                                      item.put("subject", c.optString("subject", "Class"));
+                                      allDayPeriodsArr.put(item);
                                   }
                               }
-                              if (firstClass == null) continue;
+                              if (firstClass == null || allDayPeriodsArr.length() == 0) continue;
 
                               StringBuilder clsLabelSb = new StringBuilder();
                               for (String cn : classNames) {
@@ -3955,7 +4112,8 @@ jobs:
                                   "\\u0647\\u0644 \\u0623\\u062e\\u0630\\u062a \\u0627\\u0644\\u062f\\u0631\\u0633 \\u0627\\u0644\\u064a\\u0648\\u0645\\u061f",
                                   clsLabelSb.toString() + " — " + subject,
                                   clsLabelSb.toString(), periodLabel, subject, "5:00 PM Daily Check",
-                                  hrefYes, hrefNo, 30
+                                  hrefYes, hrefNo, 30,
+                                  dateKey, "", allDayPeriodsArr.toString()
                               );
                               scheduledCodes.add(reqCode);
                               break;
@@ -3983,55 +4141,170 @@ jobs:
           import android.content.Context;
           import android.content.Intent;
 
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+
+          import java.net.URLEncoder;
+          import java.util.ArrayList;
           import java.util.HashMap;
+          import java.util.LinkedHashSet;
+          import java.util.List;
+          import java.util.Locale;
           import java.util.Map;
+          import java.util.Set;
 
           public class ClassAlarmReceiver extends BroadcastReceiver {
+              private static String encodeUrlParam(String raw) {
+                  try {
+                      return URLEncoder.encode(raw != null ? raw : "", "UTF-8");
+                  } catch (Exception e) {
+                      return raw != null ? raw : "";
+                  }
+              }
+
               @Override
               public void onReceive(Context context, Intent intent) {
                   if (context == null || intent == null) return;
-                  try {
-                      String notifId = intent.getStringExtra("notificationId");
-                      String alarmKind = intent.getStringExtra("alarmKind");
-                      String resolvedKind = (alarmKind != null && !alarmKind.trim().isEmpty()) ? alarmKind.trim() : "class-start";
+                  final Context appContext = context.getApplicationContext() != null
+                      ? context.getApplicationContext()
+                      : context;
 
-                      // Strictly verify user has NOT turned this alarm OFF in settings before waking or ringing
-                      if (!ClassAlarmScheduler.isAlarmKindEnabledInPrefs(context, resolvedKind)) {
-                          return;
-                      }
+                  final String notifId = intent.getStringExtra("notificationId");
+                  final String alarmKind = intent.getStringExtra("alarmKind");
+                  final String resolvedKind = (alarmKind != null && !alarmKind.trim().isEmpty())
+                      ? alarmKind.trim()
+                      : "class-start";
 
-                      String title = intent.getStringExtra("title");
-                      String body = intent.getStringExtra("body");
-                      String classLabel = intent.getStringExtra("classLabel");
-                      String periodLabel = intent.getStringExtra("periodLabel");
-                      String subject = intent.getStringExtra("subject");
-                      String timeRange = intent.getStringExtra("timeRange");
-                      String hrefYes = intent.getStringExtra("hrefYes");
-                      String hrefNo = intent.getStringExtra("hrefNo");
-                      int durationSec = intent.getIntExtra("durationSeconds", 30);
-
-                      Map<String, String> data = new HashMap<>();
-                      data.put("notificationId", notifId != null ? notifId : ("local_alarm_" + System.currentTimeMillis()));
-                      data.put("alarmKind", resolvedKind);
-                      data.put("classLabel", classLabel != null ? classLabel : "");
-                      data.put("periodLabel", periodLabel != null ? periodLabel : "");
-                      data.put("subject", subject != null ? subject : "");
-                      data.put("timeRange", timeRange != null ? timeRange : "");
-                      data.put("hrefYes", hrefYes != null ? hrefYes : "#usthad-attendance");
-                      data.put("hrefNo", hrefNo != null ? hrefNo : "#usthad-attendance");
-                      data.put("durationSeconds", String.valueOf(durationSec));
-
-                      CampusFirebaseMessagingService.showFullScreenClassAlarmForContext(
-                          context,
-                          data,
-                          title != null ? title : "ICS Academy Class Alarm",
-                          body != null ? body : "Time for class attendance"
-                      );
-                  } catch (Exception ignored) {
-                  } finally {
-                      // Queue next day's exact hardware alarms immediately
-                      ClassAlarmScheduler.rescheduleFromPrefs(context);
+                  // Strictly verify user has NOT turned this alarm OFF in settings before waking or ringing
+                  if (!ClassAlarmScheduler.isAlarmKindEnabledInPrefs(appContext, resolvedKind)) {
+                      ClassAlarmScheduler.rescheduleFromPrefs(appContext);
+                      return;
                   }
+
+                  final String initialTitle = intent.getStringExtra("title");
+                  final String initialBody = intent.getStringExtra("body");
+                  final String initialClassLabel = intent.getStringExtra("classLabel");
+                  final String initialPeriodLabel = intent.getStringExtra("periodLabel");
+                  final String initialSubject = intent.getStringExtra("subject");
+                  final String timeRange = intent.getStringExtra("timeRange");
+                  final String initialHrefYes = intent.getStringExtra("hrefYes");
+                  final String initialHrefNo = intent.getStringExtra("hrefNo");
+                  final int durationSec = intent.getIntExtra("durationSeconds", 30);
+                  final String rawDateKey = intent.getStringExtra("dateKey");
+                  final String targetPeriodKeys = intent.getStringExtra("targetPeriodKeys");
+                  final String allDayPeriodsJson = intent.getStringExtra("allDayPeriodsJson");
+
+                  final PendingResult pendingResult = goAsync();
+                  new Thread(() -> {
+                      try {
+                          String dateKey = (rawDateKey != null && !rawDateKey.trim().isEmpty())
+                              ? rawDateKey.trim()
+                              : ClassAlarmScheduler.getCurrentIstDateKey();
+
+                          // Live Firebase RTDB + local check for periods already recorded by ANY Usthad or Class Leader
+                          Set<String> recordedKeys = ClassAlarmScheduler.fetchLiveRecordedPeriodKeysForDate(appContext, dateKey);
+
+                          String finalTitle = initialTitle != null ? initialTitle : "ICS Academy Class Alarm";
+                          String finalBody = initialBody != null ? initialBody : "Time for class attendance";
+                          String finalClassLabel = initialClassLabel != null ? initialClassLabel : "";
+                          String finalPeriodLabel = initialPeriodLabel != null ? initialPeriodLabel : "";
+                          String finalSubject = initialSubject != null ? initialSubject : "";
+                          String finalHrefYes = initialHrefYes != null ? initialHrefYes : "#usthad-attendance";
+                          String finalHrefNo = initialHrefNo != null ? initialHrefNo : "#usthad-attendance";
+
+                          if ("five-pm-arabic".equals(resolvedKind)) {
+                              // 5:00 PM Arabic Check MUST ONLY ring if at least one scheduled period today was missed
+                              if (allDayPeriodsJson != null && !allDayPeriodsJson.trim().isEmpty()) {
+                                  JSONArray arr = new JSONArray(allDayPeriodsJson.trim());
+                                  List<JSONObject> pendingPeriods = new ArrayList<>();
+                                  Set<String> pendingClassNames = new LinkedHashSet<>();
+                                  for (int i = 0; i < arr.length(); i++) {
+                                      JSONObject item = arr.optJSONObject(i);
+                                      if (item == null) continue;
+                                      String key = item.optString("key", "").trim().toUpperCase(Locale.US);
+                                      if (key.isEmpty()) {
+                                          key = ClassAlarmScheduler.normalizePeriodKey(
+                                              item.optString("className", ""),
+                                              item.optInt("periodIndex", 1)
+                                          );
+                                      }
+                                      if (!recordedKeys.contains(key)) {
+                                          pendingPeriods.add(item);
+                                          String cn = item.optString("className", "").trim();
+                                          if (!cn.isEmpty()) pendingClassNames.add(cn);
+                                      }
+                                  }
+                                  if (pendingPeriods.isEmpty()) {
+                                      // Every single period today already has attendance recorded — DO NOT RING!
+                                      return;
+                                  }
+                                  JSONObject firstMissing = pendingPeriods.get(0);
+                                  String firstClass = firstMissing.optString("className", "").trim();
+                                  int firstPeriodIdx = firstMissing.optInt("periodIndex", 1);
+                                  String firstPeriodLabel = firstMissing.optString("periodLabel", "Today");
+                                  String firstSubject = firstMissing.optString("subject", "Daily Attendance Check");
+                                  StringBuilder clsSb = new StringBuilder();
+                                  for (String cn : pendingClassNames) {
+                                      if (clsSb.length() > 0) clsSb.append(" \\u00b7 ");
+                                      clsSb.append(cn);
+                                  }
+                                  if (clsSb.length() > 0) {
+                                      finalClassLabel = clsSb.toString();
+                                  }
+                                  finalPeriodLabel = firstPeriodLabel;
+                                  finalSubject = firstSubject;
+                                  finalBody = finalClassLabel + " — " + finalSubject;
+                                  if (!firstClass.isEmpty()) {
+                                      finalHrefYes = "#usthad-attendance?class=" + encodeUrlParam(firstClass)
+                                          + "&period=" + firstPeriodIdx + "&action=mark&alarmPopup=1&alarmKind=five-pm-arabic";
+                                      finalHrefNo = "#usthad-attendance?class=" + encodeUrlParam(firstClass)
+                                          + "&period=" + firstPeriodIdx + "&action=not_held&alarmPopup=1&alarmKind=five-pm-arabic";
+                                  }
+                              }
+                          } else if (targetPeriodKeys != null && !targetPeriodKeys.trim().isEmpty()) {
+                              // Class Start & +10m Arabic Orbit Reminder: skip if ALL target periods are already recorded
+                              String[] keys = targetPeriodKeys.split(",");
+                              boolean hasAnyUnrecorded = false;
+                              for (String rawKey : keys) {
+                                  String cleanKey = rawKey != null ? rawKey.trim().toUpperCase(Locale.US) : "";
+                                  if (!cleanKey.isEmpty() && !recordedKeys.contains(cleanKey)) {
+                                      hasAnyUnrecorded = true;
+                                      break;
+                                  }
+                              }
+                              if (!hasAnyUnrecorded) {
+                                  // Attendance already marked by Usthad or Class Leader — DO NOT RING!
+                                  return;
+                              }
+                          }
+
+                          Map<String, String> data = new HashMap<>();
+                          data.put("notificationId", notifId != null ? notifId : ("local_alarm_" + System.currentTimeMillis()));
+                          data.put("alarmKind", resolvedKind);
+                          data.put("classLabel", finalClassLabel);
+                          data.put("periodLabel", finalPeriodLabel);
+                          data.put("subject", finalSubject);
+                          data.put("timeRange", timeRange != null ? timeRange : "");
+                          data.put("hrefYes", finalHrefYes);
+                          data.put("hrefNo", finalHrefNo);
+                          data.put("durationSeconds", String.valueOf(durationSec));
+
+                          CampusFirebaseMessagingService.showFullScreenClassAlarmForContext(
+                              appContext,
+                              data,
+                              finalTitle,
+                              finalBody
+                          );
+                      } catch (Exception ignored) {
+                      } finally {
+                          // Queue next day's exact hardware alarms immediately
+                          ClassAlarmScheduler.rescheduleFromPrefs(appContext);
+                          try {
+                              pendingResult.finish();
+                          } catch (Exception ignored) {
+                          }
+                      }
+                  }).start();
               }
           }
           `;

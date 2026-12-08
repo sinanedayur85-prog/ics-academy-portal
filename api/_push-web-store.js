@@ -294,6 +294,54 @@ export function normalizeClassLabel(raw) {
     .toUpperCase()
 }
 
+export function buildRecordedPeriodKey(className, periodIndex) {
+  const normClass = normalizeClassLabel(className)
+    .replace(/[^A-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+  const pIdx = Math.max(1, Math.min(16, Math.floor(Number(periodIndex) || 1)))
+  return `${normClass || 'CLASS'}__${pIdx}`
+}
+
+export async function getRecordedPeriodsForDate(dateKey) {
+  const cleanDate = String(dateKey || '').trim()
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) return new Set()
+  const url = `${getRtdbBaseUrl()}/campusChatMeta/__recordedPeriods/${encodeURIComponent(cleanDate)}.json`
+  try {
+    let res = null
+    try {
+      const token = await getRtdbAdminAccessToken()
+      res = await fetch(url, {
+        cache: 'no-store',
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(2500),
+      })
+    } catch {
+      res = null
+    }
+    if (!res || !res.ok) {
+      res = await fetch(url, {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(2500),
+      }).catch(() => null)
+    }
+    if (!res || !res.ok) return new Set()
+    const data = await res.json().catch(() => null)
+    if (!data || typeof data !== 'object') return new Set()
+    const recorded = new Set()
+    for (const [k, v] of Object.entries(data)) {
+      if (!v) continue
+      const cleanKey = String(k || '').trim().toUpperCase()
+      if (cleanKey) recorded.add(cleanKey)
+      if (v && typeof v === 'object' && typeof v.className === 'string') {
+        recorded.add(buildRecordedPeriodKey(v.className, v.periodIndex))
+      }
+    }
+    return recorded
+  } catch {
+    return new Set()
+  }
+}
+
 export function makeSubDocId(endpoint) {
   return `wsub_${crypto.createHash('sha256').update(endpoint).digest('hex').slice(0, 40)}`
 }
@@ -872,6 +920,22 @@ export function sanitizeAlarmSchedulePayload(raw) {
       : {}),
   }
 
+  const recordedTodayDateKey =
+    typeof raw?.recordedTodayDateKey === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(raw.recordedTodayDateKey.trim())
+      ? raw.recordedTodayDateKey.trim()
+      : ''
+  const recordedTodayKeys = Array.isArray(raw?.recordedTodayKeys)
+    ? Array.from(
+        new Set(
+          raw.recordedTodayKeys
+            .filter((k) => typeof k === 'string' && k.trim().length > 0)
+            .map((k) => k.trim().toUpperCase().slice(0, 64))
+            .slice(0, 120),
+        ),
+      )
+    : []
+
   return {
     actorId: canonicalizeAlarmActorId(actorId),
     originalActorId: actorId,
@@ -879,6 +943,7 @@ export function sanitizeAlarmSchedulePayload(raw) {
     slots,
     holidays,
     settings,
+    ...(recordedTodayDateKey ? { recordedTodayDateKey, recordedTodayKeys } : {}),
     updatedAtMs: Date.now(),
   }
 }
@@ -947,6 +1012,13 @@ export async function listUsthadAlarmSchedules() {
           onLeaveDateKey:
             typeof rawSettings.onLeaveDateKey === 'string' ? rawSettings.onLeaveDateKey.trim() : '',
         },
+        recordedTodayDateKey:
+          typeof value.recordedTodayDateKey === 'string' ? value.recordedTodayDateKey.trim() : '',
+        recordedTodayKeys: Array.isArray(value.recordedTodayKeys)
+          ? value.recordedTodayKeys
+              .filter((k) => typeof k === 'string' && k.trim().length > 0)
+              .map((k) => k.trim().toUpperCase())
+          : [],
         updatedAtMs: Number(value.updatedAtMs || 0),
       })
     }

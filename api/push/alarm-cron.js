@@ -1,8 +1,10 @@
 import crypto from 'crypto'
 import {
+  buildRecordedPeriodKey,
   dispatchFcmClassAlarm,
   doesActorIdMatch,
   getFiredClassAlarmsForDate,
+  getRecordedPeriodsForDate,
   listFcmTokens,
   listUsthadAlarmSchedules,
   listWebPushSubs,
@@ -99,9 +101,10 @@ export default async function handler(req, res) {
       return
     }
 
-    const [schedules, firedSet, allWebSubs, allFcmTokens] = await Promise.all([
+    const [schedules, firedSet, recordedPeriodsSet, allWebSubs, allFcmTokens] = await Promise.all([
       listUsthadAlarmSchedules(),
       getFiredClassAlarmsForDate(ist.dateKey),
+      getRecordedPeriodsForDate(ist.dateKey),
       listWebPushSubs(),
       listFcmTokens(),
     ])
@@ -230,20 +233,33 @@ export default async function handler(req, res) {
         continue
       }
 
-      const activeDayClasses = []
+      // Merge live RTDB recorded periods with any same-day recorded keys synced by the device
+      const effectiveRecordedSet = new Set(recordedPeriodsSet)
+      if (schedule.recordedTodayDateKey === ist.dateKey && Array.isArray(schedule.recordedTodayKeys)) {
+        for (const rk of schedule.recordedTodayKeys) {
+          if (typeof rk === 'string' && rk.trim()) {
+            effectiveRecordedSet.add(rk.trim().toUpperCase())
+          }
+        }
+      }
+      const isClassPeriodRecorded = (cls) =>
+        effectiveRecordedSet.has(buildRecordedPeriodKey(cls?.className, cls?.periodIndex))
+
+      const pendingDayClasses = []
 
       for (const slot of schedule.slots) {
         const startMin = Number(slot?.startMinutes)
         if (!Number.isFinite(startMin)) continue
 
         const activeClasses = filterActiveClassesForToday(slot.classes, schedule.holidays)
-        if (activeClasses.length > 0) {
-          for (const c of activeClasses) {
-            activeDayClasses.push({ ...c, timeRange: slot.timeRange || '' })
+        const unrecordedClasses = activeClasses.filter((cls) => !isClassPeriodRecorded(cls))
+        if (unrecordedClasses.length > 0) {
+          for (const c of unrecordedClasses) {
+            pendingDayClasses.push({ ...c, timeRange: slot.timeRange || '' })
           }
         }
 
-        // 1) Exact Class Start Alarm
+        // 1) Exact Class Start Alarm — skip completely if attendance was already recorded by Usthad or Leader
         const diffStart = ist.minuteOfDay - startMin
         if (
           settings.classAlarmEnabled !== false &&
@@ -257,14 +273,14 @@ export default async function handler(req, res) {
               actorId: schedule.actorId,
               alarmKind: 'class-start',
               startMinutes: startMin,
-              activeClassCount: activeClasses.length,
+              activeClassCount: unrecordedClasses.length,
             })
 
-            if (activeClasses.length > 0) {
-              const primary = activeClasses[0]
+            if (unrecordedClasses.length > 0) {
+              const primary = unrecordedClasses[0]
               const classLabel =
-                activeClasses.length > 1
-                  ? activeClasses.map((c) => c.className).join(' & ')
+                unrecordedClasses.length > 1
+                  ? unrecordedClasses.map((c) => c.className).join(' & ')
                   : primary.className
               const notifId = `class_alarm_${schedule.actorId}_${ist.dateKey}_${startMin}`
               const href = `#usthad-attendance?class=${encodeURIComponent(primary.className)}&period=${primary.periodIndex}&action=mark&alarmPopup=1&alarmKind=class-start`
@@ -287,7 +303,7 @@ export default async function handler(req, res) {
           }
         }
 
-        // 2) +10 Min Attendance Reminder Alarm
+        // 2) +10 Min Attendance Reminder / Arabic Orbit Voice — skip if attendance was already recorded
         const diffTenMin = ist.minuteOfDay - (startMin + 10)
         if (
           settings.tenMinOrbitVoiceEnabled !== false &&
@@ -301,14 +317,14 @@ export default async function handler(req, res) {
               actorId: schedule.actorId,
               alarmKind: 'ten-min-reminder',
               startMinutes: startMin + 10,
-              activeClassCount: activeClasses.length,
+              activeClassCount: unrecordedClasses.length,
             })
 
-            if (activeClasses.length > 0) {
-              const primary = activeClasses[0]
+            if (unrecordedClasses.length > 0) {
+              const primary = unrecordedClasses[0]
               const classLabel =
-                activeClasses.length > 1
-                  ? activeClasses.map((c) => c.className).join(' & ')
+                unrecordedClasses.length > 1
+                  ? unrecordedClasses.map((c) => c.className).join(' & ')
                   : primary.className
               const notifId = `tenmin_alarm_${schedule.actorId}_${ist.dateKey}_${startMin}`
               const href = `#usthad-attendance?class=${encodeURIComponent(primary.className)}&period=${primary.periodIndex}&action=mark&alarmPopup=1&alarmKind=ten-min-reminder`
@@ -332,13 +348,13 @@ export default async function handler(req, res) {
         }
       }
 
-      // 3) 5:00 PM Daily Arabic Attendance Check (هل أخذت الدرس اليوم؟ — نعم / لا) with 30s Alarm
+      // 3) 5:00 PM Daily Arabic Attendance Check — ONLY trigger if at least one scheduled period today was missed
       const diffFivePm = ist.minuteOfDay - 17 * 60
       if (
         settings.fivePmArabicCheckEnabled !== false &&
         diffFivePm >= 0 &&
         diffFivePm <= 45 &&
-        activeDayClasses.length > 0
+        pendingDayClasses.length > 0
       ) {
         const dedupFivePmKey = `${ist.dateKey}__${schedule.actorId}__fivepm`
         if (!firedSet.has(dedupFivePmKey)) {
@@ -347,11 +363,11 @@ export default async function handler(req, res) {
             actorId: schedule.actorId,
             alarmKind: 'five-pm-arabic',
             startMinutes: 17 * 60,
-            activeClassCount: activeDayClasses.length,
+            activeClassCount: pendingDayClasses.length,
           })
 
-          const primary = activeDayClasses[0]
-          const classLabel = Array.from(new Set(activeDayClasses.map((c) => c.className))).join(' · ')
+          const primary = pendingDayClasses[0]
+          const classLabel = Array.from(new Set(pendingDayClasses.map((c) => c.className))).join(' · ')
           const notifId = `fivepm_alarm_${schedule.actorId}_${ist.dateKey}`
           const hrefYes = `#usthad-attendance?class=${encodeURIComponent(primary.className)}&period=${primary.periodIndex}&action=mark&alarmPopup=1&alarmKind=five-pm-arabic`
           const hrefNo = `#usthad-attendance?class=${encodeURIComponent(primary.className)}&period=${primary.periodIndex}&action=not_held&alarmPopup=1&alarmKind=five-pm-arabic`
