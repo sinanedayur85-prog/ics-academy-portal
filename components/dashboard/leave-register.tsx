@@ -38,13 +38,18 @@ import {
   ABSENT_REASONS,
   ATTENDANCE_LEAVE_REASONS,
   LEAVE_RECORDS_UPDATED_EVENT,
+  OFFICIAL_CLASS_USTHADS,
   OFFICIAL_LAUNCH_TIMESTAMP_MS,
   ensureCleanLaunchStorage,
   ensureStudentLeavesRtdbSync,
   getActiveAcademyClosure,
   getAvailableYears,
+  getCanonicalUsthadId,
   getEffectiveStudentAttendance,
   getLeaveReturnCooldownStatus,
+  getStudentLeaveExecutiveRecipientIds,
+  getStudentLeavePrincipalOnlyRecipientIds,
+  hasInstitutionWideLeaveAuthority,
   isClassOnOfficialHolidayNowOrDate,
   isLeaveDateTimeInFuture,
   leaveReasons,
@@ -380,18 +385,42 @@ export function LeaveRegister({
       return updated
     })
 
+    const grantedByName = permission?.grantedByName?.trim() || ''
+    const grantedById = permission?.grantedById?.trim() || ''
+    const grantedByUsthad = grantedById
+      ? OFFICIAL_CLASS_USTHADS.find(
+          (u) => getCanonicalUsthadId(u.id) === getCanonicalUsthadId(grantedById),
+        )
+      : undefined
+    const grantedByIsExec =
+      permission?.grantedByRole === 'principal' ||
+      hasInstitutionWideLeaveAuthority(grantedByUsthad)
+    const isClassUsthadApprovedLeave =
+      entry.recordType === 'application' && Boolean(grantedById) && !grantedByIsExec
+    const grantedSuffix = grantedByName
+      ? entry.recordType === 'return'
+        ? ` — Approved by ${grantedByName}`
+        : ` — Leave granted by ${grantedByName}`
+      : ''
+
     publishCampusNotification({
       type: 'leave',
+      category: isClassUsthadApprovedLeave
+        ? 'student-leave-principal-only'
+        : 'student-leave-exec-only',
+      targetRecipientIds: isClassUsthadApprovedLeave
+        ? getStudentLeavePrincipalOnlyRecipientIds()
+        : getStudentLeaveExecutiveRecipientIds(),
+      targetStaffOnly: true,
       title:
         entry.recordType === 'return'
-          ? `Campus Return Registered • ${student.name}`
-          : `Leave Application Registered • ${student.name}`,
+          ? `Campus Return • ${student.name}`
+          : `Student Leave • ${student.name}`,
       message:
         entry.recordType === 'return'
-          ? `${student.name} (${student.className}) registered return on ${entry.dateString} at ${entry.timeString}.`
-          : `${student.name} (${student.className}) registered leave (${entry.reason}) on ${entry.dateString} at ${entry.timeString}.`,
-      targetStudentId: student.id,
-      targetClass: student.className,
+          ? `${student.name} (${student.className}) registered return on ${entry.dateString} at ${entry.timeString}${grantedSuffix}.`
+          : `${student.name} (${student.className}) registered leave (${entry.reason}) on ${entry.dateString} at ${entry.timeString}${grantedSuffix}.`,
+      actorId: student.id,
       actorName: student.name,
       href: '#leave',
     })

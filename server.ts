@@ -2782,6 +2782,19 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
       }
       return false
     }
+    if (notif.category === 'student-leave-principal-only') {
+      if (isPrincipal) return true
+      if (Array.isArray(notif.targetRecipientIds) && notif.targetRecipientIds.length > 0) {
+        return notif.targetRecipientIds.includes(myActorId)
+      }
+      return false
+    }
+    if (notif.category === 'student-leave-exec-only') {
+      if (Array.isArray(notif.targetRecipientIds) && notif.targetRecipientIds.length > 0) {
+        return notif.targetRecipientIds.includes(myActorId)
+      }
+      return isPrincipal
+    }
     if (Array.isArray(notif.targetRecipientIds) && notif.targetRecipientIds.length > 0) {
       return notif.targetRecipientIds.includes(myActorId)
     }
@@ -3146,12 +3159,17 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
     if (
       notif.targetPrincipalAndManagerOnly ||
       notif.category === 'usthad-leave-private' ||
+      notif.category === 'student-leave-principal-only' ||
+      notif.category === 'student-leave-exec-only' ||
       (Array.isArray(notif.targetRecipientIds) && notif.targetRecipientIds.length > 0)
     ) {
       const rawIds =
         Array.isArray(notif.targetRecipientIds) && notif.targetRecipientIds.length > 0
           ? notif.targetRecipientIds
-          : ['principal-01', 'usthad-07', 'manager-naeem-saqafi']
+          : notif.category === 'student-leave-principal-only' ||
+              notif.category === 'student-leave-exec-only'
+            ? ['principal-01', 'usthad-07']
+            : ['principal-01', 'usthad-07', 'manager-naeem-saqafi']
       const uniqueTopics = Array.from(
         new Set(
           rawIds

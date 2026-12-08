@@ -103,6 +103,8 @@ import {
   getLeaveReturnCooldownStatus,
   getLocalTodayIsoDate,
   getNoticeTargetClasses,
+  getStudentLeaveExecutiveRecipientIds,
+  getStudentLeavePrincipalOnlyRecipientIds,
   getUsthadActiveLeaveForDate,
   getUsthadEffectivePeriodsForDate,
   getUsthadLeaveAuthorizedClasses,
@@ -1484,9 +1486,7 @@ export function UsthadDashboard() {
       timeString,
       reason:
         recordType === 'return'
-          ? isAssignedClassUsthadForActiveClass
-            ? 'Campus Return (Verified by Class Usthad)'
-            : `Campus Return (Verified by ${liveBaseUsthad.shortName})`
+          ? `Campus Return (Verified by ${liveBaseUsthad.name})`
           : reasonText,
       details: detailsText,
       status: 'recorded',
@@ -1499,19 +1499,30 @@ export function UsthadDashboard() {
     saveStudentLeaveEntriesToStorage(targetStudent.id, updated)
     refreshClassLeaves()
 
+    const actorCanonicalId = getCanonicalUsthadId(liveBaseUsthad.id)
+    const isExecUsthad = hasInstitutionWideLeaveAuthority(liveBaseUsthad)
+    const isClassUsthadGrantingLeave = !isExecUsthad && recordType === 'application'
+    const recipientIds = isClassUsthadGrantingLeave
+      ? getStudentLeavePrincipalOnlyRecipientIds(actorCanonicalId)
+      : getStudentLeaveExecutiveRecipientIds(actorCanonicalId)
+
     publishCampusNotification({
       type: 'leave',
+      category: isClassUsthadGrantingLeave
+        ? 'student-leave-principal-only'
+        : 'student-leave-exec-only',
+      targetRecipientIds: recipientIds,
+      targetStaffOnly: true,
       title:
         recordType === 'return'
-          ? `Campus Return Verified • ${targetStudent.name}`
-          : `Leave Recorded • ${targetStudent.name}`,
+          ? `Campus Return • ${targetStudent.name}`
+          : `Student Leave • ${targetStudent.name}`,
       message:
         recordType === 'return'
-          ? `${targetStudent.name} (${targetStudent.className}) returned to campus on ${dateString} at ${timeString}.`
-          : `${targetStudent.name} (${targetStudent.className}) leave recorded: ${reasonText} (${dateString} at ${timeString}).`,
-      targetStudentId: targetStudent.id,
-      targetClass: targetStudent.className,
-      actorName: usthad.name,
+          ? `${targetStudent.name} (${targetStudent.className}) returned to campus on ${dateString} at ${timeString} — Returned by ${liveBaseUsthad.name}.`
+          : `${targetStudent.name} (${targetStudent.className}) leave (${reasonText}) on ${dateString} at ${timeString} — Leave granted by ${liveBaseUsthad.name}.`,
+      actorId: actorCanonicalId,
+      actorName: liveBaseUsthad.name,
       href: '#leave',
     })
 

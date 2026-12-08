@@ -131,6 +131,7 @@ import {
   getLocalTodayIsoDate,
   getNextSuggestedAdmissionNo,
   getNoticeTargetClasses,
+  getStudentLeaveExecutiveRecipientIds,
   getUsthadActiveLeaveForDate,
   isClassOnOfficialHolidayNowOrDate,
   isLeaveDateTimeInFuture,
@@ -1484,8 +1485,8 @@ export function PrincipalDashboard() {
       timeString,
       reason:
         recordType === 'return'
-          ? 'Campus Return (Verified by Principal)'
-          : `${reasonText} (Approved by Principal)`,
+          ? `Campus Return (Verified by Principal ${principal.name})`
+          : `${reasonText} (Approved by Principal ${principal.name})`,
       details: detailsText,
       status: 'recorded',
       createdAtMs: Date.now(),
@@ -1499,16 +1500,18 @@ export function PrincipalDashboard() {
 
     publishCampusNotification({
       type: 'leave',
+      category: 'student-leave-exec-only',
+      targetRecipientIds: getStudentLeaveExecutiveRecipientIds(principal.id),
+      targetStaffOnly: true,
       title:
         recordType === 'return'
-          ? `Campus Return Verified • ${targetStudent.name}`
-          : `Leave Approved by Principal • ${targetStudent.name}`,
+          ? `Campus Return • ${targetStudent.name}`
+          : `Student Leave • ${targetStudent.name}`,
       message:
         recordType === 'return'
-          ? `${targetStudent.name} (${targetStudent.className}) returned to campus on ${dateString} at ${timeString}.`
-          : `${targetStudent.name} (${targetStudent.className}) leave recorded by Principal: ${reasonText} (${dateString} at ${timeString}).`,
-      targetStudentId: targetStudent.id,
-      targetClass: targetStudent.className,
+          ? `${targetStudent.name} (${targetStudent.className}) returned to campus on ${dateString} at ${timeString} — Returned by Principal ${principal.name}.`
+          : `${targetStudent.name} (${targetStudent.className}) leave (${reasonText}) on ${dateString} at ${timeString} — Leave granted by Principal ${principal.name}.`,
+      actorId: principal.id,
       actorName: principal.name,
       href: '#leave',
     })

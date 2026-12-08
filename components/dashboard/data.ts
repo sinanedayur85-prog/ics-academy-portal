@@ -3607,8 +3607,30 @@ export function isNotificationVisibleForDeviceOwner(notif: CampusNotification): 
   const normTargetClass = normalizeClassName(notif.targetClass)
   const normTargetClasses = (notif.targetClasses ?? []).map((c) => normalizeClassName(c))
 
-  // 1. Self-Exclusion
-  if (notif.actorId && myActorId && notif.actorId === myActorId) {
+  // 1. Self-Exclusion (also matches Principal acting via principal-01 vs canonical Principal Usthad ID)
+  const canonicalPrincipalUsthadId = getCanonicalUsthadId(ACADEMY_PRINCIPAL.usthadId || 'usthad-07')
+  const canonicalActorId =
+    notif.actorId && notif.actorId.startsWith('usthad-')
+      ? getCanonicalUsthadId(notif.actorId)
+      : notif.actorId || ''
+  const canonicalMyActorId = myActorId.startsWith('usthad-')
+    ? getCanonicalUsthadId(myActorId)
+    : myActorId
+  const actorIsPrincipal =
+    canonicalActorId === ACADEMY_PRINCIPAL.id ||
+    canonicalActorId === 'principal-01' ||
+    (Boolean(canonicalPrincipalUsthadId) && canonicalActorId === canonicalPrincipalUsthadId)
+  const ownerIsPrincipal =
+    owner.isPrincipal ||
+    owner.role === 'principal' ||
+    myActorId === ACADEMY_PRINCIPAL.id ||
+    myActorId === 'principal-01' ||
+    (Boolean(canonicalPrincipalUsthadId) && canonicalMyActorId === canonicalPrincipalUsthadId)
+
+  if (
+    (notif.actorId && myActorId && (notif.actorId === myActorId || canonicalActorId === canonicalMyActorId)) ||
+    (actorIsPrincipal && ownerIsPrincipal)
+  ) {
     return false
   }
   if (
@@ -3622,11 +3644,10 @@ export function isNotificationVisibleForDeviceOwner(notif: CampusNotification): 
 
   // 2. Direct Recipient
   if (notif.targetRecipientId) {
-    const canonicalMe = myActorId.startsWith('usthad-') ? getCanonicalUsthadId(myActorId) : myActorId
     const canonicalTarget = notif.targetRecipientId.startsWith('usthad-')
       ? getCanonicalUsthadId(notif.targetRecipientId)
       : notif.targetRecipientId
-    return notif.targetRecipientId === myActorId || canonicalTarget === canonicalMe
+    return notif.targetRecipientId === myActorId || canonicalTarget === canonicalMyActorId
   }
 
   // 2b. Private Usthad Leave Alerts: Strictly Principal & Institution Manager ONLY
@@ -3635,19 +3656,29 @@ export function isNotificationVisibleForDeviceOwner(notif: CampusNotification): 
       owner.role === 'institution' ||
       myActorId === ACADEMY_MANAGER.id ||
       String(myActorId).startsWith('manager-')
-    const isPrincipalOwner =
-      owner.isPrincipal ||
-      owner.role === 'principal' ||
-      myActorId === ACADEMY_PRINCIPAL.id ||
-      getCanonicalUsthadId(myActorId) === getCanonicalUsthadId(ACADEMY_PRINCIPAL.usthadId)
-    return isPrincipalOwner || isManagerOwner
+    return ownerIsPrincipal || isManagerOwner
+  }
+
+  // 2c. Student Leave granted by Class Usthad: Strictly Principal ONLY
+  if (notif.category === 'student-leave-principal-only') {
+    return ownerIsPrincipal
+  }
+
+  // 2d. Student Leave / Return (Executive Leadership Alert): Strictly Principal, Swadr & Staff Secretary ONLY
+  if (notif.category === 'student-leave-exec-only') {
+    if (ownerIsPrincipal) return true
+    const swadrId = getActiveSwadrUsthadId()
+    const secretaryId = getActiveStaffSecretaryUsthadId()
+    return Boolean(
+      (swadrId && canonicalMyActorId === swadrId) ||
+        (secretaryId && canonicalMyActorId === secretaryId),
+    )
   }
 
   if (Array.isArray(notif.targetRecipientIds) && notif.targetRecipientIds.length > 0) {
-    const canonicalMe = myActorId.startsWith('usthad-') ? getCanonicalUsthadId(myActorId) : myActorId
     return notif.targetRecipientIds.some((rid) => {
       const canonicalTarget = rid.startsWith('usthad-') ? getCanonicalUsthadId(rid) : rid
-      return rid === myActorId || canonicalTarget === canonicalMe
+      return rid === myActorId || canonicalTarget === canonicalMyActorId
     })
   }
 
@@ -3960,7 +3991,29 @@ export function isNotificationVisibleForStudent(
   const normTargetClasses = (notif.targetClasses ?? []).map((c) => normalizeClassName(c))
 
   // 1. Self-Exclusion: Never notify the person who sent/created this notification
-  if (notif.actorId && myActorId && notif.actorId === myActorId) {
+  const canonicalPrincipalUsthadId = getCanonicalUsthadId(ACADEMY_PRINCIPAL.usthadId || 'usthad-07')
+  const canonicalActorId =
+    notif.actorId && notif.actorId.startsWith('usthad-')
+      ? getCanonicalUsthadId(notif.actorId)
+      : notif.actorId || ''
+  const canonicalMyActorId =
+    myActorId && myActorId.startsWith('usthad-') ? getCanonicalUsthadId(myActorId) : myActorId || ''
+  const actorIsPrincipal =
+    canonicalActorId === ACADEMY_PRINCIPAL.id ||
+    canonicalActorId === 'principal-01' ||
+    (Boolean(canonicalPrincipalUsthadId) && canonicalActorId === canonicalPrincipalUsthadId)
+  const viewerIsPrincipal =
+    !studentId &&
+    (session.isPrincipal ||
+      session.role === 'principal' ||
+      myActorId === ACADEMY_PRINCIPAL.id ||
+      myActorId === 'principal-01' ||
+      (Boolean(canonicalPrincipalUsthadId) && canonicalMyActorId === canonicalPrincipalUsthadId))
+
+  if (
+    (notif.actorId && myActorId && (notif.actorId === myActorId || canonicalActorId === canonicalMyActorId)) ||
+    (actorIsPrincipal && viewerIsPrincipal)
+  ) {
     return false
   }
   if (
@@ -3984,20 +4037,31 @@ export function isNotificationVisibleForStudent(
       session.role === 'institution' ||
       myActorId === ACADEMY_MANAGER.id ||
       String(myActorId || '').startsWith('manager-')
-    const isPrincipalViewer =
-      session.isPrincipal ||
-      session.role === 'principal' ||
-      myActorId === ACADEMY_PRINCIPAL.id ||
-      (myActorId ? getCanonicalUsthadId(myActorId) === getCanonicalUsthadId(ACADEMY_PRINCIPAL.usthadId) : false)
-    return isPrincipalViewer || isManagerViewer
+    return viewerIsPrincipal || isManagerViewer
+  }
+
+  // 2c. Student Leave granted by Class Usthad: Strictly Principal ONLY
+  if (notif.category === 'student-leave-principal-only') {
+    return viewerIsPrincipal
+  }
+
+  // 2d. Student Leave / Return (Executive Leadership Alert): Strictly Principal, Swadr & Staff Secretary ONLY
+  if (notif.category === 'student-leave-exec-only') {
+    if (studentId) return false
+    if (viewerIsPrincipal) return true
+    const swadrId = getActiveSwadrUsthadId()
+    const secretaryId = getActiveStaffSecretaryUsthadId()
+    return Boolean(
+      (swadrId && canonicalMyActorId === swadrId) ||
+        (secretaryId && canonicalMyActorId === secretaryId),
+    )
   }
 
   if (Array.isArray(notif.targetRecipientIds) && notif.targetRecipientIds.length > 0) {
     if (!myActorId) return false
-    const canonicalMe = myActorId.startsWith('usthad-') ? getCanonicalUsthadId(myActorId) : myActorId
     return notif.targetRecipientIds.some((rid) => {
       const canonicalTarget = rid.startsWith('usthad-') ? getCanonicalUsthadId(rid) : rid
-      return rid === myActorId || canonicalTarget === canonicalMe
+      return rid === myActorId || canonicalTarget === canonicalMyActorId
     })
   }
 
@@ -5561,6 +5625,60 @@ export function isUsthadStaffSecretary(
   return getCanonicalUsthadId(id) === ACTIVE_STAFF_SECRETARY_USTHAD_ID
 }
 
+/**
+ * Returns strict recipient IDs for Principal-only student leave alerts
+ * (e.g., when a regular Class Usthad grants student leave).
+ */
+export function getStudentLeavePrincipalOnlyRecipientIds(excludeActorId?: string): string[] {
+  const principalUsthadId = getCanonicalUsthadId(ACADEMY_PRINCIPAL.usthadId || 'usthad-07')
+  const rawIds = [ACADEMY_PRINCIPAL.id || 'principal-01', 'principal-01', principalUsthadId].filter(
+    Boolean,
+  )
+  const excludeCanon =
+    excludeActorId && excludeActorId.startsWith('usthad-')
+      ? getCanonicalUsthadId(excludeActorId)
+      : excludeActorId || ''
+  const excludeIsPrincipal =
+    excludeCanon === ACADEMY_PRINCIPAL.id ||
+    excludeCanon === 'principal-01' ||
+    (Boolean(principalUsthadId) && excludeCanon === principalUsthadId)
+
+  if (excludeIsPrincipal) return []
+  return Array.from(new Set(rawIds))
+}
+
+/**
+ * Returns strict recipient IDs for Principal, Swadr, and Staff Secretary ONLY
+ * (never Institution Manager, never other Class Usthads, never students).
+ */
+export function getStudentLeaveExecutiveRecipientIds(excludeActorId?: string): string[] {
+  const principalUsthadId = getCanonicalUsthadId(ACADEMY_PRINCIPAL.usthadId || 'usthad-07')
+  const swadrId = getActiveSwadrUsthadId()
+  const secretaryId = getActiveStaffSecretaryUsthadId()
+  const excludeCanon =
+    excludeActorId && excludeActorId.startsWith('usthad-')
+      ? getCanonicalUsthadId(excludeActorId)
+      : excludeActorId || ''
+  const excludeIsPrincipal =
+    excludeCanon === ACADEMY_PRINCIPAL.id ||
+    excludeCanon === 'principal-01' ||
+    (Boolean(principalUsthadId) && excludeCanon === principalUsthadId)
+
+  const list: string[] = []
+  if (!excludeIsPrincipal) {
+    if (ACADEMY_PRINCIPAL.id) list.push(ACADEMY_PRINCIPAL.id)
+    list.push('principal-01')
+    if (principalUsthadId) list.push(principalUsthadId)
+  }
+  if (swadrId && swadrId !== excludeCanon) {
+    list.push(swadrId)
+  }
+  if (secretaryId && secretaryId !== excludeCanon) {
+    list.push(secretaryId)
+  }
+  return Array.from(new Set(list.filter(Boolean)))
+}
+
 function mirrorGovernanceToRtdb(payload: {
   principalUsthadId: string
   swadrUsthadId: string
@@ -6939,6 +7057,16 @@ export function subscribeRealtimeCampusNotificationsAndDelivery(
                 typeof raw.targetStudentId === 'string' ? raw.targetStudentId : undefined,
               targetRecipientId:
                 typeof raw.targetRecipientId === 'string' ? raw.targetRecipientId : undefined,
+              targetRecipientIds:
+                itemCategory === 'student-leave-principal-only'
+                  ? getStudentLeavePrincipalOnlyRecipientIds(
+                      typeof raw.actorId === 'string' ? raw.actorId : undefined,
+                    )
+                  : itemCategory === 'student-leave-exec-only'
+                    ? getStudentLeaveExecutiveRecipientIds(
+                        typeof raw.actorId === 'string' ? raw.actorId : undefined,
+                      )
+                    : undefined,
               targetPrincipalAndManagerOnly:
                 itemCategory === 'usthad-leave-private' ? true : undefined,
               targetStaffOnly:

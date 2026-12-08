@@ -510,6 +510,19 @@ function matchesWebPushTarget(sub, filter) {
     }
     return false
   }
+  if (filter.category === 'student-leave-principal-only') {
+    if (isPrincipal) return true
+    if (Array.isArray(filter.targetRecipientIds) && filter.targetRecipientIds.length > 0) {
+      return filter.targetRecipientIds.some((rid) => doesActorIdMatch(sub.actorId, rid))
+    }
+    return false
+  }
+  if (filter.category === 'student-leave-exec-only') {
+    if (Array.isArray(filter.targetRecipientIds) && filter.targetRecipientIds.length > 0) {
+      return filter.targetRecipientIds.some((rid) => doesActorIdMatch(sub.actorId, rid))
+    }
+    return isPrincipal
+  }
   if (Array.isArray(filter.targetRecipientIds) && filter.targetRecipientIds.length > 0) {
     return filter.targetRecipientIds.some((rid) => doesActorIdMatch(sub.actorId, rid))
   }

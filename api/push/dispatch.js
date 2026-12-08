@@ -221,16 +221,22 @@ function buildFcmTargetsForNotification(notif) {
     return recipientTopic ? [{ topic: recipientTopic }] : []
   }
 
-  // 1b. Private multi-recipient targeting (e.g., Usthad Leave -> Principal & Manager ONLY)
+  // 1b. Private multi-recipient targeting (e.g., Usthad Leave -> Principal & Manager, Student Leave -> Principal / Leadership ONLY)
   if (
     notif.targetPrincipalAndManagerOnly ||
     notif.category === 'usthad-leave-private' ||
+    notif.category === 'student-leave-principal-only' ||
+    notif.category === 'student-leave-exec-only' ||
     (Array.isArray(notif.targetRecipientIds) && notif.targetRecipientIds.length > 0)
   ) {
     const rawIds =
       Array.isArray(notif.targetRecipientIds) && notif.targetRecipientIds.length > 0
         ? notif.targetRecipientIds
-        : ['principal-01', 'usthad-07', 'manager-naeem-saqafi']
+        : notif.category === 'student-leave-principal-only'
+          ? ['principal-01', 'usthad-07']
+          : notif.category === 'student-leave-exec-only'
+            ? ['principal-01', 'usthad-07']
+            : ['principal-01', 'usthad-07', 'manager-naeem-saqafi']
     const uniqueTopics = Array.from(
       new Set(
         rawIds
@@ -542,6 +548,7 @@ export default async function handler(req, res) {
       }
       webPushFilter = {
         type: safeType,
+        category: typeof n.category === 'string' ? n.category.trim() : '',
         senderId: payload.senderId,
         targetRecipientId: typeof n.targetRecipientId === 'string' ? n.targetRecipientId.trim() : '',
         targetRecipientIds: Array.isArray(n.targetRecipientIds)
