@@ -1137,11 +1137,13 @@ jobs:
                   public void openNotificationSettings() {
                       runOnUiThread(() -> {
                           try {
-                              Intent intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
-                              intent.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
-                              intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                              startActivity(intent);
-                              return;
+                              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                  Intent intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                                  intent.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+                                  intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                  startActivity(intent);
+                                  return;
+                              }
                           } catch (Exception ignored) {
                           }
                           openAppInfoSettings();
@@ -3812,11 +3814,13 @@ jobs:
                               try {
                                   arabicTts.setLanguage(new Locale("ar"));
                                   arabicTts.setSpeechRate(0.95f);
-                                  AudioAttributes ttsAttrs = new AudioAttributes.Builder()
-                                      .setUsage(AudioAttributes.USAGE_ALARM)
-                                      .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                                      .build();
-                                  arabicTts.setAudioAttributes(ttsAttrs);
+                                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                                      AudioAttributes ttsAttrs = new AudioAttributes.Builder()
+                                          .setUsage(AudioAttributes.USAGE_ALARM)
+                                          .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                          .build();
+                                      arabicTts.setAudioAttributes(ttsAttrs);
+                                  }
                                   handler.postDelayed(() -> {
                                       if (servicePlaying && arabicTts != null) {
                                           try {
@@ -6518,19 +6522,42 @@ jobs:
           printf "\n84831b9409646a918e30573bab4c9c91346d8abd\n" > "${SDK_DIR}/licenses/android-sdk-preview-license"
           yes | "${SDK_DIR}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
           chmod +x gradlew
+          export GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx2560m -Djava.net.preferIPv4Stack=true"
+          set -o pipefail
           for attempt in 1 2 3; do
             echo "Building Debug APK (attempt ${attempt}/3)..."
-            if ./gradlew assembleDebug --no-daemon \
+            EXTRA_ARGS=""
+            if [ "${attempt}" -gt 1 ]; then
+              EXTRA_ARGS="--refresh-dependencies"
+            fi
+            if ./gradlew assembleDebug --no-daemon --stacktrace --max-workers=2 ${EXTRA_ARGS} \
+              -Djava.net.preferIPv4Stack=true \
               -Dorg.gradle.internal.http.connectionTimeout=120000 \
-              -Dorg.gradle.internal.http.socketTimeout=120000; then
+              -Dorg.gradle.internal.http.socketTimeout=120000 2>&1 | tee /tmp/gradle-build.log; then
               echo "APK build succeeded on attempt ${attempt}"
               break
             fi
-            if [ "${attempt}" -eq 3 ]; then
-              echo "APK build failed after 3 attempts"
+            if grep -qE "Compilation failed|error: |Manifest merger failed" /tmp/gradle-build.log; then
+              echo "Deterministic Java/Manifest compile failure detected; skipping retries."
+              {
+                echo "### ❌ Android APK Build Failed (Compile/Manifest Error)"
+                echo '```'
+                grep -E "error:|FAILURE:|Manifest merger failed|What went wrong:" -A 3 /tmp/gradle-build.log | tail -n 60
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY" || true
               exit 1
             fi
-            sleep 5
+            if [ "${attempt}" -eq 3 ]; then
+              echo "APK build failed after 3 attempts"
+              {
+                echo "### ❌ Android APK Build Failed After 3 Attempts"
+                echo '```'
+                tail -n 60 /tmp/gradle-build.log
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY" || true
+              exit 1
+            fi
+            sleep 8
           done
 
       - name: Verify Firebase FCM Config Bundled & Rename APK
