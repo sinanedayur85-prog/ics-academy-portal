@@ -433,7 +433,7 @@ jobs:
             if (!manifest.includes('POST_NOTIFICATIONS')) {
               manifest = manifest.replace(
                 '<uses-permission android:name="android.permission.INTERNET" />',
-                '<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />\n    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />\n    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />\n    <uses-permission android:name="android.permission.WAKE_LOCK" />\n    <uses-permission android:name="android.permission.VIBRATE" />\n    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />\n    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />\n    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />'
+                '<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />\n    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />\n    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />\n    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />\n    <uses-permission android:name="android.permission.WAKE_LOCK" />\n    <uses-permission android:name="android.permission.VIBRATE" />\n    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />\n    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />\n    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />'
               );
             } else {
               if (!manifest.includes('USE_FULL_SCREEN_INTENT')) {
@@ -448,6 +448,12 @@ jobs:
                   '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />\n    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />'
                 );
               }
+              if (!manifest.includes('FOREGROUND_SERVICE_MEDIA_PLAYBACK')) {
+                manifest = manifest.replace(
+                  '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />',
+                  '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />\n    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />'
+                );
+              }
               if (!manifest.includes('RECEIVE_BOOT_COMPLETED')) {
                 manifest = manifest.replace(
                   '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />',
@@ -458,7 +464,7 @@ jobs:
             if (!manifest.includes('CampusBackgroundNotificationService')) {
               manifest = manifest.replace(
                 '</application>',
-                '    <activity\n            android:name=".IncomingCallActivity"\n            android:exported="false"\n            android:launchMode="singleTop"\n            android:excludeFromRecents="true"\n            android:showWhenLocked="true"\n            android:turnScreenOn="true"\n            android:screenOrientation="portrait"\n            android:theme="@style/AppTheme.NoActionBar" />\n        <receiver\n            android:name=".CampusCallActionReceiver"\n            android:exported="false" />\n        <activity\n            android:name=".ClassAlarmActivity"\n            android:exported="false"\n            android:launchMode="singleTop"\n            android:excludeFromRecents="true"\n            android:showWhenLocked="true"\n            android:turnScreenOn="true"\n            android:screenOrientation="portrait"\n            android:theme="@style/AppTheme.NoActionBar" />\n        <receiver\n            android:name=".CampusAlarmActionReceiver"\n            android:exported="false" />\n        <receiver\n            android:name=".ClassAlarmReceiver"\n            android:exported="false" />\n        <service\n            android:name=".CampusFirebaseMessagingService"\n            android:exported="false">\n            <intent-filter>\n                <action android:name="com.google.firebase.MESSAGING_EVENT" />\n            </intent-filter>\n        </service>\n        <meta-data\n            android:name="com.google.firebase.messaging.default_notification_channel_id"\n            android:value="ics_academy_updates" />\n        <meta-data\n            android:name="com.google.firebase.messaging.default_notification_icon"\n            android:resource="@drawable/ic_stat_ics" />\n        <meta-data\n            android:name="com.google.firebase.messaging.default_notification_color"\n            android:resource="@color/ics_notification_accent" />\n        <service\n            android:name=".CampusBackgroundNotificationService"\n            android:permission="android.permission.BIND_JOB_SERVICE"\n            android:exported="false" />\n        <receiver\n            android:name=".CampusBootReceiver"\n            android:exported="true">\n            <intent-filter>\n                <action android:name="android.intent.action.BOOT_COMPLETED" />\n                <action android:name="android.intent.action.TIME_SET" />\n                <action android:name="android.intent.action.TIMEZONE_CHANGED" />\n                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />\n            </intent-filter>\n        </receiver>\n    </application>'
+                '    <activity\n            android:name=".IncomingCallActivity"\n            android:exported="false"\n            android:launchMode="singleTop"\n            android:excludeFromRecents="true"\n            android:showWhenLocked="true"\n            android:turnScreenOn="true"\n            android:screenOrientation="portrait"\n            android:theme="@style/AppTheme.NoActionBar" />\n        <receiver\n            android:name=".CampusCallActionReceiver"\n            android:exported="false" />\n        <activity\n            android:name=".ClassAlarmActivity"\n            android:exported="false"\n            android:launchMode="singleTop"\n            android:excludeFromRecents="true"\n            android:showWhenLocked="true"\n            android:turnScreenOn="true"\n            android:screenOrientation="portrait"\n            android:theme="@style/AppTheme.NoActionBar" />\n        <service\n            android:name=".ClassAlarmService"\n            android:exported="false"\n            android:foregroundServiceType="mediaPlayback" />\n        <receiver\n            android:name=".CampusAlarmActionReceiver"\n            android:exported="false" />\n        <receiver\n            android:name=".ClassAlarmReceiver"\n            android:exported="false" />\n        <service\n            android:name=".CampusFirebaseMessagingService"\n            android:exported="false">\n            <intent-filter>\n                <action android:name="com.google.firebase.MESSAGING_EVENT" />\n            </intent-filter>\n        </service>\n        <meta-data\n            android:name="com.google.firebase.messaging.default_notification_channel_id"\n            android:value="ics_academy_updates" />\n        <meta-data\n            android:name="com.google.firebase.messaging.default_notification_icon"\n            android:resource="@drawable/ic_stat_ics" />\n        <meta-data\n            android:name="com.google.firebase.messaging.default_notification_color"\n            android:resource="@color/ics_notification_accent" />\n        <service\n            android:name=".CampusBackgroundNotificationService"\n            android:permission="android.permission.BIND_JOB_SERVICE"\n            android:exported="false" />\n        <receiver\n            android:name=".CampusBootReceiver"\n            android:exported="true">\n            <intent-filter>\n                <action android:name="android.intent.action.BOOT_COMPLETED" />\n                <action android:name="android.intent.action.TIME_SET" />\n                <action android:name="android.intent.action.TIMEZONE_CHANGED" />\n                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />\n            </intent-filter>\n        </receiver>\n    </application>'
               );
             }
             fs.writeFileSync(manifestPath, manifest, 'utf8');
@@ -472,6 +478,7 @@ jobs:
           const mainActivityJava = `package com.icsacademy.manhappatta;
 
           import android.Manifest;
+          import android.app.AlarmManager;
           import android.app.NotificationChannel;
           import android.app.NotificationManager;
           import android.app.PendingIntent;
@@ -489,6 +496,7 @@ jobs:
           import android.os.CancellationSignal;
           import android.os.Environment;
           import android.os.ParcelFileDescriptor;
+          import android.os.PowerManager;
           import android.print.PageRange;
           import android.print.PrintAttributes;
           import android.print.PrintDocumentAdapter;
@@ -508,6 +516,7 @@ jobs:
 
           import androidx.core.app.ActivityCompat;
           import androidx.core.app.NotificationCompat;
+          import androidx.core.app.NotificationManagerCompat;
           import androidx.core.app.Person;
           import androidx.core.content.ContextCompat;
           import androidx.core.content.FileProvider;
@@ -707,9 +716,7 @@ jobs:
                               if (nm != null) {
                                   nm.cancel(alarmNotifyId);
                               }
-                              Intent alarmCancel = new Intent(ClassAlarmActivity.ACTION_ALARM_DISMISSED);
-                              alarmCancel.setPackage(getPackageName());
-                              sendBroadcast(alarmCancel);
+                              ClassAlarmService.stopAlarm(this, true);
                           } catch (Exception ignored) {
                           }
                       }
@@ -1052,10 +1059,120 @@ jobs:
                   @JavascriptInterface
                   public void stopActiveAlarm() {
                       try {
-                          Intent dismissBroadcast = new Intent(ClassAlarmActivity.ACTION_ALARM_DISMISSED);
-                          dismissBroadcast.setPackage(getPackageName());
-                          sendBroadcast(dismissBroadcast);
+                          ClassAlarmService.stopAlarm(MainActivity.this, true);
                       } catch (Exception ignored) {
+                      }
+                  }
+
+                  @JavascriptInterface
+                  public String getAlarmPermissionStatus() {
+                      JSONObject obj = new JSONObject();
+                      try {
+                          boolean notifEnabled = NotificationManagerCompat.from(MainActivity.this).areNotificationsEnabled();
+                          boolean exactAlarmAllowed = true;
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                              AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+                              exactAlarmAllowed = am == null || am.canScheduleExactAlarms();
+                          }
+                          boolean fullScreenAllowed = canUseFullScreenIntent();
+                          boolean batteryIgnored = true;
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                              PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                              batteryIgnored = pm == null || pm.isIgnoringBatteryOptimizations(getPackageName());
+                          }
+                          obj.put("notificationsEnabled", notifEnabled);
+                          obj.put("exactAlarmAllowed", exactAlarmAllowed);
+                          obj.put("fullScreenIntentAllowed", fullScreenAllowed);
+                          obj.put("batteryOptimizationIgnored", batteryIgnored);
+                          obj.put("androidSdk", Build.VERSION.SDK_INT);
+                      } catch (Exception ignored) {
+                      }
+                      return obj.toString();
+                  }
+
+                  @JavascriptInterface
+                  public void openExactAlarmSettings() {
+                      runOnUiThread(() -> {
+                          try {
+                              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                  Intent intent = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM);
+                                  intent.setData(Uri.parse("package:" + getPackageName()));
+                                  intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                  startActivity(intent);
+                                  return;
+                              }
+                          } catch (Exception ignored) {
+                          }
+                          openAppInfoSettings();
+                      });
+                  }
+
+                  @JavascriptInterface
+                  public void requestIgnoreBatteryOptimizations() {
+                      runOnUiThread(() -> {
+                          try {
+                              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                  Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                                  intent.setData(Uri.parse("package:" + getPackageName()));
+                                  intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                  startActivity(intent);
+                                  return;
+                              }
+                          } catch (Exception ignored) {
+                          }
+                          try {
+                              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                  Intent fallback = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+                                  fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                  startActivity(fallback);
+                                  return;
+                              }
+                          } catch (Exception ignored) {
+                          }
+                          openAppInfoSettings();
+                      });
+                  }
+
+                  @JavascriptInterface
+                  public void openNotificationSettings() {
+                      runOnUiThread(() -> {
+                          try {
+                              Intent intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                              intent.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+                              intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                              startActivity(intent);
+                              return;
+                          } catch (Exception ignored) {
+                          }
+                          openAppInfoSettings();
+                      });
+                  }
+
+                  @JavascriptInterface
+                  public void openAppInfoSettings() {
+                      runOnUiThread(() -> {
+                          try {
+                              Intent fallback = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                              fallback.setData(Uri.parse("package:" + getPackageName()));
+                              fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                              startActivity(fallback);
+                          } catch (Exception ignored) {
+                          }
+                      });
+                  }
+
+                  @JavascriptInterface
+                  public boolean scheduleClosedAppTestAlarm(final int delaySeconds, final String ringtone, final boolean soundEnabled, final boolean vibrationEnabled) {
+                      try {
+                          return ClassAlarmScheduler.scheduleClosedAppTestAlarm(
+                              MainActivity.this,
+                              delaySeconds,
+                              ringtone,
+                              soundEnabled,
+                              vibrationEnabled
+                          );
+                      } catch (Exception ignored) {
+                          return false;
                       }
                   }
 
@@ -1130,13 +1247,7 @@ jobs:
                                   startActivity(intent);
                               }
                           } catch (Exception ignored) {
-                              try {
-                                  Intent fallback = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
-                                  fallback.setData(Uri.parse("package:" + getPackageName()));
-                                  fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                                  startActivity(fallback);
-                              } catch (Exception ignored2) {
-                              }
+                              openAppInfoSettings();
                           }
                       });
                   }
@@ -2496,6 +2607,7 @@ jobs:
               public static final String EXTRA_VIBRATION_ENABLED = "ics_alarm_vibration_enabled";
               public static final String EXTRA_RINGTONE = "ics_alarm_ringtone";
               public static final String EXTRA_IS_PREVIEW = "ics_alarm_is_preview";
+              public static final String EXTRA_IS_TEST = "ics_alarm_is_test";
               public static final String ACTION_ALARM_DISMISSED = "com.icsacademy.manhappatta.ACTION_ALARM_DISMISSED";
 
               private String alarmKind = "class-start";
@@ -2514,6 +2626,7 @@ jobs:
               private boolean vibrationEnabled = true;
               private String ringtoneStyle = "chime";
               private boolean isPreviewMode = false;
+              private boolean isTestMode = false;
 
               private Typeface fontSoraBold = Typeface.DEFAULT_BOLD;
               private Typeface fontSoraSemiBold = Typeface.DEFAULT_BOLD;
@@ -2620,8 +2733,8 @@ jobs:
                   initAppFonts();
                   readAlarmExtras(getIntent());
 
-                  // Final safety guard: never display or ring if user disabled this alarm type in settings (except manual preview)
-                  if (!isPreviewMode && !ClassAlarmScheduler.isAlarmKindEnabledInPrefs(this, alarmKind)) {
+                  // Final safety guard: never display or ring if user disabled this alarm type in settings (except manual preview or test)
+                  if (!isPreviewMode && !isTestMode && !ClassAlarmScheduler.isAlarmKindEnabledInPrefs(this, alarmKind)) {
                       cancelAlarmNotification();
                       finish();
                       return;
@@ -2650,7 +2763,7 @@ jobs:
                   super.onNewIntent(intent);
                   setIntent(intent);
                   readAlarmExtras(intent);
-                  if (!isPreviewMode && !ClassAlarmScheduler.isAlarmKindEnabledInPrefs(this, alarmKind)) {
+                  if (!isPreviewMode && !isTestMode && !ClassAlarmScheduler.isAlarmKindEnabledInPrefs(this, alarmKind)) {
                       stopRingAndVibrate();
                       cancelAlarmNotification();
                       finish();
@@ -2678,6 +2791,7 @@ jobs:
                   int nid = intent.getIntExtra(EXTRA_NOTIFY_ID, 65001);
 
                   isPreviewMode = intent.getBooleanExtra(EXTRA_IS_PREVIEW, false);
+                  isTestMode = intent.getBooleanExtra(EXTRA_IS_TEST, false);
                   alarmKind = (kind != null && !kind.trim().isEmpty()) ? kind.trim() : "class-start";
                   alarmTitle = (title != null && !title.trim().isEmpty()) ? title.trim() : "ICS Academy Class Alarm";
                   alarmBody = (body != null && !body.trim().isEmpty()) ? body.trim() : "Time for class attendance";
@@ -2697,7 +2811,7 @@ jobs:
 
                   boolean prefSound = ClassAlarmScheduler.isSoundEnabledInPrefs(this);
                   boolean prefVibrate = ClassAlarmScheduler.isVibrationEnabledInPrefs(this);
-                  if (isPreviewMode) {
+                  if (isPreviewMode || isTestMode) {
                       soundEnabled = intent.getBooleanExtra(EXTRA_SOUND_ENABLED, prefSound);
                       vibrationEnabled = intent.getBooleanExtra(EXTRA_VIBRATION_ENABLED, prefVibrate);
                   } else {
@@ -3217,7 +3331,7 @@ jobs:
                   finish();
               }
 
-              private short[] synthesizeAppChimePcm(String style, int sampleRate) {
+              public static short[] synthesizeAppChimePcm(String style, int sampleRate) {
                   // Matches the exact 1.75s ICS Academy chime cadence & notes from the web app
                   // (Academy Chime, Classic Bell, Gentle Pulse) so closed-app & in-app sound identical.
                   int totalSamples = (int) Math.round(sampleRate * 1.75);
@@ -3292,7 +3406,11 @@ jobs:
               }
 
               private void startAlarmSoundAndVibrate() {
-                  stopRingAndVibrate();
+                  stopLocalRingAndVibrateOnly();
+                  // If ClassAlarmService foreground service is already playing this alarm, do NOT play a second overlapping track!
+                  if (!isPreviewMode && ClassAlarmService.isPlayingForNotifyId(notifyId)) {
+                      return;
+                  }
                   if (soundEnabled) {
                       synchronized (ClassAlarmActivity.class) {
                           try {
@@ -3340,7 +3458,7 @@ jobs:
                   }
               }
 
-              private void stopRingAndVibrate() {
+              private void stopLocalRingAndVibrateOnly() {
                   synchronized (ClassAlarmActivity.class) {
                       try {
                           if (activeChimeTrack != null) {
@@ -3364,6 +3482,13 @@ jobs:
                           vibrator.cancel();
                       }
                   } catch (Exception ignored) {
+                  }
+              }
+
+              private void stopRingAndVibrate() {
+                  stopLocalRingAndVibrateOnly();
+                  if (!isPreviewMode) {
+                      ClassAlarmService.stopAlarm(this, false);
                   }
               }
 
@@ -3419,16 +3544,390 @@ jobs:
                   } catch (Exception ignored) {
                   }
 
-                  try {
-                      Intent dismissBroadcast = new Intent(ClassAlarmActivity.ACTION_ALARM_DISMISSED);
-                      dismissBroadcast.setPackage(context.getPackageName());
-                      context.sendBroadcast(dismissBroadcast);
-                  } catch (Exception ignored) {
-                  }
+                  ClassAlarmService.stopAlarm(context, true);
               }
           }
           `;
           fs.writeFileSync(alarmActionReceiverPath, alarmActionReceiverJava, 'utf8');
+
+          const classAlarmServicePath = path.join(mainActivityDir, 'ClassAlarmService.java');
+          const classAlarmServiceJava = `package com.icsacademy.manhappatta;
+
+          import android.app.Notification;
+          import android.app.NotificationManager;
+          import android.app.Service;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.pm.ServiceInfo;
+          import android.media.AudioAttributes;
+          import android.media.AudioFormat;
+          import android.media.AudioManager;
+          import android.media.AudioTrack;
+          import android.os.Build;
+          import android.os.Handler;
+          import android.os.IBinder;
+          import android.os.Looper;
+          import android.os.PowerManager;
+          import android.os.VibrationEffect;
+          import android.os.Vibrator;
+          import android.speech.tts.TextToSpeech;
+
+          import java.util.Locale;
+
+          public class ClassAlarmService extends Service {
+              public static final String ACTION_START_ALARM = "com.icsacademy.manhappatta.ACTION_START_ALARM_SERVICE";
+              public static final String ACTION_STOP_ALARM = "com.icsacademy.manhappatta.ACTION_STOP_ALARM_SERVICE";
+
+              private static volatile boolean servicePlaying = false;
+              private static volatile int activeNotifyId = 0;
+
+              private AudioTrack chimeTrack = null;
+              private Vibrator vibrator = null;
+              private PowerManager.WakeLock cpuWakeLock = null;
+              private TextToSpeech arabicTts = null;
+              private final Handler handler = new Handler(Looper.getMainLooper());
+              private final Runnable autoStopRunnable = new Runnable() {
+                  @Override
+                  public void run() {
+                      stopPlaybackAndFinish(true);
+                  }
+              };
+
+              public static boolean isPlayingForNotifyId(int nid) {
+                  return servicePlaying && (nid == 0 || activeNotifyId == nid);
+              }
+
+              public static void stopAlarm(Context context, boolean broadcastDismiss) {
+                  servicePlaying = false;
+                  int prevId = activeNotifyId;
+                  activeNotifyId = 0;
+                  if (context != null) {
+                      try {
+                          if (prevId != 0) {
+                              NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+                              if (nm != null) nm.cancel(prevId);
+                          }
+                      } catch (Exception ignored) {
+                      }
+                      try {
+                          Intent stopIntent = new Intent(context, ClassAlarmService.class);
+                          stopIntent.setAction(ACTION_STOP_ALARM);
+                          context.stopService(stopIntent);
+                      } catch (Exception ignored) {
+                      }
+                      if (broadcastDismiss) {
+                          try {
+                              Intent dismissBroadcast = new Intent(ClassAlarmActivity.ACTION_ALARM_DISMISSED);
+                              dismissBroadcast.setPackage(context.getPackageName());
+                              context.sendBroadcast(dismissBroadcast);
+                          } catch (Exception ignored) {
+                          }
+                      }
+                  }
+              }
+
+              @Override
+              public IBinder onBind(Intent intent) {
+                  return null;
+              }
+
+              @Override
+              public int onStartCommand(Intent intent, int flags, int startId) {
+                  if (intent == null || ACTION_STOP_ALARM.equals(intent.getAction())) {
+                      stopPlaybackAndFinish(false);
+                      return START_NOT_STICKY;
+                  }
+
+                  String alarmKind = intent.getStringExtra(ClassAlarmActivity.EXTRA_ALARM_KIND);
+                  if (alarmKind == null || alarmKind.trim().isEmpty()) alarmKind = "class-start";
+                  String title = intent.getStringExtra(ClassAlarmActivity.EXTRA_TITLE);
+                  String body = intent.getStringExtra(ClassAlarmActivity.EXTRA_BODY);
+                  String classLabel = intent.getStringExtra(ClassAlarmActivity.EXTRA_CLASS_LABEL);
+                  String periodLabel = intent.getStringExtra(ClassAlarmActivity.EXTRA_PERIOD_LABEL);
+                  String subject = intent.getStringExtra(ClassAlarmActivity.EXTRA_SUBJECT);
+                  String timeRange = intent.getStringExtra(ClassAlarmActivity.EXTRA_TIME_RANGE);
+                  String hrefYes = intent.getStringExtra(ClassAlarmActivity.EXTRA_HREF_YES);
+                  String hrefNo = intent.getStringExtra(ClassAlarmActivity.EXTRA_HREF_NO);
+                  int durationSec = Math.max(15, Math.min(60, intent.getIntExtra(ClassAlarmActivity.EXTRA_DURATION_SECONDS, 30)));
+                  int notifyId = intent.getIntExtra(ClassAlarmActivity.EXTRA_NOTIFY_ID, 65001);
+                  boolean soundEnabled = intent.getBooleanExtra(ClassAlarmActivity.EXTRA_SOUND_ENABLED, true);
+                  boolean vibrationEnabled = intent.getBooleanExtra(ClassAlarmActivity.EXTRA_VIBRATION_ENABLED, true);
+                  String ringtone = intent.getStringExtra(ClassAlarmActivity.EXTRA_RINGTONE);
+                  if (ringtone == null || ringtone.trim().isEmpty()) ringtone = "chime";
+                  boolean isTestMode = intent.getBooleanExtra(ClassAlarmActivity.EXTRA_IS_TEST, false);
+
+                  NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                  if (manager != null) {
+                      CampusFirebaseMessagingService.ensureAlarmChannelForContext(this, manager);
+                  }
+
+                  Intent fullScreenIntent = CampusFirebaseMessagingService.buildFullScreenAlarmActivityIntent(
+                      this,
+                      alarmKind,
+                      title,
+                      body,
+                      classLabel,
+                      periodLabel,
+                      subject,
+                      timeRange,
+                      hrefYes,
+                      hrefNo,
+                      durationSec,
+                      notifyId,
+                      soundEnabled,
+                      vibrationEnabled,
+                      ringtone,
+                      isTestMode
+                  );
+
+                  Notification built = CampusFirebaseMessagingService.buildAlarmNotificationForContext(
+                      this,
+                      fullScreenIntent,
+                      alarmKind,
+                      title,
+                      body,
+                      hrefYes,
+                      hrefNo,
+                      durationSec,
+                      notifyId
+                  );
+
+                  try {
+                      if (Build.VERSION.SDK_INT >= 29) {
+                          startForeground(notifyId, built, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+                      } else {
+                          startForeground(notifyId, built);
+                      }
+                  } catch (Exception e) {
+                      try {
+                          startForeground(notifyId, built);
+                      } catch (Exception ignored) {
+                      }
+                  }
+
+                  activeNotifyId = notifyId;
+                  servicePlaying = true;
+
+                  acquireWakeLocks(durationSec);
+                  startBackgroundAudioAndVibrate(alarmKind, ringtone, soundEnabled, vibrationEnabled);
+
+                  // Launch full-screen popup Activity too (if Android permits); even if blocked on unlocked screen,
+                  // the foreground service continues playing our ICS Academy chime + vibration + heads-up controls!
+                  try {
+                      startActivity(fullScreenIntent);
+                  } catch (Exception ignored) {
+                  }
+
+                  handler.removeCallbacks(autoStopRunnable);
+                  handler.postDelayed(autoStopRunnable, durationSec * 1000L);
+                  return START_NOT_STICKY;
+              }
+
+              private void acquireWakeLocks(int durationSec) {
+                  try {
+                      PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                      if (pm == null) return;
+                      if (cpuWakeLock != null && cpuWakeLock.isHeld()) {
+                          try {
+                              cpuWakeLock.release();
+                          } catch (Exception ignored) {
+                          }
+                      }
+                      cpuWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ics:ClassAlarmCpuLock");
+                      cpuWakeLock.setReferenceCounted(false);
+                      cpuWakeLock.acquire((durationSec + 8L) * 1000L);
+
+                      if (!pm.isInteractive()) {
+                          @SuppressWarnings("deprecation")
+                          PowerManager.WakeLock screenWl = pm.newWakeLock(
+                              PowerManager.FULL_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP | PowerManager.ON_AFTER_RELEASE,
+                              "ics:ClassAlarmScreenWake"
+                          );
+                          screenWl.acquire(10_000L);
+                      }
+                  } catch (Exception ignored) {
+                  }
+              }
+
+              private void startBackgroundAudioAndVibrate(String alarmKind, String ringtoneStyle, boolean soundEnabled, boolean vibrationEnabled) {
+                  stopAudioAndVibrateOnly();
+                  if (soundEnabled) {
+                      try {
+                          int sampleRate = 44100;
+                          short[] pcm = ClassAlarmActivity.synthesizeAppChimePcm(ringtoneStyle, sampleRate);
+                          int bufferBytes = pcm.length * 2;
+                          AudioAttributes attrs = new AudioAttributes.Builder()
+                              .setUsage(AudioAttributes.USAGE_ALARM)
+                              .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                              .build();
+                          AudioFormat format = new AudioFormat.Builder()
+                              .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                              .setSampleRate(sampleRate)
+                              .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                              .build();
+                          AudioTrack track = new AudioTrack(
+                              attrs,
+                              format,
+                              bufferBytes,
+                              AudioTrack.MODE_STATIC,
+                              AudioManager.AUDIO_SESSION_ID_GENERATE
+                          );
+                          track.write(pcm, 0, pcm.length);
+                          track.setLoopPoints(0, pcm.length, -1);
+                          chimeTrack = track;
+                          track.play();
+                      } catch (Exception ignored) {
+                      }
+
+                      if ("ten-min-reminder".equals(alarmKind)) {
+                          speakArabicOrbitVoiceAsync();
+                      }
+                  }
+
+                  if (vibrationEnabled) {
+                      try {
+                          vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+                          if (vibrator != null && vibrator.hasVibrator()) {
+                              long[] pattern = new long[]{0L, 450L, 200L, 450L, 650L};
+                              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                  vibrator.vibrate(VibrationEffect.createWaveform(pattern, 0));
+                              } else {
+                                  vibrator.vibrate(pattern, 0);
+                              }
+                          }
+                      } catch (Exception ignored) {
+                      }
+                  }
+              }
+
+              private void speakArabicOrbitVoiceAsync() {
+                  try {
+                      if (arabicTts != null) {
+                          arabicTts.stop();
+                          arabicTts.shutdown();
+                          arabicTts = null;
+                      }
+                      arabicTts = new TextToSpeech(this, status -> {
+                          if (status == TextToSpeech.SUCCESS && servicePlaying && arabicTts != null) {
+                              try {
+                                  arabicTts.setLanguage(new Locale("ar"));
+                                  arabicTts.setSpeechRate(0.95f);
+                                  AudioAttributes ttsAttrs = new AudioAttributes.Builder()
+                                      .setUsage(AudioAttributes.USAGE_ALARM)
+                                      .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                      .build();
+                                  arabicTts.setAudioAttributes(ttsAttrs);
+                                  handler.postDelayed(() -> {
+                                      if (servicePlaying && arabicTts != null) {
+                                          try {
+                                              arabicTts.speak(
+                                                  "\\u062a\\u0630\\u0643\\u064a\\u0631 \\u062a\\u0633\\u062c\\u064a\\u0644 \\u0627\\u0644\\u062d\\u0636\\u0648\\u0631. \\u0647\\u0644 \\u0633\\u062c\\u0651\\u0644\\u062a \\u062d\\u0636\\u0648\\u0631 \\u0627\\u0644\\u0637\\u0644\\u0627\\u0628 \\u0641\\u064a \\u0647\\u0630\\u0647 \\u0627\\u0644\\u062d\\u0635\\u0629\\u061f",
+                                                  TextToSpeech.QUEUE_FLUSH,
+                                                  null,
+                                                  "ics_orbit_ar"
+                                              );
+                                          } catch (Exception ignored) {
+                                          }
+                                      }
+                                  }, 1600L);
+                              } catch (Exception ignored) {
+                              }
+                          }
+                      });
+                  } catch (Exception ignored) {
+                  }
+              }
+
+              private void stopAudioAndVibrateOnly() {
+                  try {
+                      if (chimeTrack != null) {
+                          try {
+                              chimeTrack.pause();
+                              chimeTrack.flush();
+                              chimeTrack.stop();
+                          } catch (Exception ignored) {
+                          }
+                          try {
+                              chimeTrack.release();
+                          } catch (Exception ignored) {
+                          }
+                          chimeTrack = null;
+                      }
+                  } catch (Exception ignored) {
+                  }
+                  try {
+                      if (vibrator != null) {
+                          vibrator.cancel();
+                      }
+                  } catch (Exception ignored) {
+                  }
+                  try {
+                      if (arabicTts != null) {
+                          arabicTts.stop();
+                          arabicTts.shutdown();
+                          arabicTts = null;
+                      }
+                  } catch (Exception ignored) {
+                  }
+              }
+
+              private void stopPlaybackAndFinish(boolean broadcastDismiss) {
+                  handler.removeCallbacks(autoStopRunnable);
+                  servicePlaying = false;
+                  int nid = activeNotifyId;
+                  activeNotifyId = 0;
+                  stopAudioAndVibrateOnly();
+                  try {
+                      if (cpuWakeLock != null && cpuWakeLock.isHeld()) {
+                          cpuWakeLock.release();
+                      }
+                      cpuWakeLock = null;
+                  } catch (Exception ignored) {
+                  }
+                  try {
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                          stopForeground(STOP_FOREGROUND_REMOVE);
+                      } else {
+                          stopForeground(true);
+                      }
+                  } catch (Exception ignored) {
+                  }
+                  try {
+                      if (nid != 0) {
+                          NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                          if (nm != null) nm.cancel(nid);
+                      }
+                  } catch (Exception ignored) {
+                  }
+                  if (broadcastDismiss) {
+                      try {
+                          Intent dismissBroadcast = new Intent(ClassAlarmActivity.ACTION_ALARM_DISMISSED);
+                          dismissBroadcast.setPackage(getPackageName());
+                          sendBroadcast(dismissBroadcast);
+                      } catch (Exception ignored) {
+                      }
+                  }
+                  stopSelf();
+              }
+
+              @Override
+              public void onDestroy() {
+                  handler.removeCallbacks(autoStopRunnable);
+                  servicePlaying = false;
+                  activeNotifyId = 0;
+                  stopAudioAndVibrateOnly();
+                  try {
+                      if (cpuWakeLock != null && cpuWakeLock.isHeld()) {
+                          cpuWakeLock.release();
+                      }
+                      cpuWakeLock = null;
+                  } catch (Exception ignored) {
+                  }
+                  super.onDestroy();
+              }
+          }
+          `;
+          fs.writeFileSync(classAlarmServicePath, classAlarmServiceJava, 'utf8');
 
           const classAlarmSchedulerPath = path.join(mainActivityDir, 'ClassAlarmScheduler.java');
           const classAlarmSchedulerJava = `package com.icsacademy.manhappatta;
@@ -3609,10 +4108,81 @@ jobs:
 
               private static void dismissActiveAlarmUi(Context context) {
                   try {
-                      Intent dismissBroadcast = new Intent(ClassAlarmActivity.ACTION_ALARM_DISMISSED);
-                      dismissBroadcast.setPackage(context.getPackageName());
-                      context.sendBroadcast(dismissBroadcast);
+                      ClassAlarmService.stopAlarm(context, true);
                   } catch (Exception ignored) {
+                  }
+              }
+
+              public static boolean scheduleClosedAppTestAlarm(
+                  Context context,
+                  int delaySeconds,
+                  String ringtone,
+                  boolean soundEnabled,
+                  boolean vibrationEnabled
+              ) {
+                  if (context == null) return false;
+                  AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+                  if (am == null) return false;
+                  try {
+                      int safeDelay = Math.max(5, Math.min(30, delaySeconds));
+                      long triggerAtMs = System.currentTimeMillis() + (safeDelay * 1000L);
+                      int reqCode = 71999;
+
+                      Intent intent = new Intent(context, ClassAlarmReceiver.class);
+                      intent.setAction("com.icsacademy.manhappatta.ACTION_LOCAL_CLASS_ALARM_TEST");
+                      intent.putExtra("notificationId", "closed_app_test_" + triggerAtMs);
+                      intent.putExtra("alarmKind", "class-start");
+                      intent.putExtra("title", "Class Time Test \\u2022 ICS Academy");
+                      intent.putExtra("body", "Closed-app alarm test succeeded!");
+                      intent.putExtra("classLabel", "BS 3");
+                      intent.putExtra("periodLabel", "Period 1 (Test)");
+                      intent.putExtra("subject", "Closed-App Alarm Check");
+                      intent.putExtra("timeRange", "Hardware Exact Alarm");
+                      intent.putExtra("hrefYes", "#usthad-attendance");
+                      intent.putExtra("hrefNo", "#usthad-attendance");
+                      intent.putExtra("durationSeconds", 15);
+                      intent.putExtra("isTestAlarm", true);
+                      intent.putExtra("ringtone", ringtone != null ? ringtone : "chime");
+                      intent.putExtra("soundEnabled", soundEnabled);
+                      intent.putExtra("vibrationEnabled", vibrationEnabled);
+
+                      int pendingFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                          ? (PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)
+                          : PendingIntent.FLAG_UPDATE_CURRENT;
+                      PendingIntent pi = PendingIntent.getBroadcast(context, reqCode, intent, pendingFlags);
+
+                      Intent showIntent = new Intent(context, MainActivity.class);
+                      showIntent.putExtra(MainActivity.EXTRA_TARGET_HREF, "#usthad-attendance");
+                      PendingIntent showPi = PendingIntent.getActivity(context, reqCode + 1, showIntent, pendingFlags);
+
+                      try {
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                              AlarmManager.AlarmClockInfo clockInfo = new AlarmManager.AlarmClockInfo(triggerAtMs, showPi);
+                              am.setAlarmClock(clockInfo, pi);
+                              return true;
+                          }
+                      } catch (SecurityException ignored) {
+                      } catch (Exception ignored) {
+                      }
+
+                      try {
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                              am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
+                              return true;
+                          } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+                              am.setExact(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
+                              return true;
+                          }
+                      } catch (SecurityException ignored) {
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                              am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
+                              return true;
+                          }
+                      }
+                      am.set(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
+                      return true;
+                  } catch (Exception ignored) {
+                      return false;
                   }
               }
 
@@ -4174,6 +4744,36 @@ jobs:
                   final String resolvedKind = (alarmKind != null && !alarmKind.trim().isEmpty())
                       ? alarmKind.trim()
                       : "class-start";
+                  final boolean isTestAlarm = intent.getBooleanExtra("isTestAlarm", false);
+
+                  if (isTestAlarm) {
+                      try {
+                          Map<String, String> testData = new HashMap<>();
+                          testData.put("notificationId", notifId != null ? notifId : ("closed_app_test_" + System.currentTimeMillis()));
+                          testData.put("alarmKind", resolvedKind);
+                          testData.put("classLabel", intent.getStringExtra("classLabel") != null ? intent.getStringExtra("classLabel") : "BS 3");
+                          testData.put("periodLabel", intent.getStringExtra("periodLabel") != null ? intent.getStringExtra("periodLabel") : "Test Alarm");
+                          testData.put("subject", intent.getStringExtra("subject") != null ? intent.getStringExtra("subject") : "Closed-App Alarm Check");
+                          testData.put("timeRange", intent.getStringExtra("timeRange") != null ? intent.getStringExtra("timeRange") : "Hardware Exact Alarm");
+                          testData.put("hrefYes", "#usthad-attendance");
+                          testData.put("hrefNo", "#usthad-attendance");
+                          testData.put("durationSeconds", String.valueOf(intent.getIntExtra("durationSeconds", 15)));
+                          testData.put("isTestAlarm", "true");
+                          testData.put("ringtone", intent.getStringExtra("ringtone") != null ? intent.getStringExtra("ringtone") : "chime");
+                          testData.put("soundEnabled", String.valueOf(intent.getBooleanExtra("soundEnabled", true)));
+                          testData.put("vibrationEnabled", String.valueOf(intent.getBooleanExtra("vibrationEnabled", true)));
+                          String testTitle = intent.getStringExtra("title");
+                          String testBody = intent.getStringExtra("body");
+                          CampusFirebaseMessagingService.showFullScreenClassAlarmForContext(
+                              appContext,
+                              testData,
+                              testTitle != null ? testTitle : "Class Time Test \\u2022 ICS Academy",
+                              testBody != null ? testBody : "Closed-app alarm is working properly!"
+                          );
+                      } catch (Exception ignored) {
+                      }
+                      return;
+                  }
 
                   // Strictly verify user has NOT turned this alarm OFF in settings before waking or ringing
                   if (!ClassAlarmScheduler.isAlarmKindEnabledInPrefs(appContext, resolvedKind)) {
@@ -4341,6 +4941,7 @@ jobs:
           import androidx.annotation.NonNull;
           import androidx.core.app.NotificationCompat;
           import androidx.core.app.Person;
+          import androidx.core.content.ContextCompat;
           import androidx.core.graphics.drawable.IconCompat;
 
           import com.google.firebase.messaging.FirebaseMessaging;
@@ -5441,14 +6042,135 @@ jobs:
                   showFullScreenClassAlarmForContext(this, data, title, body);
               }
 
+              public static Intent buildFullScreenAlarmActivityIntent(
+                  Context ctx,
+                  String alarmKind,
+                  String displayTitle,
+                  String displayBody,
+                  String classLabel,
+                  String periodLabel,
+                  String subject,
+                  String timeRange,
+                  String hrefYes,
+                  String hrefNo,
+                  int durationSec,
+                  int alarmNotifyId,
+                  boolean soundEnabled,
+                  boolean vibrationEnabled,
+                  String ringtone,
+                  boolean isTestMode
+              ) {
+                  Intent fullScreenIntent = new Intent(ctx, ClassAlarmActivity.class);
+                  fullScreenIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                  fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_ALARM_KIND, alarmKind != null ? alarmKind : "class-start");
+                  fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_TITLE, displayTitle != null ? displayTitle : "ICS Academy Class Alarm");
+                  fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_BODY, displayBody != null ? displayBody : "Time for class attendance");
+                  fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_CLASS_LABEL, classLabel != null ? classLabel : "");
+                  fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_PERIOD_LABEL, periodLabel != null ? periodLabel : "");
+                  fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_SUBJECT, subject != null ? subject : "");
+                  fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_TIME_RANGE, timeRange != null ? timeRange : "");
+                  fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_HREF_YES, hrefYes != null ? hrefYes : "#usthad-attendance");
+                  fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_HREF_NO, hrefNo != null ? hrefNo : "#usthad-attendance");
+                  fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_DURATION_SECONDS, durationSec);
+                  fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_NOTIFY_ID, alarmNotifyId);
+                  fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_SOUND_ENABLED, soundEnabled);
+                  fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_VIBRATION_ENABLED, vibrationEnabled);
+                  fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_RINGTONE, ringtone != null ? ringtone : "chime");
+                  fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_IS_TEST, isTestMode);
+                  return fullScreenIntent;
+              }
+
+              public static Notification buildAlarmNotificationForContext(
+                  Context ctx,
+                  Intent fullScreenIntent,
+                  String alarmKind,
+                  String displayTitle,
+                  String displayBody,
+                  String hrefYes,
+                  String hrefNo,
+                  int durationSec,
+                  int alarmNotifyId
+              ) {
+                  int pendingFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                      ? (PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)
+                      : PendingIntent.FLAG_UPDATE_CURRENT;
+
+                  PendingIntent fullScreenPendingIntent = PendingIntent.getActivity(
+                      ctx,
+                      alarmNotifyId,
+                      fullScreenIntent,
+                      pendingFlags
+                  );
+
+                  Intent openYesIntent = new Intent(ctx, MainActivity.class);
+                  openYesIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                  openYesIntent.putExtra(MainActivity.EXTRA_TARGET_HREF, hrefYes != null ? hrefYes : "#usthad-attendance");
+                  openYesIntent.putExtra(ClassAlarmActivity.EXTRA_NOTIFY_ID, alarmNotifyId);
+                  PendingIntent openYesPending = PendingIntent.getActivity(
+                      ctx,
+                      alarmNotifyId + 1,
+                      openYesIntent,
+                      pendingFlags
+                  );
+
+                  Intent dismissIntent = new Intent(ctx, CampusAlarmActionReceiver.class);
+                  dismissIntent.setAction(CampusAlarmActionReceiver.ACTION_DISMISS_ALARM);
+                  dismissIntent.putExtra(ClassAlarmActivity.EXTRA_NOTIFY_ID, alarmNotifyId);
+                  PendingIntent dismissPending = PendingIntent.getBroadcast(
+                      ctx,
+                      alarmNotifyId + 2,
+                      dismissIntent,
+                      pendingFlags
+                  );
+
+                  Bitmap logoBmp = BitmapFactory.decodeResource(ctx.getResources(), R.drawable.ics_notif_logo);
+                  NotificationCompat.Builder builder = new NotificationCompat.Builder(ctx, ALARM_CHANNEL_ID)
+                      .setSmallIcon(R.drawable.ic_stat_ics)
+                      .setLargeIcon(logoBmp)
+                      .setColor(Color.parseColor("#0095F6"))
+                      .setContentTitle(displayTitle != null ? displayTitle : "ICS Academy Class Alarm")
+                      .setContentText(displayBody != null ? displayBody : "Time for class attendance")
+                      .setStyle(new NotificationCompat.BigTextStyle().bigText(displayBody != null ? displayBody : "Time for class attendance"))
+                      .setCategory(NotificationCompat.CATEGORY_ALARM)
+                      .setPriority(NotificationCompat.PRIORITY_MAX)
+                      .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                      .setOngoing(true)
+                      .setAutoCancel(true)
+                      .setSilent(true)
+                      .setTimeoutAfter((durationSec + 10L) * 1000L)
+                      .setContentIntent(fullScreenPendingIntent)
+                      .setFullScreenIntent(fullScreenPendingIntent, true);
+
+                  if ("five-pm-arabic".equals(alarmKind)) {
+                      Intent openNoIntent = new Intent(ctx, MainActivity.class);
+                      openNoIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                      openNoIntent.putExtra(MainActivity.EXTRA_TARGET_HREF, hrefNo != null ? hrefNo : "#usthad-attendance");
+                      openNoIntent.putExtra(ClassAlarmActivity.EXTRA_NOTIFY_ID, alarmNotifyId);
+                      PendingIntent openNoPending = PendingIntent.getActivity(
+                          ctx,
+                          alarmNotifyId + 3,
+                          openNoIntent,
+                          pendingFlags
+                      );
+                      builder.addAction(0, "\\u0646\\u0639\\u0645", openYesPending);
+                      builder.addAction(0, "\\u0644\\u0627", openNoPending);
+                      builder.addAction(0, "Stop", dismissPending);
+                  } else {
+                      builder.addAction(0, "Open Attendance", openYesPending);
+                      builder.addAction(0, "Stop Alarm", dismissPending);
+                  }
+                  return builder.build();
+              }
+
               public static void showFullScreenClassAlarmForContext(Context ctx, Map<String, String> data, String title, String body) {
                   if (ctx == null || data == null) return;
                   String alarmKind = data.get("alarmKind");
                   if (alarmKind == null || alarmKind.trim().isEmpty()) alarmKind = "class-start";
                   alarmKind = alarmKind.trim();
+                  boolean isTestMode = "true".equalsIgnoreCase(data.get("isTestAlarm"));
 
                   // Strictly honor local on-device alarm settings (blocks both local alarms & delayed server FCM pushes when OFF)
-                  if (!ClassAlarmScheduler.isAlarmKindEnabledInPrefs(ctx, alarmKind)) {
+                  if (!isTestMode && !ClassAlarmScheduler.isAlarmKindEnabledInPrefs(ctx, alarmKind)) {
                       return;
                   }
 
@@ -5457,7 +6179,7 @@ jobs:
                   ensureAlarmChannelForContext(ctx, manager);
 
                   String notifId = data.get("notificationId");
-                  if (notifId != null && !notifId.trim().isEmpty()) {
+                  if (!isTestMode && notifId != null && !notifId.trim().isEmpty()) {
                       if (ClassAlarmScheduler.markAndCheckAlreadyFired(ctx, notifId)) {
                           return;
                       }
@@ -5491,8 +6213,42 @@ jobs:
                       : "Time for class attendance";
 
                   int alarmNotifyId = computeAlarmNotifyId(notifId);
+                  boolean soundEnabled = isTestMode && data.containsKey("soundEnabled")
+                      ? "true".equalsIgnoreCase(data.get("soundEnabled"))
+                      : ClassAlarmScheduler.isSoundEnabledInPrefs(ctx);
+                  boolean vibrationEnabled = isTestMode && data.containsKey("vibrationEnabled")
+                      ? "true".equalsIgnoreCase(data.get("vibrationEnabled"))
+                      : ClassAlarmScheduler.isVibrationEnabledInPrefs(ctx);
+                  String ringtone = isTestMode && data.get("ringtone") != null && !data.get("ringtone").trim().isEmpty()
+                      ? data.get("ringtone").trim()
+                      : ClassAlarmScheduler.getRingtoneInPrefs(ctx);
 
-                  // Briefly wake locked screen so the full-screen alarm popup appears immediately
+                  // Start our dedicated Foreground Alarm Service first so our ICS Academy chime + vibration + heads-up
+                  // notification ALWAYS ring loudly even if Android 12-15 blocks background Activity launch when closed!
+                  try {
+                      Intent serviceIntent = new Intent(ctx, ClassAlarmService.class);
+                      serviceIntent.setAction(ClassAlarmService.ACTION_START_ALARM);
+                      serviceIntent.putExtra(ClassAlarmActivity.EXTRA_ALARM_KIND, alarmKind);
+                      serviceIntent.putExtra(ClassAlarmActivity.EXTRA_TITLE, displayTitle);
+                      serviceIntent.putExtra(ClassAlarmActivity.EXTRA_BODY, displayBody);
+                      serviceIntent.putExtra(ClassAlarmActivity.EXTRA_CLASS_LABEL, classLabel);
+                      serviceIntent.putExtra(ClassAlarmActivity.EXTRA_PERIOD_LABEL, periodLabel);
+                      serviceIntent.putExtra(ClassAlarmActivity.EXTRA_SUBJECT, subject);
+                      serviceIntent.putExtra(ClassAlarmActivity.EXTRA_TIME_RANGE, timeRange);
+                      serviceIntent.putExtra(ClassAlarmActivity.EXTRA_HREF_YES, hrefYes);
+                      serviceIntent.putExtra(ClassAlarmActivity.EXTRA_HREF_NO, hrefNo);
+                      serviceIntent.putExtra(ClassAlarmActivity.EXTRA_DURATION_SECONDS, durationSec);
+                      serviceIntent.putExtra(ClassAlarmActivity.EXTRA_NOTIFY_ID, alarmNotifyId);
+                      serviceIntent.putExtra(ClassAlarmActivity.EXTRA_SOUND_ENABLED, soundEnabled);
+                      serviceIntent.putExtra(ClassAlarmActivity.EXTRA_VIBRATION_ENABLED, vibrationEnabled);
+                      serviceIntent.putExtra(ClassAlarmActivity.EXTRA_RINGTONE, ringtone);
+                      serviceIntent.putExtra(ClassAlarmActivity.EXTRA_IS_TEST, isTestMode);
+                      ContextCompat.startForegroundService(ctx, serviceIntent);
+                      return;
+                  } catch (Exception ignored) {
+                  }
+
+                  // Direct fallback if Foreground Service launch is ever denied by an OEM ROM
                   try {
                       PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
                       if (pm != null && !pm.isInteractive()) {
@@ -5506,93 +6262,15 @@ jobs:
                   } catch (Exception ignored) {
                   }
 
-                  Intent fullScreenIntent = new Intent(ctx, ClassAlarmActivity.class);
-                  fullScreenIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                  fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_ALARM_KIND, alarmKind);
-                  fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_TITLE, displayTitle);
-                  fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_BODY, displayBody);
-                  fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_CLASS_LABEL, classLabel);
-                  fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_PERIOD_LABEL, periodLabel);
-                  fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_SUBJECT, subject);
-                  fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_TIME_RANGE, timeRange);
-                  fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_HREF_YES, hrefYes);
-                  fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_HREF_NO, hrefNo);
-                  fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_DURATION_SECONDS, durationSec);
-                  fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_NOTIFY_ID, alarmNotifyId);
-                  fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_SOUND_ENABLED, ClassAlarmScheduler.isSoundEnabledInPrefs(ctx));
-                  fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_VIBRATION_ENABLED, ClassAlarmScheduler.isVibrationEnabledInPrefs(ctx));
-                  fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_RINGTONE, ClassAlarmScheduler.getRingtoneInPrefs(ctx));
-
-                  int pendingFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
-                      ? (PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)
-                      : PendingIntent.FLAG_UPDATE_CURRENT;
-
-                  PendingIntent fullScreenPendingIntent = PendingIntent.getActivity(
-                      ctx,
-                      alarmNotifyId,
-                      fullScreenIntent,
-                      pendingFlags
+                  Intent fullScreenIntent = buildFullScreenAlarmActivityIntent(
+                      ctx, alarmKind, displayTitle, displayBody, classLabel, periodLabel,
+                      subject, timeRange, hrefYes, hrefNo, durationSec, alarmNotifyId,
+                      soundEnabled, vibrationEnabled, ringtone, isTestMode
                   );
-
-                  Intent openYesIntent = new Intent(ctx, MainActivity.class);
-                  openYesIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                  openYesIntent.putExtra(MainActivity.EXTRA_TARGET_HREF, hrefYes);
-                  openYesIntent.putExtra(ClassAlarmActivity.EXTRA_NOTIFY_ID, alarmNotifyId);
-                  PendingIntent openYesPending = PendingIntent.getActivity(
-                      ctx,
-                      alarmNotifyId + 1,
-                      openYesIntent,
-                      pendingFlags
+                  Notification built = buildAlarmNotificationForContext(
+                      ctx, fullScreenIntent, alarmKind, displayTitle, displayBody,
+                      hrefYes, hrefNo, durationSec, alarmNotifyId
                   );
-
-                  Intent dismissIntent = new Intent(ctx, CampusAlarmActionReceiver.class);
-                  dismissIntent.setAction(CampusAlarmActionReceiver.ACTION_DISMISS_ALARM);
-                  dismissIntent.putExtra(ClassAlarmActivity.EXTRA_NOTIFY_ID, alarmNotifyId);
-                  PendingIntent dismissPending = PendingIntent.getBroadcast(
-                      ctx,
-                      alarmNotifyId + 2,
-                      dismissIntent,
-                      pendingFlags
-                  );
-
-                  Bitmap logoBmp = BitmapFactory.decodeResource(ctx.getResources(), R.drawable.ics_notif_logo);
-                  NotificationCompat.Builder builder = new NotificationCompat.Builder(ctx, ALARM_CHANNEL_ID)
-                      .setSmallIcon(R.drawable.ic_stat_ics)
-                      .setLargeIcon(logoBmp)
-                      .setColor(Color.parseColor("#0095F6"))
-                      .setContentTitle(displayTitle)
-                      .setContentText(displayBody)
-                      .setStyle(new NotificationCompat.BigTextStyle().bigText(displayBody))
-                      .setCategory(NotificationCompat.CATEGORY_ALARM)
-                      .setPriority(NotificationCompat.PRIORITY_MAX)
-                      .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                      .setOngoing(true)
-                      .setAutoCancel(true)
-                      .setSilent(true)
-                      .setTimeoutAfter((durationSec + 10L) * 1000L)
-                      .setContentIntent(fullScreenPendingIntent)
-                      .setFullScreenIntent(fullScreenPendingIntent, true);
-
-                  if ("five-pm-arabic".equals(alarmKind)) {
-                      Intent openNoIntent = new Intent(ctx, MainActivity.class);
-                      openNoIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                      openNoIntent.putExtra(MainActivity.EXTRA_TARGET_HREF, hrefNo);
-                      openNoIntent.putExtra(ClassAlarmActivity.EXTRA_NOTIFY_ID, alarmNotifyId);
-                      PendingIntent openNoPending = PendingIntent.getActivity(
-                          ctx,
-                          alarmNotifyId + 3,
-                          openNoIntent,
-                          pendingFlags
-                      );
-                      builder.addAction(0, "\\u0646\\u0639\\u0645", openYesPending);
-                      builder.addAction(0, "\\u0644\\u0627", openNoPending);
-                      builder.addAction(0, "Stop", dismissPending);
-                  } else {
-                      builder.addAction(0, "Open Attendance", openYesPending);
-                      builder.addAction(0, "Stop Alarm", dismissPending);
-                  }
-
-                  Notification built = builder.build();
                   manager.notify(alarmNotifyId, built);
 
                   try {

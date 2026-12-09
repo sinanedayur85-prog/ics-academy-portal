@@ -8,7 +8,10 @@ import {
   Check,
   ClipboardCheck,
   Clock,
+  ExternalLink,
   Settings,
+  ShieldAlert,
+  ShieldCheck,
   Volume2,
   X,
 } from 'lucide-react'
@@ -37,12 +40,20 @@ import {
 import { fetchTtsSpeechAudio } from '@/lib/ai-chat-client'
 import {
   dispatchNotificationNavigation,
+  getNativeAndroidAlarmPermissionStatus,
   isAndroidNativeApp,
+  openAndroidFullScreenCallSettings,
+  openNativeAppInfoSettings,
+  openNativeExactAlarmSettings,
+  openNativeNotificationSettings,
   previewNativeAndroidAlarmPopup,
+  requestNativeBatteryOptimizationBypass,
+  scheduleNativeClosedAppTestAlarm,
   setPendingClassAttendanceTarget,
   stopNativeAndroidActiveAlarm,
   syncNativeAndroidUsthadAlarms,
   triggerSystemNotification,
+  type AndroidAlarmPermissionStatus,
 } from '@/lib/mobile-pdf'
 import {
   syncUsthadAlarmScheduleToServer,
@@ -588,9 +599,35 @@ export function UsthadAlarmSettingsButton({
     }
   }, [])
 
+  const [permStatus, setPermStatus] = useState<AndroidAlarmPermissionStatus | null>(null)
+  const onAndroidApk = isAndroidNativeApp()
+
+  const refreshAndroidPermissions = useCallback(() => {
+    if (!isAndroidNativeApp()) return
+    setPermStatus(getNativeAndroidAlarmPermissionStatus())
+  }, [])
+
   useEffect(() => {
     setSettings(loadUsthadAlarmSettings(usthadId))
-  }, [usthadId, open])
+    if (open && isAndroidNativeApp()) {
+      refreshAndroidPermissions()
+    }
+  }, [usthadId, open, refreshAndroidPermissions])
+
+  useEffect(() => {
+    if (!open || !isAndroidNativeApp()) return
+    const handleResume = () => {
+      if (document.visibilityState === 'visible') {
+        refreshAndroidPermissions()
+      }
+    }
+    window.addEventListener('focus', refreshAndroidPermissions)
+    document.addEventListener('visibilitychange', handleResume)
+    return () => {
+      window.removeEventListener('focus', refreshAndroidPermissions)
+      document.removeEventListener('visibilitychange', handleResume)
+    }
+  }, [open, refreshAndroidPermissions])
 
   useEffect(() => {
     const onExternalUpdate = () => {
@@ -691,6 +728,28 @@ export function UsthadAlarmSettingsButton({
     )
   }
 
+  const handleScheduleClosedAppTest = () => {
+    const ok = scheduleNativeClosedAppTestAlarm(
+      10,
+      settings.ringtone,
+      settings.soundEnabled,
+      settings.vibrationEnabled,
+    )
+    if (ok) {
+      showFeedback('Scheduled! Close the app now — alarm rings in 10s')
+    } else {
+      showFeedback('Install the latest APK to use 10s closed-app alarm test')
+    }
+  }
+
+  const allAndroidPermsGranted = Boolean(
+    permStatus &&
+      permStatus.notificationsEnabled &&
+      permStatus.exactAlarmAllowed &&
+      permStatus.fullScreenIntentAllowed &&
+      permStatus.batteryOptimizationIgnored,
+  )
+
   const deviceOwner = open ? getPrimaryDeviceOwnerIdentity() : null
   const isThisUsthadDeviceOwner = Boolean(
     deviceOwner &&
@@ -766,6 +825,104 @@ export function UsthadAlarmSettingsButton({
                 {statusFeedback && (
                   <div className="rounded-xl border border-[#0095F6]/30 bg-[#0095F6]/10 px-3 py-2 text-center text-[11px] font-semibold text-[#0077CC] dark:text-[#38B6FF]">
                     {statusFeedback}
+                  </div>
+                )}
+
+                {onAndroidApk && (
+                  <div
+                    className={cn(
+                      'rounded-2xl border p-3.5',
+                      allAndroidPermsGranted
+                        ? 'border-emerald-500/30 bg-emerald-500/8'
+                        : 'border-amber-500/35 bg-amber-500/10',
+                    )}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        {allAndroidPermsGranted ? (
+                          <ShieldCheck
+                            className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <ShieldAlert
+                            className="size-4 shrink-0 text-amber-600 dark:text-amber-400"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-foreground">
+                            Closed-App Alarm Permissions
+                          </p>
+                          <p className="mt-0.5 text-[10.5px] leading-snug text-muted-foreground">
+                            {allAndroidPermsGranted
+                              ? 'All required Android alarm permissions are enabled.'
+                              : 'Enable these on Android so alarms ring even when the app is fully closed.'}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={openNativeAppInfoSettings}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-card px-2 py-1 text-[10px] font-semibold text-foreground shadow-xs hover:bg-muted"
+                        title="Open Android App Info (Auto-launch / Background)"
+                      >
+                        App Info
+                        <ExternalLink className="size-3" aria-hidden="true" />
+                      </button>
+                    </div>
+
+                    <div className="mt-2.5 flex flex-col gap-1.5">
+                      {[
+                        {
+                          id: 'notif',
+                          label: 'Notifications',
+                          ok: permStatus ? permStatus.notificationsEnabled : true,
+                          onFix: openNativeNotificationSettings,
+                        },
+                        {
+                          id: 'exact',
+                          label: 'Alarms & Reminders (Exact)',
+                          ok: permStatus ? permStatus.exactAlarmAllowed : true,
+                          onFix: openNativeExactAlarmSettings,
+                        },
+                        {
+                          id: 'fullscreen',
+                          label: 'Full-Screen Lockscreen Alarm',
+                          ok: permStatus ? permStatus.fullScreenIntentAllowed : true,
+                          onFix: openAndroidFullScreenCallSettings,
+                        },
+                        {
+                          id: 'battery',
+                          label: 'Unrestricted Battery (Background)',
+                          ok: permStatus ? permStatus.batteryOptimizationIgnored : true,
+                          onFix: requestNativeBatteryOptimizationBypass,
+                        },
+                      ].map((row) => (
+                        <div
+                          key={row.id}
+                          className="flex items-center justify-between gap-2 rounded-xl bg-card/85 px-2.5 py-2"
+                        >
+                          <span className="text-[11px] font-semibold text-foreground">
+                            {row.label}
+                          </span>
+                          {row.ok ? (
+                            <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-400">
+                              <Check className="size-3" aria-hidden="true" />
+                              ON
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={row.onFix}
+                              className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1 text-[10px] font-bold text-slate-950 hover:bg-amber-400 active:scale-95"
+                            >
+                              Enable
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
 
@@ -983,6 +1140,16 @@ export function UsthadAlarmSettingsButton({
                       Preview 5 PM (نعم/لا)
                     </button>
                   </div>
+                  {onAndroidApk && (
+                    <button
+                      type="button"
+                      onClick={handleScheduleClosedAppTest}
+                      className="flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl bg-[#0095F6] px-3 text-xs font-bold text-white shadow-sm hover:bg-[#0082D6] active:scale-[0.98]"
+                    >
+                      <AlarmClock className="size-3.5 shrink-0" aria-hidden="true" />
+                      Test Closed-App Alarm (Rings in 10s)
+                    </button>
+                  )}
                 </div>
               </div>
             </div>

@@ -32,6 +32,17 @@ export interface ICSNativeBridgeInterface {
   ) => void;
   canUseFullScreenIntent?: () => boolean;
   openFullScreenIntentSettings?: () => void;
+  getAlarmPermissionStatus?: () => string;
+  openExactAlarmSettings?: () => void;
+  requestIgnoreBatteryOptimizations?: () => void;
+  openNotificationSettings?: () => void;
+  openAppInfoSettings?: () => void;
+  scheduleClosedAppTestAlarm?: (
+    delaySeconds: number,
+    ringtone: string,
+    soundEnabled: boolean,
+    vibrationEnabled: boolean
+  ) => boolean;
   scheduleUsthadAlarms?: (scheduleJson: string) => void;
   stopActiveAlarm?: () => void;
   previewNativeAlarmPopup?: (alarmJson: string) => void;
@@ -140,6 +151,106 @@ export function previewNativeAndroidAlarmPopup(payload: {
     }
   } catch {
     // Fall back to web preview on older APKs
+  }
+  return false;
+}
+
+export interface AndroidAlarmPermissionStatus {
+  supported: boolean;
+  notificationsEnabled: boolean;
+  exactAlarmAllowed: boolean;
+  fullScreenIntentAllowed: boolean;
+  batteryOptimizationIgnored: boolean;
+  androidSdk: number;
+}
+
+export function getNativeAndroidAlarmPermissionStatus(): AndroidAlarmPermissionStatus {
+  const fallback: AndroidAlarmPermissionStatus = {
+    supported: false,
+    notificationsEnabled: true,
+    exactAlarmAllowed: true,
+    fullScreenIntentAllowed: canAndroidUseFullScreenCalls(),
+    batteryOptimizationIgnored: true,
+    androidSdk: 0,
+  };
+  if (typeof window === 'undefined') return fallback;
+  try {
+    if (typeof window.ICSNativeBridge?.getAlarmPermissionStatus === 'function') {
+      const raw = window.ICSNativeBridge.getAlarmPermissionStatus();
+      const parsed = raw ? JSON.parse(raw) : null;
+      if (parsed && typeof parsed === 'object') {
+        return {
+          supported: true,
+          notificationsEnabled: parsed.notificationsEnabled !== false,
+          exactAlarmAllowed: parsed.exactAlarmAllowed !== false,
+          fullScreenIntentAllowed: parsed.fullScreenIntentAllowed !== false,
+          batteryOptimizationIgnored: parsed.batteryOptimizationIgnored !== false,
+          androidSdk: Number(parsed.androidSdk) || 0,
+        };
+      }
+    }
+  } catch {
+    // Older APK without getAlarmPermissionStatus
+  }
+  return fallback;
+}
+
+export function openNativeExactAlarmSettings(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.ICSNativeBridge?.openExactAlarmSettings?.();
+  } catch {
+    // Ignore on older APKs
+  }
+}
+
+export function requestNativeBatteryOptimizationBypass(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.ICSNativeBridge?.requestIgnoreBatteryOptimizations?.();
+  } catch {
+    // Ignore on older APKs
+  }
+}
+
+export function openNativeNotificationSettings(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.ICSNativeBridge?.openNotificationSettings?.();
+  } catch {
+    // Ignore on older APKs
+  }
+}
+
+export function openNativeAppInfoSettings(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.ICSNativeBridge?.openAppInfoSettings?.();
+  } catch {
+    // Ignore on older APKs
+  }
+}
+
+export function scheduleNativeClosedAppTestAlarm(
+  delaySeconds: number,
+  ringtone: 'chime' | 'classic' | 'gentle',
+  soundEnabled: boolean,
+  vibrationEnabled: boolean,
+): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (typeof window.ICSNativeBridge?.scheduleClosedAppTestAlarm === 'function') {
+      return Boolean(
+        window.ICSNativeBridge.scheduleClosedAppTestAlarm(
+          delaySeconds,
+          ringtone,
+          soundEnabled,
+          vibrationEnabled,
+        ),
+      );
+    }
+  } catch {
+    // Older APK without scheduleClosedAppTestAlarm
   }
   return false;
 }
