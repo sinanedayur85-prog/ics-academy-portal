@@ -1,66 +1,46 @@
-function getApiKey() {
-  return (
-    process.env.GEMINI_API_KEY ||
-    process.env.API_KEY ||
-    process.env.GOOGLE_API_KEY ||
-    process.env.VITE_GEMINI_API_KEY ||
-    ''
-  ).trim()
-}
+import {
+  applyCampusCors,
+  checkRateLimit,
+  getGeminiApiKeys,
+  getGenAiClient,
+  markGeminiKeyInvalid,
+} from '../_shared-runtime.js'
 
 async function callGeminiParts(apiKey, modelName, parts) {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    modelName,
-  )}:generateContent?key=${encodeURIComponent(apiKey)}`
-
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'User-Agent': 'aistudio-build',
-    },
-    body: JSON.stringify({
-      contents: [
-        {
-          role: 'user',
-          parts,
-        },
-      ],
-    }),
+  const ai = getGenAiClient(apiKey)
+  const response = await ai.models.generateContent({
+    model: modelName,
+    contents: [
+      {
+        role: 'user',
+        parts,
+      },
+    ],
   })
-
-  if (!res.ok) {
-    throw new Error(`Gemini API ${res.status}`)
-  }
-
-  const data = await res.json()
-  const outParts = data?.candidates?.[0]?.content?.parts
-  if (!Array.isArray(outParts)) return ''
-  return outParts
-    .map((p) => (typeof p?.text === 'string' ? p.text : ''))
-    .join('')
-    .trim()
+  return String(response?.text || '').trim()
 }
 
 export default async function handler(req, res) {
-  const origin = req.headers?.origin || '*'
-  res.setHeader('Access-Control-Allow-Origin', origin)
-  res.setHeader('Vary', 'Origin')
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-  res.setHeader(
-    'Access-Control-Allow-Headers',
-    'Content-Type, Authorization, Accept, X-Requested-With',
-  )
-  res.setHeader('Permissions-Policy', 'microphone=*, camera=*, autoplay=*')
+  const originAllowed = applyCampusCors(req, res, { permissionsPolicy: true })
 
   if (req.method === 'OPTIONS') {
     res.status(204).end()
     return
   }
 
-  const apiKey = getApiKey()
+  if (!originAllowed) {
+    res.status(403).json({ error: 'Origin not allowed.' })
+    return
+  }
 
-  if (!apiKey) {
+  const rate = checkRateLimit(req, 'ai-transcribe', 45, 60_000)
+  if (!rate.allowed) {
+    res.status(429).json({ error: 'Too many transcription requests. Please wait a moment.' })
+    return
+  }
+
+  const apiKeys = getGeminiApiKeys({ excludeCoolingDown: true })
+  if (apiKeys.length === 0) {
     res.status(503).json({ error: 'GEMINI_API_KEY is not configured for voice transcription.' })
     return
   }
@@ -89,13 +69,11 @@ export default async function handler(req, res) {
                   : 'the EXACT language spoken by the student in its native script: if spoken in Malayalam, write in Malayalam script (മലയാളം); if spoken in Arabic, write in Arabic script (العربية); if spoken in Urdu, write in Urdu script (اردو); if spoken in English, write in English; if spoken in Spanish, write in Español; if spoken in German, write in Deutsch'
 
     const models = [
-      'gemini-3.1-flash-lite',
-      'gemini-4-hydrogen',
-      'gemini-2.5-flash-lite',
-      'gemini-2.5-flash',
       'gemini-3.5-transcribe',
-      'gemini-3.1-flash-lite-preview',
-      'gemini-3-flash-preview',
+      'gemini-4-hydrogen',
+      'gemini-3.5-flash-lite',
+      'gemini-2.5-flash',
+      'gemini-2.5-flash-lite',
     ]
 
     if (typeof rawTranscript === 'string' && rawTranscript.trim().length > 0) {
@@ -117,18 +95,28 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
    - If the student spoke Spanish or German phonetically, output it in clean Español or Deutsch.
 3. Output ONLY the final normalized text with no quotes, no markdown, and no explanation.`
 
-      for (const modelName of models) {
-        try {
-          const raw = await callGeminiParts(apiKey, modelName, [{ text: scriptPrompt }])
-          if (typeof raw === 'string' && raw.trim()) {
-            res.status(200).json({
-              text: raw.trim().replace(/^["'“”]+|["'“”]+$/g, '').trim(),
-            })
-            return
+      for (const apiKey of apiKeys) {
+        let keyFailed = false
+        for (const modelName of models) {
+          try {
+            const raw = await callGeminiParts(apiKey, modelName, [{ text: scriptPrompt }])
+            if (typeof raw === 'string' && raw.trim()) {
+              res.status(200).json({
+                text: raw.trim().replace(/^["'“”]+|["'“”]+$/g, '').trim(),
+              })
+              return
+            }
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err)
+            if (/API_KEY_INVALID|API key not valid|PERMISSION_DENIED/i.test(msg)) {
+              markGeminiKeyInvalid(apiKey)
+              keyFailed = true
+              break
+            }
+            continue
           }
-        } catch {
-          continue
         }
+        if (keyFailed) continue
       }
 
       res.status(200).json({ text: cleanSpoken })
@@ -149,20 +137,27 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
 3. CRITICAL: Do NOT translate the speech into English! Transcribe the spoken words verbatim in ${langHint}. Never transliterate Malayalam, Arabic, or Urdu speech into English/Latin letters. Output ONLY the transcribed text itself with no quotes, prefixes, or commentary.`
 
     let transcript = ''
-    for (const modelName of models) {
-      try {
-        const raw = await callGeminiParts(apiKey, modelName, [
-          { inlineData: { mimeType: cleanMime, data: cleanBase64 } },
-          { text: promptText },
-        ])
-        if (typeof raw === 'string') {
-          transcript = raw.includes('__SILENT__')
-            ? ''
-            : raw.replace(/^["'“”]+|["'“”]+$/g, '').trim()
-          break
+    outer: for (const apiKey of apiKeys) {
+      for (const modelName of models) {
+        try {
+          const raw = await callGeminiParts(apiKey, modelName, [
+            { inlineData: { mimeType: cleanMime, data: cleanBase64 } },
+            { text: promptText },
+          ])
+          if (typeof raw === 'string') {
+            transcript = raw.includes('__SILENT__')
+              ? ''
+              : raw.replace(/^["'“”]+|["'“”]+$/g, '').trim()
+            break outer
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err)
+          if (/API_KEY_INVALID|API key not valid|PERMISSION_DENIED/i.test(msg)) {
+            markGeminiKeyInvalid(apiKey)
+            break
+          }
+          continue
         }
-      } catch {
-        continue
       }
     }
 

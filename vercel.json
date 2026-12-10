@@ -50,6 +50,10 @@
       "destination": "/api/ai/study-assistant.js"
     },
     {
+      "source": "/api/auth/session",
+      "destination": "/api/auth/session.js"
+    },
+    {
       "source": "/api/app/version",
       "destination": "/api/app/version.js"
     },

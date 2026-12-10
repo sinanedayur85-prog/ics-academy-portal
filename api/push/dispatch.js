@@ -5,6 +5,12 @@ import {
   listMatchingFcmTokens,
   resolveRecipientSavedChatName,
 } from '../_push-web-store.js'
+import {
+  applyCampusCors,
+  checkRateLimit,
+  extractBearerSession,
+  sanitizeSafeAvatarUrl,
+} from '../_shared-runtime.js'
 
 let cachedAccessToken = null
 let cachedAccessTokenExpiryMs = 0
@@ -361,22 +367,18 @@ async function sendFcmV1Message(creds, accessToken, target, payload, ttlSeconds)
 }
 
 export default async function handler(req, res) {
-  const origin = typeof req.headers?.origin === 'string' ? req.headers.origin : ''
-  const isAllowedOrigin =
-    !origin ||
-    /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.(vercel\.app|run\.app|netlify\.app)$/i.test(origin) ||
-    /^(capacitor|https?):\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)
-
-  if (origin && isAllowedOrigin) {
-    res.setHeader('Access-Control-Allow-Origin', origin)
-    res.setHeader('Vary', 'Origin')
-  }
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
-  res.setHeader('Cache-Control', 'no-store')
+  const originAllowed = applyCampusCors(req, res, {
+    methods: 'GET, POST, OPTIONS',
+    headers: 'Content-Type, Authorization',
+  })
 
   if (req.method === 'OPTIONS') {
     res.status(204).end()
+    return
+  }
+
+  if (!originAllowed) {
+    res.status(403).json({ ok: false, error: 'Origin not allowed.' })
     return
   }
 
@@ -395,6 +397,20 @@ export default async function handler(req, res) {
 
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' })
+    return
+  }
+
+  const rate = checkRateLimit(req, 'push-dispatch', 90, 60_000)
+  if (!rate.allowed) {
+    res.status(429).json({ ok: false, error: 'Rate limit exceeded for push dispatch.' })
+    return
+  }
+
+  // If a Bearer session token is supplied, verify it is valid and tamper-free
+  const authHeader = typeof req.headers?.authorization === 'string' ? req.headers.authorization : ''
+  const sessionClaims = authHeader.startsWith('Bearer ') ? extractBearerSession(req) : null
+  if (authHeader.startsWith('Bearer ') && !sessionClaims) {
+    res.status(401).json({ ok: false, error: 'Invalid or expired session token.' })
     return
   }
 
@@ -433,15 +449,7 @@ export default async function handler(req, res) {
 
       const safeCallerId = typeof call.callerId === 'string' ? call.callerId.slice(0, 64) : ''
       const safeCalleeId = typeof call.calleeId === 'string' ? call.calleeId.trim() : ''
-      const rawCallerAvatar = typeof call.callerAvatarUrl === 'string' ? call.callerAvatarUrl.trim() : ''
-      const safeCallerAvatar =
-        rawCallerAvatar &&
-        rawCallerAvatar.length <= 240 &&
-        (rawCallerAvatar.startsWith('/images/') ||
-          rawCallerAvatar.startsWith('/icons/') ||
-          rawCallerAvatar.startsWith('https://'))
-          ? rawCallerAvatar
-          : ''
+      const safeCallerAvatar = sanitizeSafeAvatarUrl(call.callerAvatarUrl)
       const savedCallerName =
         safeCalleeId && safeCallerId
           ? await resolveRecipientSavedChatName(safeCalleeId, safeCallerId)
@@ -521,15 +529,7 @@ export default async function handler(req, res) {
         .replace(/^New\s+Message\s+from\s+/i, '')
         .trim()
         .slice(0, 140) || 'ICS Academy'
-      const rawAvatar = typeof n.actorAvatarUrl === 'string' ? n.actorAvatarUrl.trim() : ''
-      const safeAvatarUrl =
-        rawAvatar &&
-        rawAvatar.length <= 240 &&
-        (rawAvatar.startsWith('/images/') ||
-          rawAvatar.startsWith('/icons/') ||
-          rawAvatar.startsWith('https://'))
-          ? rawAvatar
-          : ''
+      const safeAvatarUrl = sanitizeSafeAvatarUrl(n.actorAvatarUrl)
       payload = {
         title: cleanedTitle,
         body: String(n.message || 'Open ICS Academy to view details.').trim().slice(0, 320),

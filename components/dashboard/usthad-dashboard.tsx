@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Image from 'next/image'
 import Link from 'next/link'
 import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth'
@@ -65,8 +65,6 @@ import {
   CampusNotificationBar,
   CampusNotificationBell,
 } from '@/components/campus-notifications'
-import { UsthadAcademicHub } from '@/components/dashboard/campus-academic-hub'
-import { CampusMessenger } from '@/components/dashboard/campus-messenger'
 import { exportUsthadDailyAttendanceVectorPdf } from '@/components/dashboard/daily-attendance-pdf'
 import { exportNoticeAsPdf, printOfficialNotice } from '@/components/dashboard/notice-pdf'
 import {
@@ -183,8 +181,23 @@ import {
   type Time12Value,
 } from '@/components/dashboard/leave-register'
 import { Panel, fieldClassName } from '@/components/dashboard/panel'
-import { ParentReportModal } from '@/components/dashboard/parent-report-modal'
 import { ProfileInitialsAvatar, UsthadSwitcher } from '@/components/dashboard/student-switcher'
+
+const UsthadAcademicHub = lazy(() =>
+  import('@/components/dashboard/campus-academic-hub').then((m) => ({
+    default: m.UsthadAcademicHub,
+  })),
+)
+const CampusMessenger = lazy(() =>
+  import('@/components/dashboard/campus-messenger').then((m) => ({
+    default: m.CampusMessenger,
+  })),
+)
+const ParentReportModal = lazy(() =>
+  import('@/components/dashboard/parent-report-modal').then((m) => ({
+    default: m.ParentReportModal,
+  })),
+)
 import {
   exportClassTimetablePdf,
   exportUsthadPersonalTimetablePdf,
@@ -5826,13 +5839,15 @@ export function UsthadDashboard() {
               actorName={liveBaseUsthad.name}
             />
           )}
-          <UsthadAcademicHub
-            actorId={baseUsthad.id}
-            actorName={baseUsthad.name}
-            role="usthad"
-            activeClassName={activeClassName}
-            usthad={baseUsthad}
-          />
+          <Suspense fallback={null}>
+            <UsthadAcademicHub
+              actorId={baseUsthad.id}
+              actorName={baseUsthad.name}
+              role="usthad"
+              activeClassName={activeClassName}
+              usthad={baseUsthad}
+            />
+          </Suspense>
         </div>
 
         {/* WHATSAPP-STYLE CAMPUS MESSENGER FOR USTHAD (Class Group, Staff Room & Direct Chats) */}
@@ -5843,13 +5858,15 @@ export function UsthadDashboard() {
               : 'hidden lg:block',
           )}
         >
-          <CampusMessenger
-            role="usthad"
-            usthad={usthad}
-            activeClassName={activeClassName}
-            mobileFullScreen
-            mobileTabActive={mobileTab === 'chat'}
-          />
+          <Suspense fallback={null}>
+            <CampusMessenger
+              role="usthad"
+              usthad={usthad}
+              activeClassName={activeClassName}
+              mobileFullScreen
+              mobileTabActive={mobileTab === 'chat'}
+            />
+          </Suspense>
         </div>
         </main>
       </div>
@@ -5926,13 +5943,17 @@ export function UsthadDashboard() {
         </div>
       </nav>
 
-      <ParentReportModal
-        student={pdfReportStudent}
-        onClose={() => setPdfReportStudent(null)}
-        preparedByRole="Class Usthad"
-        preparedByName={usthad.name}
-        preparedById={usthad.staffId}
-      />
+      {pdfReportStudent ? (
+        <Suspense fallback={null}>
+          <ParentReportModal
+            student={pdfReportStudent}
+            onClose={() => setPdfReportStudent(null)}
+            preparedByRole="Class Usthad"
+            preparedByName={usthad.name}
+            preparedById={usthad.staffId}
+          />
+        </Suspense>
+      ) : null}
 
       <ConfirmActionDialog
         open={confirmResetMonthOpen}

@@ -1,106 +1,47 @@
-function getApiKey() {
-  return (
-    process.env.GEMINI_API_KEY ||
-    process.env.API_KEY ||
-    process.env.GOOGLE_API_KEY ||
-    process.env.VITE_GEMINI_API_KEY ||
-    ''
-  ).trim()
-}
+import {
+  applyCampusCors,
+  checkRateLimit,
+  getGeminiApiKeys,
+  getTtsAiClient,
+  markGeminiKeyInvalid,
+  wrapPcm24kToWavBuffer,
+} from '../_shared-runtime.js'
 
-function wrapPcm24kToWavBuffer(pcmBuffer) {
-  const sampleRate = 24000
-  const numChannels = 1
-  const bitsPerSample = 16
-  const byteRate = (sampleRate * numChannels * bitsPerSample) / 8
-  const blockAlign = (numChannels * bitsPerSample) / 8
-  const dataSize = pcmBuffer.length
-  const header = Buffer.alloc(44)
+async function synthesizeWithGeminiSdk(apiKey, voiceName, language, text) {
+  const ttsAi = getTtsAiClient(apiKey)
+  const style =
+    language === 'ar'
+      ? 'Warm, clear, confident male Arabic announcer speaking clearly'
+      : language === 'en'
+        ? 'Warm, clear, confident male English narrator speaking naturally'
+        : 'Warm, clear, confident male Malayalam narrator explaining app features naturally step by step'
 
-  header.write('RIFF', 0)
-  header.writeUInt32LE(36 + dataSize, 4)
-  header.write('WAVE', 8)
-  header.write('fmt ', 12)
-  header.writeUInt32LE(16, 16) // Subchunk1Size (PCM)
-  header.writeUInt16LE(1, 20) // AudioFormat (1 = PCM)
-  header.writeUInt16LE(numChannels, 22)
-  header.writeUInt32LE(sampleRate, 24)
-  header.writeUInt32LE(byteRate, 28)
-  header.writeUInt16LE(blockAlign, 32)
-  header.writeUInt16LE(bitsPerSample, 34)
-  header.write('data', 36)
-  header.writeUInt32LE(dataSize, 40)
-
-  return Buffer.concat([header, pcmBuffer])
-}
-
-async function synthesizeWithGeminiRest(apiKey, modelName, voiceName, text) {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    modelName,
-  )}:generateContent?key=${encodeURIComponent(apiKey)}`
-
-  const body =
-    modelName === 'gemini-3.8-flash-lite-tts'
-      ? {
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  text,
-                  speechMetadata: {
-                    style:
-                      'Warm, clear, confident male Malayalam narrator explaining app features naturally step by step',
-                  },
-                },
-              ],
-            },
-          ],
-          generationConfig: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName },
-              },
-            },
+  const response = await ttsAi.models.generateContent({
+    model: 'gemini-3.8-flash-lite-tts',
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          {
+            text,
+            speechMetadata: { style },
           },
-        }
-      : {
-          contents: [
-            {
-              role: 'user',
-              parts: [{ text }],
-            },
-          ],
-          generationConfig: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: {
-                  voiceName: voiceName === 'Orbit' ? 'Orus' : voiceName,
-                },
-              },
-            },
-          },
-        }
-
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'User-Agent': 'aistudio-build',
+        ],
+      },
+    ],
+    config: {
+      responseModalities: ['AUDIO'],
+      speechConfig: {
+        voiceConfig: {
+          prebuiltVoiceConfig: { voiceName },
+        },
+      },
     },
-    body: JSON.stringify(body),
   })
 
-  if (!res.ok) {
-    throw new Error(`Gemini TTS ${modelName} HTTP ${res.status}`)
-  }
-
-  const data = await res.json()
-  const inlineData = data?.candidates?.[0]?.content?.parts?.[0]?.inlineData
+  const inlineData = response?.candidates?.[0]?.content?.parts?.[0]?.inlineData
   if (!inlineData?.data) {
-    throw new Error(`Gemini TTS ${modelName} returned empty audio`)
+    throw new Error('Gemini TTS returned empty audio')
   }
 
   const rawMime = String(inlineData.mimeType || 'audio/wav')
@@ -129,18 +70,21 @@ async function synthesizeWithGeminiRest(apiKey, modelName, voiceName, text) {
 const memoryCache = new Map()
 
 export default async function handler(req, res) {
-  const origin = req.headers?.origin || '*'
-  res.setHeader('Access-Control-Allow-Origin', origin)
-  res.setHeader('Vary', 'Origin')
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-  res.setHeader(
-    'Access-Control-Allow-Headers',
-    'Content-Type, Authorization, Accept, X-Requested-With',
-  )
-  res.setHeader('Permissions-Policy', 'microphone=*, camera=*, autoplay=*')
+  const originAllowed = applyCampusCors(req, res, { permissionsPolicy: true })
 
   if (req.method === 'OPTIONS') {
     res.status(204).end()
+    return
+  }
+
+  if (!originAllowed) {
+    res.status(403).json({ error: 'Origin not allowed.' })
+    return
+  }
+
+  const rate = checkRateLimit(req, 'ai-tts', 45, 60_000)
+  if (!rate.allowed) {
+    res.status(429).json({ error: 'Too many speech requests. Please wait a moment.' })
     return
   }
 
@@ -160,36 +104,32 @@ export default async function handler(req, res) {
       return
     }
 
-    const apiKey = getApiKey()
-    if (apiKey) {
-      const candidates = [
-        { model: 'gemini-3.8-flash-lite-tts', voice: selectedVoice },
-        { model: 'gemini-2.5-flash-preview-tts', voice: 'Orus' },
-        { model: 'gemini-2.5-flash-preview-tts', voice: 'Charon' },
-      ]
-
-      for (const candidate of candidates) {
-        try {
-          const payload = await synthesizeWithGeminiRest(
-            apiKey,
-            candidate.model,
-            candidate.voice,
-            cleanText,
-          )
-          if (memoryCache.size > 60) {
-            const firstKey = memoryCache.keys().next().value
-            if (firstKey) memoryCache.delete(firstKey)
-          }
-          memoryCache.set(cacheKey, payload)
-          res.status(200).json(payload)
-          return
-        } catch {
-          continue
+    const apiKeys = getGeminiApiKeys({ excludeCoolingDown: true })
+    for (const apiKey of apiKeys) {
+      try {
+        const payload = await synthesizeWithGeminiSdk(
+          apiKey,
+          selectedVoice,
+          language,
+          cleanText,
+        )
+        if (memoryCache.size > 60) {
+          const firstKey = memoryCache.keys().next().value
+          if (firstKey) memoryCache.delete(firstKey)
         }
+        memoryCache.set(cacheKey, payload)
+        res.status(200).json(payload)
+        return
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        if (/API_KEY_INVALID|API key not valid|PERMISSION_DENIED/i.test(msg)) {
+          markGeminiKeyInvalid(apiKey)
+        }
+        continue
       }
     }
 
-    // Fallback: native Malayalam speech synthesis
+    // Fallback: native speech synthesis
     const rawSentences = cleanText
       .split(/(?<=[.!?।])\s+|\n+/)
       .map((s) => s.trim())

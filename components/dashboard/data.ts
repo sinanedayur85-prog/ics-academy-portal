@@ -25,6 +25,20 @@ import {
   RTDB_DATABASE_URL,
   sanitizeRtdbKey,
 } from '@/src/lib/firebase'
+import { getPortalAuthHeaders } from '@/lib/portal-session-client'
+import {
+  buildRecordedPeriodAlarmKey,
+  getUnrecordedSlotsForDate,
+  isPeriodAttendanceRecorded,
+  normalizeClassName,
+} from '@/components/dashboard/period-attendance-helpers'
+
+export {
+  buildRecordedPeriodAlarmKey,
+  getUnrecordedSlotsForDate,
+  isPeriodAttendanceRecorded,
+  normalizeClassName,
+}
 
 export type MonthlyAttendance = {
   id: string
@@ -83,14 +97,6 @@ export const ACADEMY_CLASSES: AcademyClassInfo[] = [
   { id: 'batch-14', className: '8th', fullLabel: 'Class 8th', batch: 'Batch 14' },
 ]
 
-export function normalizeClassName(raw?: string): string {
-  if (!raw) return ''
-  if (raw === 'ALL') return 'ALL'
-  return raw
-    .split('•')[0]
-    .replace(/^Class\s+/i, '')
-    .trim()
-}
 
 const RAW_CLASS_ROSTERS: {
   className: string
@@ -3231,39 +3237,6 @@ function isPeriodSubmissionDataIdentical(
 
 const RTDB_RECORDED_PERIODS_PATH = 'campusChatMeta/__recordedPeriods'
 
-export function buildRecordedPeriodAlarmKey(className: string, periodIndex: number): string {
-  const normClass = normalizeClassName(className)
-    .toUpperCase()
-    .replace(/[^A-Z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-  const pIdx = Number(periodIndex) || 0
-  if (!normClass || pIdx <= 0) return ''
-  return `${normClass}__${pIdx}`
-}
-
-export function isPeriodAttendanceRecorded(
-  submissions: Record<string, PeriodAttendanceSubmission>,
-  dateKey: string,
-  className: string,
-  periodIndex: number,
-): boolean {
-  if (!submissions || !dateKey || !className || !periodIndex) return false
-  const exactKey = `${dateKey}__${className}__${periodIndex}`
-  if (submissions[exactKey]) return true
-  const normTarget = normalizeClassName(className)
-  const targetPIdx = Number(periodIndex) || 0
-  for (const sub of Object.values(submissions)) {
-    if (!sub) continue
-    if (
-      sub.date === dateKey &&
-      Number(sub.periodIndex) === targetPIdx &&
-      normalizeClassName(sub.className) === normTarget
-    ) {
-      return true
-    }
-  }
-  return false
-}
 
 function mirrorRecordedPeriodToRtdb(
   sub: Pick<PeriodAttendanceSubmission, 'date' | 'className' | 'periodIndex' | 'submittedByName' | 'sessionStatus'>,
@@ -6184,7 +6157,7 @@ export async function pushCampusSyncToServer(payload: {
     for (const url of dispatchUrls) {
       void fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getPortalAuthHeaders() },
         body: JSON.stringify({ notification: payload.notification }),
       }).catch(() => {})
     }

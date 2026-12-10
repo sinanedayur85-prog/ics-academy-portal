@@ -1,28 +1,13 @@
-import { GoogleGenAI, ThinkingLevel } from '@google/genai'
+import { ThinkingLevel } from '@google/genai'
+import {
+  applyCampusCors,
+  checkRateLimit,
+  getGeminiApiKeys,
+  getGenAiClient,
+} from '../_shared-runtime.js'
 
 export const config = {
   maxDuration: 60,
-}
-
-function getGeminiApiKeys() {
-  const keys = []
-  const pushKey = (raw) => {
-    if (!raw || typeof raw !== 'string') return
-    for (const part of raw.split(',')) {
-      const cleaned = part.trim()
-      if (cleaned && !keys.includes(cleaned)) {
-        keys.push(cleaned)
-      }
-    }
-  }
-  pushKey(process.env.GEMINI_API_KEYS)
-  pushKey(process.env.GEMINI_API_KEY)
-  pushKey(process.env.GEMINI_API_KEY_2)
-  pushKey(process.env.GEMINI_API_KEY_3)
-  pushKey(process.env.API_KEY)
-  pushKey(process.env.GOOGLE_API_KEY)
-  pushKey(process.env.VITE_GEMINI_API_KEY)
-  return keys
 }
 
 function getBackupProviders(hasAttachments) {
@@ -85,14 +70,7 @@ function getBackupProviders(hasAttachments) {
 }
 
 function createAiClient(apiKey) {
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  })
+  return getGenAiClient(apiKey)
 }
 
 // Warm-instance model caches so unavailable (404) models are skipped in 0ms
@@ -711,22 +689,25 @@ async function tryBackupProviders({
 }
 
 export default async function handler(req, res) {
-  const origin = req.headers?.origin || '*'
-  res.setHeader('Access-Control-Allow-Origin', origin)
-  res.setHeader('Vary', 'Origin')
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-  res.setHeader(
-    'Access-Control-Allow-Headers',
-    'Content-Type, Authorization, Accept, X-Requested-With',
-  )
-  res.setHeader('Permissions-Policy', 'microphone=*, camera=*, autoplay=*')
+  const originAllowed = applyCampusCors(req, res, { permissionsPolicy: true })
 
   if (req.method === 'OPTIONS') {
     res.status(204).end()
     return
   }
 
-  const geminiKeys = getGeminiApiKeys()
+  if (!originAllowed) {
+    res.status(403).json({ error: 'Origin not allowed.' })
+    return
+  }
+
+  const rate = checkRateLimit(req, 'ai-chat', 40, 60_000)
+  if (!rate.allowed) {
+    res.status(429).json({ error: 'Too many chat requests. Please wait a moment.' })
+    return
+  }
+
+  const geminiKeys = getGeminiApiKeys({ excludeCoolingDown: true })
   const allBackupProviders = getBackupProviders(false)
 
   if (geminiKeys.length === 0 && allBackupProviders.length === 0) {

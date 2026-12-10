@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { Suspense, lazy, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import {
   BookMarked,
@@ -24,8 +24,6 @@ import {
   CampusNotificationBell,
 } from '@/components/campus-notifications'
 import { AttendanceCard } from '@/components/dashboard/attendance-card'
-import { StudentAcademicHub } from '@/components/dashboard/campus-academic-hub'
-import { CampusMessenger } from '@/components/dashboard/campus-messenger'
 import { ClassLeaderAttendanceCard } from '@/components/dashboard/class-leader-attendance-card'
 import {
   getActiveAcademyClosure,
@@ -38,9 +36,7 @@ import {
   type AttendanceOverrideMap,
   type Notice,
 } from '@/components/dashboard/data'
-import { DigitalLibrary } from '@/components/dashboard/digital-library'
 import { ExamResultCard } from '@/components/dashboard/exam-result-card'
-import { GeminiChatbot } from '@/components/dashboard/gemini-chatbot'
 import { LeaveRegister } from '@/components/dashboard/leave-register'
 import { LibraryBooks } from '@/components/dashboard/library-books'
 import { NoticeBoard } from '@/components/dashboard/notice-board'
@@ -49,6 +45,35 @@ import { Timetable } from '@/components/dashboard/timetable'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { parseNotificationHref, type ParsedNotificationTarget } from '@/lib/mobile-pdf'
 import { cn } from '@/lib/utils'
+
+const StudentAcademicHub = lazy(() =>
+  import('@/components/dashboard/campus-academic-hub').then((m) => ({
+    default: m.StudentAcademicHub,
+  })),
+)
+const CampusMessenger = lazy(() =>
+  import('@/components/dashboard/campus-messenger').then((m) => ({
+    default: m.CampusMessenger,
+  })),
+)
+const DigitalLibrary = lazy(() =>
+  import('@/components/dashboard/digital-library').then((m) => ({
+    default: m.DigitalLibrary,
+  })),
+)
+const GeminiChatbot = lazy(() =>
+  import('@/components/dashboard/gemini-chatbot').then((m) => ({
+    default: m.GeminiChatbot,
+  })),
+)
+
+function TabChunkFallback() {
+  return (
+    <div className="flex min-h-[220px] items-center justify-center rounded-2xl bg-card/60 p-6 text-xs font-medium text-muted-foreground">
+      Loading section...
+    </div>
+  )
+}
 
 const studentNavItems = [
   { label: 'Notices', href: '#notices', icon: Megaphone },
@@ -525,7 +550,9 @@ export function DashboardShell({ isClassLeader = false }: DashboardShellProps) {
         {/* 1. HOME / NOTICE BOARD & STUDENT ACADEMIC HUB */}
         <div className={cn(mobileTab === 'home' ? 'space-y-5 block' : 'hidden lg:block lg:space-y-6')}>
           <NoticeBoard studentClass={student.className} />
-          <StudentAcademicHub student={student} isClassLeader={isClassLeader} />
+          <Suspense fallback={<TabChunkFallback />}>
+            <StudentAcademicHub student={student} isClassLeader={isClassLeader} />
+          </Suspense>
         </div>
 
         {/* 2. ATTENDANCE TAB (With Class Leader Sub-Switcher on Phone/Tablet) */}
@@ -596,12 +623,14 @@ export function DashboardShell({ isClassLeader = false }: DashboardShellProps) {
               : 'hidden lg:block',
           )}
         >
-          <CampusMessenger
-            role="student"
-            student={student}
-            mobileFullScreen
-            mobileTabActive={mobileTab === 'campus-chat'}
-          />
+          <Suspense fallback={<TabChunkFallback />}>
+            <CampusMessenger
+              role="student"
+              student={student}
+              mobileFullScreen
+              mobileTabActive={mobileTab === 'campus-chat'}
+            />
+          </Suspense>
         </div>
 
         {/* 4. FULL-SCREEN AI CHATBOT TAB */}
@@ -612,7 +641,9 @@ export function DashboardShell({ isClassLeader = false }: DashboardShellProps) {
               : 'hidden lg:block',
           )}
         >
-          <GeminiChatbot student={student} mobileFullScreen />
+          <Suspense fallback={<TabChunkFallback />}>
+            <GeminiChatbot student={student} mobileFullScreen />
+          </Suspense>
         </div>
 
         {/* 5. LIBRARY, TIMETABLE & UNIVERSITY PORTAL TAB */}
@@ -654,7 +685,9 @@ export function DashboardShell({ isClassLeader = false }: DashboardShellProps) {
               : 'hidden lg:block',
           )}
         >
-          <DigitalLibrary student={student} />
+          <Suspense fallback={<TabChunkFallback />}>
+            <DigitalLibrary student={student} />
+          </Suspense>
         </div>
 
         <div

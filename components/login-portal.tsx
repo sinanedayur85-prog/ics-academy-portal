@@ -39,7 +39,6 @@ import {
   getCanonicalUsthadId,
   getPrimaryDeviceOwnerIdentity,
   normalizeAdmissionKey,
-  students,
   verifyAccountPassword,
   type ClassUsthad,
   type DeviceBoundIdentity,
@@ -171,7 +170,6 @@ type LoginPortalProps = {
   onInstitutionLogin?: () => void
 }
 
-const DEMO_STUDENT = { identifier: 'ICS-2026-0142', password: 'password123' }
 
 export function LoginPortal({
   id,
@@ -432,9 +430,7 @@ export function LoginPortal({
     }
 
     // Student
-    const matchedStudent =
-      findStudentByAdmissionNo(cleanId) ??
-      (cleanId.toUpperCase() === DEMO_STUDENT.identifier ? students[0] : undefined)
+    const matchedStudent = findStudentByAdmissionNo(cleanId)
     if (!matchedStudent) {
       setOwnerFeedback({
         kind: 'error',
@@ -547,23 +543,6 @@ export function LoginPortal({
         setInvalidRoleId(null)
         window.localStorage.setItem('loggedInStudentId', matchedStudent.id)
         window.localStorage.setItem(`ics_own_password_${matchedStudent.id}`, password)
-        window.localStorage.setItem('authRole', 'student')
-        onStudentLogin()
-        return
-      }
-      if (
-        identifier.toUpperCase() === DEMO_STUDENT.identifier &&
-        password === DEMO_STUDENT.password &&
-        onStudentLogin
-      ) {
-        if (!verifyAccountPassword(students[0].id, password)) {
-          setInvalidRoleId(role.id)
-          setErrorMessage('Incorrect password. Please enter the password set in your Profile menu.')
-          return
-        }
-        setInvalidRoleId(null)
-        window.localStorage.setItem('loggedInStudentId', students[0].id)
-        window.localStorage.setItem(`ics_own_password_${students[0].id}`, password)
         window.localStorage.setItem('authRole', 'student')
         onStudentLogin()
         return

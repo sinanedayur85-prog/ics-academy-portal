@@ -10,43 +10,35 @@ import * as webpush from 'web-push'
 import { getApps, initializeApp, type App as FirebaseAdminApp } from 'firebase-admin/app'
 import { getMessaging, type Messaging as FirebaseAdminMessaging } from 'firebase-admin/messaging'
 import fs from 'fs'
+import {
+  applyCampusCors,
+  checkRateLimit,
+  extractBearerSession,
+  getGeminiApiKeys,
+  getGenAiClient,
+  getTtsAiClient,
+  isValidPortalActorId,
+  issuePortalSessionToken,
+} from './api/_shared-runtime.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 
-function getGeminiApiKeys(): string[] {
-  const keys: string[] = []
-  const multi = process.env.GEMINI_API_KEYS
-  if (typeof multi === 'string' && multi.trim()) {
-    for (const part of multi.split(/[\s,;\n]+/)) {
-      const k = part.trim()
-      if (k && !keys.includes(k)) keys.push(k)
-    }
-  }
-  const singleEnvVars = [
-    process.env.GEMINI_API_KEY,
-    process.env.GEMINI_API_KEY_2,
-    process.env.GEMINI_API_KEY_3,
-    process.env.API_KEY,
-    process.env.GOOGLE_API_KEY,
-    process.env.VITE_GEMINI_API_KEY,
-  ]
-  for (const raw of singleEnvVars) {
-    const k = typeof raw === 'string' ? raw.trim() : ''
-    if (k && !keys.includes(k)) keys.push(k)
-  }
-  return keys
-}
-
 function createAiClientForKey(apiKey?: string) {
+  if (apiKey) return getGenAiClient(apiKey)
   return new GoogleGenAI({
-    ...(apiKey ? { apiKey } : {}),
     httpOptions: {
       headers: {
         'User-Agent': 'aistudio-build',
       },
     },
   })
+}
+
+const invalidGeminiTtsKeysUntil = new Map<string, number>()
+
+function getTtsAiClientForKey(apiKey: string): GoogleGenAI {
+  return getTtsAiClient(apiKey)
 }
 
 function getAiClient() {
@@ -1535,20 +1527,59 @@ async function startServer() {
   })
 
   app.use('/api', (req, res, next) => {
-    const origin = req.headers.origin
-    res.setHeader('Access-Control-Allow-Origin', origin || '*')
-    res.setHeader('Vary', 'Origin')
-    res.setHeader('Access-Control-Allow-Credentials', 'true')
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
-    res.setHeader(
-      'Access-Control-Allow-Headers',
-      'Content-Type, Authorization, Accept, X-Requested-With',
-    )
+    const originAllowed = applyCampusCors(req, res, {
+      methods: 'GET, POST, PUT, DELETE, OPTIONS',
+      headers: 'Content-Type, Authorization, Accept, X-Requested-With',
+    })
     if (req.method === 'OPTIONS') {
       res.status(204).end()
       return
     }
+    if (!originAllowed) {
+      res.status(403).json({ ok: false, error: 'Origin not allowed.' })
+      return
+    }
     next()
+  })
+
+  app.get('/api/auth/session', (req, res) => {
+    const claims = extractBearerSession(req)
+    if (!claims) {
+      res.status(401).json({ ok: false, authenticated: false })
+      return
+    }
+    res.json({
+      ok: true,
+      authenticated: true,
+      actorId: claims.sub,
+      role: claims.role,
+      name: claims.name,
+      expiresAt: claims.exp * 1000,
+    })
+  })
+
+  app.post('/api/auth/session', (req, res) => {
+    const rate = checkRateLimit(req, 'auth-session', 30, 60_000)
+    if (!rate.allowed) {
+      res.status(429).json({ ok: false, error: 'Too many requests. Please wait a moment.' })
+      return
+    }
+    const body = req.body ?? {}
+    const actorId = typeof body.actorId === 'string' ? body.actorId.trim() : ''
+    const role = typeof body.role === 'string' ? body.role.trim() : 'student'
+    const name = typeof body.name === 'string' ? body.name.trim().slice(0, 80) : ''
+    if (!isValidPortalActorId(actorId)) {
+      res.status(400).json({ ok: false, error: 'Valid portal actorId is required.' })
+      return
+    }
+    const issued = issuePortalSessionToken({ actorId, role, name })
+    res.json({
+      ok: true,
+      token: issued.token,
+      expiresAt: issued.expiresAt,
+      actorId: issued.claims.sub,
+      role: issued.claims.role,
+    })
   })
 
   app.get('/api/turath/search', async (req, res) => {
@@ -2220,59 +2251,75 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
         return
       }
 
-      // 1. Primary: Official Gemini 3.8 Flash Lite TTS (`gemini-3.8-flash-lite-tts`) with 'Orbit' male voice
-      try {
-        const ai = getAiClient()
-        const ttsResponse = await withTimeout(
-          ai.models.generateContent({
-            model: 'gemini-3.8-flash-lite-tts',
-            contents: [
-              {
-                role: 'user',
-                parts: [
-                  {
-                    text: cleanText,
-                    speechMetadata: {
-                      style:
-                        'Warm, clear, confident male Malayalam narrator explaining app features naturally step by step',
+      // 1. Primary: Official Gemini 3.8 Flash Lite TTS (`gemini-3.8-flash-lite-tts`) via v1beta ttsAi client
+      const ttsStyle =
+        language === 'ar'
+          ? 'Warm, clear, confident male Arabic announcer speaking clearly'
+          : language === 'en'
+            ? 'Warm, clear, confident male English narrator speaking naturally'
+            : 'Warm, clear, confident male Malayalam narrator explaining app features naturally step by step'
+      const candidateKeys = getGeminiApiKeys().filter((k) => {
+        const blockedUntil = invalidGeminiTtsKeysUntil.get(k) || 0
+        return Date.now() >= blockedUntil
+      })
+
+      for (const apiKey of candidateKeys) {
+        try {
+          const ttsAi = getTtsAiClientForKey(apiKey)
+          const ttsResponse = await withTimeout(
+            ttsAi.models.generateContent({
+              model: 'gemini-3.8-flash-lite-tts',
+              contents: [
+                {
+                  role: 'user',
+                  parts: [
+                    {
+                      text: cleanText,
+                      speechMetadata: {
+                        style: ttsStyle,
+                      },
                     },
+                  ],
+                },
+              ],
+              config: {
+                responseModalities: ['AUDIO'],
+                speechConfig: {
+                  voiceConfig: {
+                    prebuiltVoiceConfig: { voiceName: selectedVoice },
                   },
-                ],
-              },
-            ],
-            config: {
-              responseModalities: ['AUDIO'],
-              speechConfig: {
-                voiceConfig: {
-                  prebuiltVoiceConfig: { voiceName: selectedVoice },
                 },
               },
-            },
-          }),
-          18000,
-          'gemini-3.8-flash-lite-tts',
-        )
+            }),
+            18000,
+            'gemini-3.8-flash-lite-tts',
+          )
 
-        const inlineAudio =
-          ttsResponse.candidates?.[0]?.content?.parts?.[0]?.inlineData
-        if (inlineAudio?.data) {
-          const rawWavBuf = Buffer.from(inlineAudio.data, 'base64')
-          const converted = await convertWavToMp3(rawWavBuf)
-          const payload = {
-            audioBase64: converted.buffer.toString('base64'),
-            mimeType: converted.mimeType,
-            voiceUsed: selectedVoice,
+          const inlineAudio =
+            ttsResponse.candidates?.[0]?.content?.parts?.[0]?.inlineData
+          if (inlineAudio?.data) {
+            const rawWavBuf = Buffer.from(inlineAudio.data, 'base64')
+            const converted = await convertWavToMp3(rawWavBuf)
+            const payload = {
+              audioBase64: converted.buffer.toString('base64'),
+              mimeType: converted.mimeType,
+              voiceUsed: selectedVoice,
+            }
+            if (ttsCache.size > 100) {
+              const firstKey = ttsCache.keys().next().value
+              if (firstKey) ttsCache.delete(firstKey)
+            }
+            ttsCache.set(cacheKey, payload)
+            res.json(payload)
+            return
           }
-          if (ttsCache.size > 100) {
-            const firstKey = ttsCache.keys().next().value
-            if (firstKey) ttsCache.delete(firstKey)
+        } catch (err) {
+          const errMsg = err instanceof Error ? err.message : String(err)
+          if (/API_KEY_INVALID|API key not valid|PERMISSION_DENIED/i.test(errMsg)) {
+            invalidGeminiTtsKeysUntil.set(apiKey, Date.now() + 5 * 60 * 1000)
           }
-          ttsCache.set(cacheKey, payload)
-          res.json(payload)
-          return
+          continue
         }
-      } catch (err) {
-        console.warn('Gemini Orbit TTS fallback triggered:', err instanceof Error ? err.message : err)
       }
 
       // 2. Fallback: Native Malayalam speech synthesis transformed to Male baritone voice
@@ -3116,19 +3163,16 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
   }
 
   app.use('/api/push', (req, res, next) => {
-    const origin = typeof req.headers.origin === 'string' ? req.headers.origin : ''
-    const isAllowedOrigin =
-      !origin ||
-      /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.(run\.app|vercel\.app|netlify\.app)$/i.test(origin) ||
-      /^(capacitor|https?):\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)
-    if (origin && isAllowedOrigin) {
-      res.setHeader('Access-Control-Allow-Origin', origin)
-      res.setHeader('Vary', 'Origin')
-    }
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
+    const originAllowed = applyCampusCors(req, res, {
+      methods: 'GET, POST, OPTIONS',
+      headers: 'Content-Type, Authorization',
+    })
     if (req.method === 'OPTIONS') {
       res.status(204).end()
+      return
+    }
+    if (!originAllowed) {
+      res.status(403).json({ ok: false, error: 'Origin not allowed.' })
       return
     }
     next()
@@ -3276,6 +3320,16 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
 
   app.post('/api/push/dispatch', async (req, res) => {
     res.setHeader('Content-Type', 'application/json')
+    const rate = checkRateLimit(req, 'push-dispatch', 90, 60_000)
+    if (!rate.allowed) {
+      res.status(429).json({ ok: false, error: 'Rate limit exceeded for push dispatch.' })
+      return
+    }
+    const authHeader = typeof req.headers?.authorization === 'string' ? req.headers.authorization : ''
+    if (authHeader.startsWith('Bearer ') && !extractBearerSession(req)) {
+      res.status(401).json({ ok: false, error: 'Invalid or expired session token.' })
+      return
+    }
     if (!fcmMessaging) {
       res.status(200).json({ ok: false, configured: false })
       return

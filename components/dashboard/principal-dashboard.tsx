@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Image from 'next/image'
 import Link from 'next/link'
 import {
@@ -79,8 +79,6 @@ import {
   CampusNotificationBell,
 } from '@/components/campus-notifications'
 import { UsthadAlarmSettingsButton } from '@/components/usthad-class-alarm'
-import { UsthadAcademicHub } from '@/components/dashboard/campus-academic-hub'
-import { CampusMessenger } from '@/components/dashboard/campus-messenger'
 import { ClassLeaderAttendanceCard } from '@/components/dashboard/class-leader-attendance-card'
 import {
   exportPrincipalDailyAttendanceVectorPdf,
@@ -199,8 +197,23 @@ import {
 import { LibraryBooks } from '@/components/dashboard/library-books'
 import { NoticeBoard } from '@/components/dashboard/notice-board'
 import { Panel } from '@/components/dashboard/panel'
-import { ParentReportModal } from '@/components/dashboard/parent-report-modal'
 import { PrincipalSwitcher, ProfileInitialsAvatar } from '@/components/dashboard/student-switcher'
+
+const UsthadAcademicHub = lazy(() =>
+  import('@/components/dashboard/campus-academic-hub').then((m) => ({
+    default: m.UsthadAcademicHub,
+  })),
+)
+const CampusMessenger = lazy(() =>
+  import('@/components/dashboard/campus-messenger').then((m) => ({
+    default: m.CampusMessenger,
+  })),
+)
+const ParentReportModal = lazy(() =>
+  import('@/components/dashboard/parent-report-modal').then((m) => ({
+    default: m.ParentReportModal,
+  })),
+)
 import { Timetable } from '@/components/dashboard/timetable'
 import {
   exportAllClassesMasterTimetablePdf,
@@ -6397,12 +6410,14 @@ export function PrincipalDashboard() {
         {/* MONTHLY TESTS, STAR OF THE MONTH, HOLIDAY & SSF DA'WA LOGS, PRIVATE CONDUCT & ZADUL KHAIR PDF HUB (PRINCIPAL VIEW) */}
         {activeTab === 'monitor' && (
           <div className="flex flex-col gap-6">
-            <UsthadAcademicHub
-              actorId={`principal-${principal.usthadId || 'principal'}`}
-              actorName={principal.name}
-              role="principal"
-              activeClassName={selectedClassName}
-            />
+            <Suspense fallback={null}>
+              <UsthadAcademicHub
+                actorId={`principal-${principal.usthadId || 'principal'}`}
+                actorName={principal.name}
+                role="principal"
+                activeClassName={selectedClassName}
+              />
+            </Suspense>
             <StaffSecretaryPanel
               actorId={`principal-${principal.usthadId || 'principal'}`}
               actorName={principal.name}
@@ -6419,13 +6434,15 @@ export function PrincipalDashboard() {
               : 'hidden',
           )}
         >
-          <CampusMessenger
-            role="principal"
-            principal={principal}
-            activeClassName={selectedClassName}
-            mobileFullScreen
-            isMessengerVisible={activeTab === 'chat'}
-          />
+          <Suspense fallback={null}>
+            <CampusMessenger
+              role="principal"
+              principal={principal}
+              activeClassName={selectedClassName}
+              mobileFullScreen
+              isMessengerVisible={activeTab === 'chat'}
+            />
+          </Suspense>
         </div>
         </main>
       </div>
@@ -6497,14 +6514,18 @@ export function PrincipalDashboard() {
         </div>
       </nav>
 
-      <ParentReportModal
-        student={pdfReportStudent}
-        onClose={() => setPdfReportStudent(null)}
-        initialDate={selectedDate}
-        preparedByRole="Principal"
-        preparedByName={principal.name}
-        preparedById={principal.staffId}
-      />
+      {pdfReportStudent ? (
+        <Suspense fallback={null}>
+          <ParentReportModal
+            student={pdfReportStudent}
+            onClose={() => setPdfReportStudent(null)}
+            initialDate={selectedDate}
+            preparedByRole="Principal"
+            preparedByName={principal.name}
+            preparedById={principal.staffId}
+          />
+        </Suspense>
+      ) : null}
 
       <ConfirmActionDialog
         open={Boolean(confirmRestoreDialog)}

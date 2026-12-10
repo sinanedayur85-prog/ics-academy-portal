@@ -1,25 +1,11 @@
-import { GoogleGenAI, ThinkingLevel } from '@google/genai'
-
-function getApiKey() {
-  return (
-    process.env.GEMINI_API_KEY ||
-    process.env.API_KEY ||
-    process.env.GOOGLE_API_KEY ||
-    process.env.VITE_GEMINI_API_KEY ||
-    ''
-  ).trim()
-}
-
-function createAiClient(apiKey) {
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  })
-}
+import { ThinkingLevel } from '@google/genai'
+import {
+  applyCampusCors,
+  checkRateLimit,
+  getGeminiApiKeys,
+  getGenAiClient,
+  markGeminiKeyInvalid,
+} from '../_shared-runtime.js'
 
 const UNAVAILABLE_MODEL_TTL_MS = 15 * 60 * 1000
 const BUSY_MODEL_COOLDOWN_MS = 45 * 1000
@@ -63,21 +49,26 @@ function detectLanguage(text, fallbackLanguage) {
 }
 
 export default async function handler(req, res) {
-  const origin = req.headers?.origin || '*'
-  res.setHeader('Access-Control-Allow-Origin', origin)
-  res.setHeader('Vary', 'Origin')
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-  res.setHeader(
-    'Access-Control-Allow-Headers',
-    'Content-Type, Authorization, Accept, X-Requested-With',
-  )
+  const originAllowed = applyCampusCors(req, res)
 
   if (req.method === 'OPTIONS') {
     res.status(204).end()
     return
   }
 
-  const apiKey = getApiKey()
+  if (!originAllowed) {
+    res.status(403).json({ error: 'Origin not allowed.' })
+    return
+  }
+
+  const rate = checkRateLimit(req, 'ai-study-assistant', 40, 60_000)
+  if (!rate.allowed) {
+    res.status(429).json({ error: 'Too many requests. Please wait a moment.' })
+    return
+  }
+
+  const apiKeys = getGeminiApiKeys({ excludeCoolingDown: true })
+  const apiKey = apiKeys[0] || ''
 
   if (!apiKey) {
     res.status(503).json({
@@ -153,7 +144,7 @@ STRICT PRIVACY RULE: Neither Usthads nor Students are permitted to view anything
       ...candidates.filter((m) => isBusy(m)),
     ]
 
-    const ai = createAiClient(apiKey)
+    const ai = getGenAiClient(apiKey)
     const startedAt = Date.now()
 
     for (let pass = 0; pass < 2; pass++) {
@@ -212,6 +203,10 @@ STRICT PRIVACY RULE: Neither Usthads nor Students are permitted to view anything
           }
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err)
+          if (/API_KEY_INVALID|API key not valid|PERMISSION_DENIED/i.test(msg)) {
+            markGeminiKeyInvalid(apiKey)
+            break
+          }
           if (msg.includes('404') || msg.includes('NOT_FOUND')) {
             unavailableModels.set(modelName, Date.now())
             if (cachedWorkingModel === modelName) cachedWorkingModel = ''

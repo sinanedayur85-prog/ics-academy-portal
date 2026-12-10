@@ -1,41 +1,92 @@
 'use client'
 
-import { useEffect, useState } from 'react'
-import { ChevronDown } from 'lucide-react'
+import { Suspense, lazy, useEffect, useState } from 'react'
+import { ChevronDown, Loader2 } from 'lucide-react'
 import { AppUpdateBanner } from '@/components/app-update-manager'
 import { CampusMarqueeRibbon } from '@/components/campus-motion'
 import { CampusNotificationBar } from '@/components/campus-notifications'
-import { CampusCallProvider } from '@/components/dashboard/campus-call-provider'
-import { DashboardShell } from '@/components/dashboard/dashboard-shell'
-import { ACADEMY_PRINCIPAL, ensureGovernanceRtdbSync } from '@/components/dashboard/data'
-import { InstitutionManagerDashboard } from '@/components/dashboard/institution-manager-dashboard'
-import { PrincipalDashboard } from '@/components/dashboard/principal-dashboard'
+import {
+  ACADEMY_PRINCIPAL,
+  ensureGovernanceRtdbSync,
+  getCurrentSessionIdentity,
+} from '@/components/dashboard/data'
 import { startCampusProfilePhotosSync } from '@/components/dashboard/profile-photo-store'
-import { UsthadDashboard } from '@/components/dashboard/usthad-dashboard'
 import { Hero } from '@/components/hero'
 import { LoginPortal, dawaCollegeRoles, englishSchoolRoles } from '@/components/login-portal'
 import { SiteFooter } from '@/components/site-footer'
 import { SiteHeader } from '@/components/site-header'
 import { SplashIntro } from '@/components/splash-intro'
 import { UsthadClassAlarmManager } from '@/components/usthad-class-alarm'
+import { clearPortalSessionToken, ensurePortalSessionToken } from '@/lib/portal-session-client'
 import { cn } from '@/lib/utils'
+
+const CampusCallProvider = lazy(() =>
+  import('@/components/dashboard/campus-call-provider').then((m) => ({
+    default: m.CampusCallProvider,
+  })),
+)
+const DashboardShell = lazy(() =>
+  import('@/components/dashboard/dashboard-shell').then((m) => ({
+    default: m.DashboardShell,
+  })),
+)
+const UsthadDashboard = lazy(() =>
+  import('@/components/dashboard/usthad-dashboard').then((m) => ({
+    default: m.UsthadDashboard,
+  })),
+)
+const PrincipalDashboard = lazy(() =>
+  import('@/components/dashboard/principal-dashboard').then((m) => ({
+    default: m.PrincipalDashboard,
+  })),
+)
+const InstitutionManagerDashboard = lazy(() =>
+  import('@/components/dashboard/institution-manager-dashboard').then((m) => ({
+    default: m.InstitutionManagerDashboard,
+  })),
+)
+
+function DashboardLoadingFallback() {
+  return (
+    <div className="flex min-h-svh flex-col items-center justify-center gap-3 bg-background text-foreground">
+      <Loader2 className="size-7 animate-spin text-[#0095F6]" aria-hidden="true" />
+      <p className="text-xs font-medium tracking-wide text-muted-foreground">
+        Loading ICS Academy Portal...
+      </p>
+    </div>
+  )
+}
 
 const AUTH_STORAGE_KEY = 'isAuthenticated'
 const AUTH_ROLE_STORAGE_KEY = 'authRole'
 
+type PortalAuthRole = 'student' | 'class-leader' | 'usthad' | 'principal' | 'institution'
+
+function syncServerSessionForCurrentIdentity(role: PortalAuthRole) {
+  try {
+    const identity = getCurrentSessionIdentity()
+    if (identity?.actorId) {
+      void ensurePortalSessionToken({
+        actorId: identity.actorId,
+        role,
+        name: identity.actorName,
+      })
+    }
+  } catch {
+    // Non-blocking
+  }
+}
+
 export default function Page() {
   const [hasMounted, setHasMounted] = useState(false)
   const [isLoggedIn, setIsLoggedIn] = useState(false)
-  const [authRole, setAuthRole] = useState<
-    'student' | 'class-leader' | 'usthad' | 'principal' | 'institution'
-  >('student')
+  const [authRole, setAuthRole] = useState<PortalAuthRole>('student')
   const [showEnglishPortal, setShowEnglishPortal] = useState(false)
 
   useEffect(() => {
     const authenticated = window.localStorage.getItem(AUTH_STORAGE_KEY) === 'true'
     const storedRole = window.localStorage.getItem(AUTH_ROLE_STORAGE_KEY)
-    setIsLoggedIn(authenticated)
-    setAuthRole(
+    const resolvedRole: PortalAuthRole =
       storedRole === 'institution'
         ? 'institution'
         : storedRole === 'principal'
@@ -44,9 +95,14 @@ export default function Page() {
             ? 'usthad'
             : storedRole === 'class-leader'
               ? 'class-leader'
-              : 'student',
-    )
+              : 'student'
+    setIsLoggedIn(authenticated)
+    setAuthRole(resolvedRole)
     setHasMounted(true)
+
+    if (authenticated) {
+      syncServerSessionForCurrentIdentity(resolvedRole)
+    }
 
     function handleLogout() {
       window.localStorage.removeItem(AUTH_STORAGE_KEY)
@@ -57,6 +113,7 @@ export default function Page() {
       window.localStorage.removeItem('usthadStaffId')
       window.localStorage.removeItem('loggedInUsthadId')
       window.localStorage.removeItem('loggedInManagerId')
+      clearPortalSessionToken()
       // Note: 'ics_device_bound_identity_v1' is intentionally preserved on the phone
       // so the device continues receiving notifications meant for the Primary Phone Owner even while logged out!
       setIsLoggedIn(false)
@@ -79,6 +136,7 @@ export default function Page() {
       window.localStorage.setItem(AUTH_ROLE_STORAGE_KEY, nextRole)
       setAuthRole(nextRole)
       setIsLoggedIn(true)
+      syncServerSessionForCurrentIdentity(nextRole)
       window.scrollTo({ top: 0 })
     }
 
@@ -93,50 +151,35 @@ export default function Page() {
     }
   }, [])
 
-  function handleStudentLogin() {
+  function completeRoleLogin(role: PortalAuthRole) {
     window.localStorage.setItem(AUTH_STORAGE_KEY, 'true')
-    window.localStorage.setItem(AUTH_ROLE_STORAGE_KEY, 'student')
-    setAuthRole('student')
+    window.localStorage.setItem(AUTH_ROLE_STORAGE_KEY, role)
+    setAuthRole(role)
     setIsLoggedIn(true)
+    syncServerSessionForCurrentIdentity(role)
     window.dispatchEvent(new CustomEvent('ics-auth-updated'))
     window.scrollTo({ top: 0 })
+  }
+
+  function handleStudentLogin() {
+    completeRoleLogin('student')
   }
 
   function handleClassLeaderLogin() {
-    window.localStorage.setItem(AUTH_STORAGE_KEY, 'true')
-    window.localStorage.setItem(AUTH_ROLE_STORAGE_KEY, 'class-leader')
-    setAuthRole('class-leader')
-    setIsLoggedIn(true)
-    window.dispatchEvent(new CustomEvent('ics-auth-updated'))
-    window.scrollTo({ top: 0 })
+    completeRoleLogin('class-leader')
   }
 
   function handleUsthadLogin() {
-    window.localStorage.setItem(AUTH_STORAGE_KEY, 'true')
-    window.localStorage.setItem(AUTH_ROLE_STORAGE_KEY, 'usthad')
-    setAuthRole('usthad')
-    setIsLoggedIn(true)
-    window.dispatchEvent(new CustomEvent('ics-auth-updated'))
-    window.scrollTo({ top: 0 })
+    completeRoleLogin('usthad')
   }
 
   function handlePrincipalLogin() {
-    window.localStorage.setItem(AUTH_STORAGE_KEY, 'true')
-    window.localStorage.setItem(AUTH_ROLE_STORAGE_KEY, 'principal')
     window.localStorage.setItem('loggedInUsthadId', ACADEMY_PRINCIPAL.usthadId || 'usthad-07')
-    setAuthRole('principal')
-    setIsLoggedIn(true)
-    window.dispatchEvent(new CustomEvent('ics-auth-updated'))
-    window.scrollTo({ top: 0 })
+    completeRoleLogin('principal')
   }
 
   function handleInstitutionLogin() {
-    window.localStorage.setItem(AUTH_STORAGE_KEY, 'true')
-    window.localStorage.setItem(AUTH_ROLE_STORAGE_KEY, 'institution')
-    setAuthRole('institution')
-    setIsLoggedIn(true)
-    window.dispatchEvent(new CustomEvent('ics-auth-updated'))
-    window.scrollTo({ top: 0 })
+    completeRoleLogin('institution')
   }
 
   // Wait for client mount before rendering persistent auth state to prevent hydration mismatch
@@ -146,20 +189,24 @@ export default function Page() {
 
   if (isLoggedIn) {
     return (
-      <CampusCallProvider authRole={authRole}>
-        <SplashIntro />
-        <AppUpdateBanner />
-        <UsthadClassAlarmManager />
-        {authRole === 'institution' ? (
-          <InstitutionManagerDashboard />
-        ) : authRole === 'principal' ? (
-          <PrincipalDashboard />
-        ) : authRole === 'usthad' ? (
-          <UsthadDashboard />
-        ) : (
-          <DashboardShell isClassLeader={authRole === 'class-leader'} />
-        )}
-      </CampusCallProvider>
+      <Suspense fallback={<DashboardLoadingFallback />}>
+        <CampusCallProvider authRole={authRole}>
+          <SplashIntro />
+          <AppUpdateBanner />
+          <UsthadClassAlarmManager />
+          <Suspense fallback={<DashboardLoadingFallback />}>
+            {authRole === 'institution' ? (
+              <InstitutionManagerDashboard />
+            ) : authRole === 'principal' ? (
+              <PrincipalDashboard />
+            ) : authRole === 'usthad' ? (
+              <UsthadDashboard />
+            ) : (
+              <DashboardShell isClassLeader={authRole === 'class-leader'} />
+            )}
+          </Suspense>
+        </CampusCallProvider>
+      </Suspense>
     )
   }
 

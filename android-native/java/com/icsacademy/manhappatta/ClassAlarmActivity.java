@@ -1,0 +1,966 @@
+package com.icsacademy.manhappatta;
+
+import android.app.KeyguardManager;
+import android.app.NotificationManager;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.media.AudioAttributes;
+import android.media.AudioFormat;
+import android.media.AudioManager;
+import android.media.AudioTrack;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
+
+import java.util.Locale;
+
+public class ClassAlarmActivity extends AppCompatActivity {
+    public static final String EXTRA_ALARM_KIND = "ics_alarm_kind";
+    public static final String EXTRA_TITLE = "ics_alarm_title";
+    public static final String EXTRA_BODY = "ics_alarm_body";
+    public static final String EXTRA_CLASS_LABEL = "ics_alarm_class_label";
+    public static final String EXTRA_PERIOD_LABEL = "ics_alarm_period_label";
+    public static final String EXTRA_SUBJECT = "ics_alarm_subject";
+    public static final String EXTRA_TIME_RANGE = "ics_alarm_time_range";
+    public static final String EXTRA_HREF_YES = "ics_alarm_href_yes";
+    public static final String EXTRA_HREF_NO = "ics_alarm_href_no";
+    public static final String EXTRA_DURATION_SECONDS = "ics_alarm_duration_seconds";
+    public static final String EXTRA_NOTIFY_ID = "ics_alarm_notify_id";
+    public static final String EXTRA_SOUND_ENABLED = "ics_alarm_sound_enabled";
+    public static final String EXTRA_VIBRATION_ENABLED = "ics_alarm_vibration_enabled";
+    public static final String EXTRA_RINGTONE = "ics_alarm_ringtone";
+    public static final String EXTRA_IS_PREVIEW = "ics_alarm_is_preview";
+    public static final String EXTRA_IS_TEST = "ics_alarm_is_test";
+    public static final String ACTION_ALARM_DISMISSED = "com.icsacademy.manhappatta.ACTION_ALARM_DISMISSED";
+
+    private String alarmKind = "class-start";
+    private String alarmTitle = "ICS Academy Class Alarm";
+    private String alarmBody = "Time for class attendance";
+    private String classLabel = "";
+    private String periodLabel = "";
+    private String subject = "";
+    private String timeRange = "";
+    private String hrefYes = "#usthad-attendance";
+    private String hrefNo = "#usthad-attendance";
+    private int durationSeconds = 30;
+    private int remainingSeconds = 30;
+    private int notifyId = 65001;
+    private boolean soundEnabled = true;
+    private boolean vibrationEnabled = true;
+    private String ringtoneStyle = "chime";
+    private boolean isPreviewMode = false;
+    private boolean isTestMode = false;
+
+    private Typeface fontSoraBold = Typeface.DEFAULT_BOLD;
+    private Typeface fontSoraSemiBold = Typeface.DEFAULT_BOLD;
+    private Typeface fontPoppinsBold = Typeface.DEFAULT_BOLD;
+    private Typeface fontPoppinsSemiBold = Typeface.DEFAULT_BOLD;
+    private Typeface fontPoppinsRegular = Typeface.DEFAULT;
+    private Typeface fontArabicBold = Typeface.DEFAULT_BOLD;
+
+    private static AudioTrack activeChimeTrack = null;
+    private Vibrator vibrator = null;
+    private TextView countdownView = null;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private boolean receiverRegistered = false;
+
+    private final Runnable countdownTickRunnable = new Runnable() {
+        @Override
+        public void run() {
+            remainingSeconds--;
+            if (countdownView != null) {
+                countdownView.setText(formatCountdown(Math.max(0, remainingSeconds)));
+            }
+            if (remainingSeconds <= 0) {
+                stopRingAndVibrate();
+                cancelAlarmNotification();
+                finish();
+                return;
+            }
+            handler.postDelayed(this, 1000L);
+        }
+    };
+
+    private final BroadcastReceiver dismissReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null) return;
+            if (ACTION_ALARM_DISMISSED.equals(intent.getAction())) {
+                stopRingAndVibrate();
+                cancelAlarmNotification();
+                finish();
+            }
+        }
+    };
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private String formatCountdown(int seconds) {
+        return String.format(Locale.US, "00:%02d", Math.max(0, seconds));
+    }
+
+    private boolean containsArabic(String value) {
+        if (value == null || value.isEmpty()) return false;
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if (ch >= 0x0600 && ch <= 0x06FF) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private Typeface loadAppFont(String assetFileName, Typeface fallback) {
+        try {
+            Typeface loaded = Typeface.createFromAsset(getAssets(), "fonts/" + assetFileName);
+            if (loaded != null) return loaded;
+        } catch (Exception ignored) {
+        }
+        return fallback;
+    }
+
+    private void initAppFonts() {
+        fontSoraBold = loadAppFont("Sora-Bold.ttf", Typeface.DEFAULT_BOLD);
+        fontSoraSemiBold = loadAppFont("Sora-SemiBold.ttf", fontSoraBold);
+        fontPoppinsBold = loadAppFont("Poppins-Bold.ttf", Typeface.DEFAULT_BOLD);
+        fontPoppinsSemiBold = loadAppFont("Poppins-SemiBold.ttf", fontPoppinsBold);
+        fontPoppinsRegular = loadAppFont("Poppins-Regular.ttf", Typeface.DEFAULT);
+        fontArabicBold = loadAppFont("ElMessiri-Bold.ttf", Typeface.DEFAULT_BOLD);
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true);
+            setTurnScreenOn(true);
+        }
+        Window window = getWindow();
+        window.addFlags(
+            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+        );
+        WindowCompat.setDecorFitsSystemWindows(window, false);
+        window.setStatusBarColor(Color.TRANSPARENT);
+        window.setNavigationBarColor(Color.parseColor("#0A0B0E"));
+        WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, window.getDecorView());
+        if (controller != null) {
+            controller.setAppearanceLightStatusBars(false);
+            controller.setAppearanceLightNavigationBars(false);
+        }
+
+        initAppFonts();
+        readAlarmExtras(getIntent());
+
+        // Final safety guard: never display or ring if user disabled this alarm type in settings (except manual preview or test)
+        if (!isPreviewMode && !isTestMode && !ClassAlarmScheduler.isAlarmKindEnabledInPrefs(this, alarmKind)) {
+            cancelAlarmNotification();
+            finish();
+            return;
+        }
+
+        setContentView(buildAlarmPopupLayout());
+
+        try {
+            IntentFilter filter = new IntentFilter(ACTION_ALARM_DISMISSED);
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(dismissReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(dismissReceiver, filter);
+            }
+            receiverRegistered = true;
+        } catch (Exception ignored) {
+        }
+
+        startAlarmSoundAndVibrate();
+        handler.removeCallbacks(countdownTickRunnable);
+        handler.postDelayed(countdownTickRunnable, 1000L);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        readAlarmExtras(intent);
+        if (!isPreviewMode && !isTestMode && !ClassAlarmScheduler.isAlarmKindEnabledInPrefs(this, alarmKind)) {
+            stopRingAndVibrate();
+            cancelAlarmNotification();
+            finish();
+            return;
+        }
+        setContentView(buildAlarmPopupLayout());
+        startAlarmSoundAndVibrate();
+        handler.removeCallbacks(countdownTickRunnable);
+        handler.postDelayed(countdownTickRunnable, 1000L);
+    }
+
+    private void readAlarmExtras(Intent intent) {
+        if (intent == null) return;
+        String kind = intent.getStringExtra(EXTRA_ALARM_KIND);
+        String title = intent.getStringExtra(EXTRA_TITLE);
+        String body = intent.getStringExtra(EXTRA_BODY);
+        String cls = intent.getStringExtra(EXTRA_CLASS_LABEL);
+        String per = intent.getStringExtra(EXTRA_PERIOD_LABEL);
+        String sub = intent.getStringExtra(EXTRA_SUBJECT);
+        String tr = intent.getStringExtra(EXTRA_TIME_RANGE);
+        String hy = intent.getStringExtra(EXTRA_HREF_YES);
+        String hn = intent.getStringExtra(EXTRA_HREF_NO);
+        String tone = intent.getStringExtra(EXTRA_RINGTONE);
+        int dur = intent.getIntExtra(EXTRA_DURATION_SECONDS, 30);
+        int nid = intent.getIntExtra(EXTRA_NOTIFY_ID, 65001);
+
+        isPreviewMode = intent.getBooleanExtra(EXTRA_IS_PREVIEW, false);
+        isTestMode = intent.getBooleanExtra(EXTRA_IS_TEST, false);
+        alarmKind = (kind != null && !kind.trim().isEmpty()) ? kind.trim() : "class-start";
+        alarmTitle = (title != null && !title.trim().isEmpty()) ? title.trim() : "ICS Academy Class Alarm";
+        alarmBody = (body != null && !body.trim().isEmpty()) ? body.trim() : "Time for class attendance";
+        classLabel = cls != null ? cls.trim() : "";
+        periodLabel = per != null ? per.trim() : "";
+        subject = sub != null ? sub.trim() : "";
+        timeRange = tr != null ? tr.trim() : "";
+        hrefYes = (hy != null && !hy.trim().isEmpty()) ? hy.trim() : "#usthad-attendance";
+        hrefNo = (hn != null && !hn.trim().isEmpty()) ? hn.trim() : hrefYes;
+        durationSeconds = Math.max(15, Math.min(60, dur));
+        remainingSeconds = durationSeconds;
+        notifyId = nid;
+
+        String prefTone = ClassAlarmScheduler.getRingtoneInPrefs(this);
+        String resolvedTone = (tone != null && !tone.trim().isEmpty()) ? tone.trim() : prefTone;
+        ringtoneStyle = ("classic".equals(resolvedTone) || "gentle".equals(resolvedTone)) ? resolvedTone : "chime";
+
+        boolean prefSound = ClassAlarmScheduler.isSoundEnabledInPrefs(this);
+        boolean prefVibrate = ClassAlarmScheduler.isVibrationEnabledInPrefs(this);
+        if (isPreviewMode || isTestMode) {
+            soundEnabled = intent.getBooleanExtra(EXTRA_SOUND_ENABLED, prefSound);
+            vibrationEnabled = intent.getBooleanExtra(EXTRA_VIBRATION_ENABLED, prefVibrate);
+        } else {
+            soundEnabled = intent.hasExtra(EXTRA_SOUND_ENABLED)
+                ? (intent.getBooleanExtra(EXTRA_SOUND_ENABLED, prefSound) && prefSound)
+                : prefSound;
+            vibrationEnabled = intent.hasExtra(EXTRA_VIBRATION_ENABLED)
+                ? (intent.getBooleanExtra(EXTRA_VIBRATION_ENABLED, prefVibrate) && prefVibrate)
+                : prefVibrate;
+        }
+    }
+
+    private GradientDrawable makeRoundedRect(int fillColor, int radiusDp, int strokeWidthDp, int strokeColor) {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(fillColor);
+        gd.setCornerRadius(dp(radiusDp));
+        if (strokeWidthDp > 0) {
+            gd.setStroke(dp(strokeWidthDp), strokeColor);
+        }
+        return gd;
+    }
+
+    private GradientDrawable makeTopRoundedRect(int fillColor, int radiusDp) {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(fillColor);
+        float r = dp(radiusDp);
+        gd.setCornerRadii(new float[]{r, r, r, r, 0f, 0f, 0f, 0f});
+        return gd;
+    }
+
+    private GradientDrawable makeBottomRoundedRect(int fillColor, int radiusDp) {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(fillColor);
+        float r = dp(radiusDp);
+        gd.setCornerRadii(new float[]{0f, 0f, 0f, 0f, r, r, r, r});
+        return gd;
+    }
+
+    private View buildAlarmPopupLayout() {
+        boolean isFivePm = "five-pm-arabic".equals(alarmKind);
+        boolean isTenMin = "ten-min-reminder".equals(alarmKind);
+
+        int accentColor = isFivePm
+            ? Color.parseColor("#34D399")
+            : (isTenMin ? Color.parseColor("#FBBF24") : Color.parseColor("#38B6FF"));
+        int accentTintBg = isFivePm
+            ? Color.parseColor("#1A10B981")
+            : (isTenMin ? Color.parseColor("#1AF59E0B") : Color.parseColor("#1F0095F6"));
+        int accentBorder = isFivePm
+            ? Color.parseColor("#3D10B981")
+            : (isTenMin ? Color.parseColor("#3DF59E0B") : Color.parseColor("#420095F6"));
+
+        GradientDrawable backdropBg = new GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[]{
+                isFivePm ? Color.parseColor("#071513") : (isTenMin ? Color.parseColor("#141008") : Color.parseColor("#07111D")),
+                Color.parseColor("#0A0B0E"),
+                Color.parseColor("#0A0B0E")
+            }
+        );
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackground(backdropBg);
+
+        LinearLayout outer = new LinearLayout(this);
+        outer.setOrientation(LinearLayout.VERTICAL);
+        outer.setGravity(Gravity.CENTER);
+        outer.setPadding(dp(18), dp(42), dp(18), dp(28));
+
+        ViewCompat.setOnApplyWindowInsetsListener(outer, (v, insets) -> {
+            Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
+            v.setPadding(dp(18), Math.max(dp(36), bars.top + dp(18)), dp(18), Math.max(dp(24), bars.bottom + dp(18)));
+            return insets;
+        });
+
+        // Main ICS Academy Modal Card (#0B131B, 28dp corners, crisp 1dp border)
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(makeRoundedRect(Color.parseColor("#0B131B"), 28, 1, Color.parseColor("#1E2D3D")));
+        card.setClipToOutline(true);
+        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+
+        // 1. Top Header Band (#0E1B26)
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setBackground(makeTopRoundedRect(Color.parseColor("#0E1B26"), 28));
+        header.setPadding(dp(18), dp(16), dp(18), dp(16));
+
+        // ICS Academy Logo Badge
+        LinearLayout logoBox = new LinearLayout(this);
+        logoBox.setGravity(Gravity.CENTER);
+        logoBox.setBackground(makeRoundedRect(accentTintBg, 14, 1, accentBorder));
+        LinearLayout.LayoutParams logoBoxLp = new LinearLayout.LayoutParams(dp(42), dp(42));
+        logoBoxLp.rightMargin = dp(12);
+        ImageView logoImg = new ImageView(this);
+        logoImg.setImageResource(R.drawable.ics_notif_logo);
+        logoImg.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        logoBox.addView(logoImg, new LinearLayout.LayoutParams(dp(26), dp(26)));
+        header.addView(logoBox, logoBoxLp);
+
+        // Title & Brand Column
+        LinearLayout headerTextCol = new LinearLayout(this);
+        headerTextCol.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams headerTextLp = new LinearLayout.LayoutParams(
+            0,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            1.0f
+        );
+        headerTextLp.rightMargin = dp(10);
+
+        TextView alarmTypeLabel = new TextView(this);
+        if (isFivePm) {
+            alarmTypeLabel.setText("\u062a\u0630\u0643\u064a\u0631 \u0627\u0644\u062d\u0636\u0648\u0631 \u0627\u0644\u064a\u0648\u0645\u064a \u00b7 \u0665:\u0660\u0660 \u0645\u0633\u0627\u0621\u064b");
+            alarmTypeLabel.setTypeface(fontArabicBold);
+            alarmTypeLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        } else if (isTenMin) {
+            alarmTypeLabel.setText("\u062a\u0630\u0643\u064a\u0631 \u062a\u0633\u062c\u064a\u0644 \u0627\u0644\u062d\u0636\u0648\u0631 \u00b7 +10m");
+            alarmTypeLabel.setTypeface(fontArabicBold);
+            alarmTypeLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        } else {
+            alarmTypeLabel.setText("CLASS TIME ALARM");
+            alarmTypeLabel.setTypeface(fontSoraBold);
+            alarmTypeLabel.setLetterSpacing(0.11f);
+            alarmTypeLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        }
+        alarmTypeLabel.setTextColor(accentColor);
+        alarmTypeLabel.setMaxLines(1);
+        alarmTypeLabel.setEllipsize(TextUtils.TruncateAt.END);
+        headerTextCol.addView(alarmTypeLabel);
+
+        TextView academySub = new TextView(this);
+        academySub.setText("ICS Academy Manhappatta");
+        academySub.setTextColor(Color.parseColor("#94A3B8"));
+        academySub.setTypeface(fontPoppinsRegular);
+        academySub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        academySub.setMaxLines(1);
+        academySub.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams academySubLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        academySubLp.topMargin = dp(2);
+        headerTextCol.addView(academySub, academySubLp);
+        header.addView(headerTextCol, headerTextLp);
+
+        // Right Countdown Block (Sora-Bold tabular 00:30)
+        LinearLayout countdownCol = new LinearLayout(this);
+        countdownCol.setOrientation(LinearLayout.VERTICAL);
+        countdownCol.setGravity(Gravity.END);
+
+        countdownView = new TextView(this);
+        countdownView.setText(formatCountdown(remainingSeconds));
+        countdownView.setTextColor(Color.WHITE);
+        countdownView.setTypeface(fontSoraBold);
+        countdownView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f);
+        countdownView.setFontFeatureSettings("tnum");
+        countdownCol.addView(countdownView);
+
+        TextView autoStopLbl = new TextView(this);
+        autoStopLbl.setText(isFivePm
+            ? ("\u064a\u0646\u062a\u0647\u064a \u062e\u0644\u0627\u0644 " + durationSeconds + " \u062b")
+            : ("Auto-stops in " + durationSeconds + "s"));
+        autoStopLbl.setTextColor(Color.parseColor("#64748B"));
+        autoStopLbl.setTypeface(isFivePm ? fontArabicBold : fontPoppinsRegular);
+        autoStopLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        countdownCol.addView(autoStopLbl);
+        header.addView(countdownCol);
+
+        card.addView(header, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ));
+
+        // Subtle Divider
+        View topDiv = new View(this);
+        topDiv.setBackgroundColor(Color.parseColor("#182534"));
+        card.addView(topDiv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)));
+
+        // 2. Center Body
+        LinearLayout bodyWrap = new LinearLayout(this);
+        bodyWrap.setOrientation(LinearLayout.VERTICAL);
+        bodyWrap.setGravity(Gravity.CENTER_HORIZONTAL);
+        bodyWrap.setPadding(dp(22), dp(26), dp(22), dp(26));
+
+        if (isFivePm) {
+            TextView questionView = new TextView(this);
+            questionView.setText("\u0647\u0644 \u0642\u0645\u062a \u0628\u062a\u062f\u0631\u064a\u0633 \u0627\u0644\u062d\u0635\u0629 \u0627\u0644\u064a\u0648\u0645\u061f");
+            questionView.setTextColor(Color.WHITE);
+            questionView.setTypeface(fontArabicBold);
+            questionView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f);
+            questionView.setLineSpacing(dp(4), 1.15f);
+            questionView.setGravity(Gravity.CENTER);
+            bodyWrap.addView(questionView, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ));
+
+            TextView hintView = new TextView(this);
+            hintView.setText("\u064a\u0648\u062c\u062f \u062a\u0633\u062c\u064a\u0644 \u062d\u0636\u0648\u0631 \u0645\u0639\u0644\u0642 \u0644\u0647\u0630\u0627 \u0627\u0644\u064a\u0648\u0645. \u0627\u062e\u062a\u0631 (\u0646\u0639\u0645) \u0623\u0648 (\u0644\u0627).");
+            hintView.setTextColor(Color.parseColor("#CBD5E1"));
+            hintView.setTypeface(fontArabicBold);
+            hintView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            hintView.setLineSpacing(dp(2), 1.2f);
+            hintView.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            );
+            hintLp.topMargin = dp(10);
+            bodyWrap.addView(hintView, hintLp);
+
+            // Inner Class/Subject Info Box
+            String metaInfo = buildMetaLine();
+            if (!metaInfo.isEmpty() || !subject.isEmpty()) {
+                LinearLayout infoBox = new LinearLayout(this);
+                infoBox.setOrientation(LinearLayout.VERTICAL);
+                infoBox.setGravity(Gravity.CENTER_HORIZONTAL);
+                infoBox.setBackground(makeRoundedRect(Color.parseColor("#111C28"), 16, 1, Color.parseColor("#1F2F42")));
+                infoBox.setPadding(dp(16), dp(13), dp(16), dp(13));
+                LinearLayout.LayoutParams infoBoxLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                );
+                infoBoxLp.topMargin = dp(18);
+
+                if (!metaInfo.isEmpty()) {
+                    TextView metaView = new TextView(this);
+                    metaView.setText(metaInfo);
+                    metaView.setTextColor(Color.parseColor("#38B6FF"));
+                    metaView.setTypeface(fontSoraSemiBold);
+                    metaView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+                    metaView.setGravity(Gravity.CENTER);
+                    infoBox.addView(metaView);
+                }
+                if (!subject.isEmpty()) {
+                    TextView subView = new TextView(this);
+                    subView.setText(subject);
+                    subView.setTextColor(Color.WHITE);
+                    boolean subArabic = containsArabic(subject);
+                    subView.setTypeface(subArabic ? fontArabicBold : fontSoraBold);
+                    subView.setTextSize(TypedValue.COMPLEX_UNIT_SP, subArabic ? 18f : 15.5f);
+                    subView.setGravity(Gravity.CENTER);
+                    LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    );
+                    subLp.topMargin = dp(5);
+                    infoBox.addView(subView, subLp);
+                }
+                bodyWrap.addView(infoBox, infoBoxLp);
+            }
+        } else {
+            // Class Start OR +10 Min Reminder
+            String metaInfo = buildMetaLine();
+            if (!metaInfo.isEmpty()) {
+                TextView metaChip = new TextView(this);
+                metaChip.setText(metaInfo);
+                metaChip.setTextColor(accentColor);
+                metaChip.setTypeface(fontSoraSemiBold);
+                metaChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+                metaChip.setGravity(Gravity.CENTER);
+                metaChip.setBackground(makeRoundedRect(accentTintBg, 14, 1, accentBorder));
+                metaChip.setPadding(dp(14), dp(7), dp(14), dp(7));
+                bodyWrap.addView(metaChip, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ));
+            }
+
+            String primaryHeading = !subject.isEmpty() ? subject : alarmTitle;
+            boolean headingArabic = containsArabic(primaryHeading);
+            TextView headingView = new TextView(this);
+            headingView.setText(primaryHeading);
+            headingView.setTextColor(Color.WHITE);
+            headingView.setTypeface(headingArabic ? fontArabicBold : fontSoraBold);
+            headingView.setTextSize(TypedValue.COMPLEX_UNIT_SP, headingArabic ? 28f : 23f);
+            headingView.setLineSpacing(dp(3), 1.18f);
+            headingView.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams headingLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            );
+            headingLp.topMargin = dp(16);
+            bodyWrap.addView(headingView, headingLp);
+
+            if (!timeRange.isEmpty()) {
+                TextView timeView = new TextView(this);
+                timeView.setText(timeRange);
+                timeView.setTextColor(Color.parseColor("#94A3B8"));
+                timeView.setTypeface(fontSoraSemiBold);
+                timeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+                timeView.setGravity(Gravity.CENTER);
+                LinearLayout.LayoutParams timeLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                );
+                timeLp.topMargin = dp(8);
+                bodyWrap.addView(timeView, timeLp);
+            }
+
+            if (isTenMin && !alarmBody.isEmpty()) {
+                boolean bodyArabic = containsArabic(alarmBody);
+                TextView bodyView = new TextView(this);
+                bodyView.setText(alarmBody);
+                bodyView.setTextColor(Color.parseColor("#CBD5E1"));
+                bodyView.setTypeface(bodyArabic ? fontArabicBold : fontPoppinsRegular);
+                bodyView.setTextSize(TypedValue.COMPLEX_UNIT_SP, bodyArabic ? 14f : 13f);
+                bodyView.setLineSpacing(dp(2), 1.2f);
+                bodyView.setGravity(Gravity.CENTER);
+                LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                );
+                bodyLp.topMargin = dp(10);
+                bodyWrap.addView(bodyView, bodyLp);
+            }
+        }
+
+        card.addView(bodyWrap, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ));
+
+        // Subtle Divider before footer
+        View botDiv = new View(this);
+        botDiv.setBackgroundColor(Color.parseColor("#182534"));
+        card.addView(botDiv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)));
+
+        // 3. Bottom Action Section (#091017)
+        LinearLayout footer = new LinearLayout(this);
+        footer.setOrientation(LinearLayout.VERTICAL);
+        footer.setBackground(makeBottomRoundedRect(Color.parseColor("#091017"), 28));
+        footer.setPadding(dp(18), dp(18), dp(18), dp(20));
+
+        if (isFivePm) {
+            // Side-by-side Yes (Emerald) & No (Red) matching web app 1-to-1
+            LinearLayout pairRow = new LinearLayout(this);
+            pairRow.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams pairRowLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            );
+            pairRowLp.bottomMargin = dp(12);
+
+            LinearLayout yesBtn = buildActionButton(
+                "\u0646\u0639\u0645",
+                Color.parseColor("#059669"),
+                0,
+                Color.WHITE,
+                fontArabicBold,
+                19f,
+                54,
+                v -> openTargetAndClose(hrefYes)
+            );
+            LinearLayout.LayoutParams yesLp = new LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1.0f
+            );
+            yesLp.rightMargin = dp(10);
+            pairRow.addView(yesBtn, yesLp);
+
+            LinearLayout noBtn = buildActionButton(
+                "\u0644\u0627",
+                Color.parseColor("#DC2626"),
+                0,
+                Color.WHITE,
+                fontArabicBold,
+                19f,
+                54,
+                v -> openTargetAndClose(hrefNo)
+            );
+            LinearLayout.LayoutParams noLp = new LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1.0f
+            );
+            pairRow.addView(noBtn, noLp);
+            footer.addView(pairRow, pairRowLp);
+
+            LinearLayout stopArabicBtn = buildActionButton(
+                "\u0625\u064a\u0642\u0627\u0641 \u0627\u0644\u0645\u0646\u0628\u0647 \u0627\u0644\u0622\u0646",
+                Color.parseColor("#16212E"),
+                Color.parseColor("#25364A"),
+                Color.parseColor("#E2E8F0"),
+                fontArabicBold,
+                13.5f,
+                48,
+                v -> {
+                    stopRingAndVibrate();
+                    cancelAlarmNotification();
+                    finish();
+                }
+            );
+            footer.addView(stopArabicBtn, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ));
+        } else {
+            LinearLayout openBtn = buildActionButton(
+                "Open Class Attendance",
+                Color.parseColor("#0095F6"),
+                0,
+                Color.WHITE,
+                fontPoppinsBold,
+                15f,
+                54,
+                v -> openTargetAndClose(hrefYes)
+            );
+            LinearLayout.LayoutParams openLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            );
+            openLp.bottomMargin = dp(12);
+            footer.addView(openBtn, openLp);
+
+            LinearLayout stopBtn = buildActionButton(
+                "Stop Alarm",
+                Color.parseColor("#16212E"),
+                Color.parseColor("#25364A"),
+                Color.parseColor("#F1F5F9"),
+                fontPoppinsSemiBold,
+                14.5f,
+                50,
+                v -> {
+                    stopRingAndVibrate();
+                    cancelAlarmNotification();
+                    finish();
+                }
+            );
+            footer.addView(stopBtn, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ));
+        }
+
+        card.addView(footer, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ));
+
+        outer.addView(card, cardLp);
+        scroll.addView(outer);
+        return scroll;
+    }
+
+    private String buildMetaLine() {
+        StringBuilder sb = new StringBuilder();
+        if (!classLabel.isEmpty()) {
+            sb.append("Class ").append(classLabel);
+        }
+        if (!periodLabel.isEmpty()) {
+            if (sb.length() > 0) sb.append(" \u00b7 ");
+            sb.append(periodLabel);
+        }
+        return sb.toString();
+    }
+
+    private LinearLayout buildActionButton(
+        String labelText,
+        int bgColor,
+        int borderColor,
+        int textColor,
+        Typeface typeface,
+        float textSizeSp,
+        int minHeightDp,
+        View.OnClickListener listener
+    ) {
+        LinearLayout btn = new LinearLayout(this);
+        btn.setOrientation(LinearLayout.HORIZONTAL);
+        btn.setGravity(Gravity.CENTER);
+        btn.setMinimumHeight(dp(minHeightDp));
+        btn.setPadding(dp(18), dp(12), dp(18), dp(12));
+        btn.setBackground(makeRoundedRect(bgColor, 16, borderColor != 0 ? 1 : 0, borderColor));
+        btn.setClickable(true);
+        btn.setFocusable(true);
+        btn.setOnClickListener(listener);
+
+        TextView txt = new TextView(this);
+        txt.setText(labelText);
+        txt.setTextColor(textColor);
+        txt.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp);
+        txt.setTypeface(typeface);
+        txt.setGravity(Gravity.CENTER);
+        btn.addView(txt);
+        return btn;
+    }
+
+    private void openTargetAndClose(String targetHref) {
+        stopRingAndVibrate();
+        cancelAlarmNotification();
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+                if (km != null && km.isKeyguardLocked()) {
+                    km.requestDismissKeyguard(this, null);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        String safeHref = MainActivity.sanitizeTargetHref(targetHref);
+        if (safeHref.isEmpty()) {
+            safeHref = "#usthad-attendance";
+        }
+
+        Intent mainIntent = new Intent(this, MainActivity.class);
+        mainIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        mainIntent.putExtra(MainActivity.EXTRA_TARGET_HREF, safeHref);
+        mainIntent.putExtra(EXTRA_NOTIFY_ID, notifyId);
+        startActivity(mainIntent);
+        finish();
+    }
+
+    public static short[] synthesizeAppChimePcm(String style, int sampleRate) {
+        // Matches the exact 1.75s ICS Academy chime cadence & notes from the web app
+        // (Academy Chime, Classic Bell, Gentle Pulse) so closed-app & in-app sound identical.
+        int totalSamples = (int) Math.round(sampleRate * 1.75);
+        double[] mix = new double[totalSamples];
+
+        double[][] notes;
+        boolean useTrianglePrimary;
+        if ("classic".equals(style)) {
+            useTrianglePrimary = true;
+            notes = new double[][]{
+                {880.00, 0.00, 0.22, 0.42},
+                {1174.66, 0.24, 0.22, 0.42},
+                {880.00, 0.50, 0.22, 0.42},
+                {1174.66, 0.74, 0.34, 0.42}
+            };
+        } else if ("gentle".equals(style)) {
+            useTrianglePrimary = false;
+            notes = new double[][]{
+                {523.25, 0.00, 0.48, 0.36},
+                {659.25, 0.32, 0.55, 0.36}
+            };
+        } else {
+            useTrianglePrimary = false;
+            notes = new double[][]{
+                {1046.50, 0.00, 0.34, 0.40},
+                {1318.51, 0.22, 0.36, 0.40},
+                {1567.98, 0.44, 0.52, 0.42}
+            };
+        }
+
+        double twoPi = 2.0 * Math.PI;
+        double invPi = 2.0 / Math.PI;
+        for (double[] note : notes) {
+            double freq = note[0];
+            double startSec = note[1];
+            double durSec = note[2];
+            double gain = note[3];
+            int startIdx = Math.max(0, (int) Math.round(startSec * sampleRate));
+            int endIdx = Math.min(totalSamples, (int) Math.round((startSec + durSec + 0.02) * sampleRate));
+            double attackSec = 0.022;
+            double decayWindow = Math.max(0.05, durSec - attackSec);
+
+            for (int i = startIdx; i < endIdx; i++) {
+                double dt = (i - startIdx) / (double) sampleRate;
+                if (dt < 0.0 || dt > durSec) continue;
+
+                double env = dt < attackSec
+                    ? (dt / attackSec)
+                    : Math.exp(-5.2 * (dt - attackSec) / decayWindow);
+                double harmEnv = dt < 0.018
+                    ? (dt / 0.018)
+                    : Math.exp(-7.0 * (dt - 0.018) / Math.max(0.04, durSec * 0.7));
+
+                double phase1 = twoPi * freq * dt;
+                double primaryWave = useTrianglePrimary
+                    ? (invPi * Math.asin(Math.sin(phase1)))
+                    : Math.sin(phase1);
+                double harmonicWave = invPi * Math.asin(Math.sin(phase1 * 2.0));
+
+                mix[i] += (primaryWave * gain * env) + (harmonicWave * (gain * 0.24) * harmEnv);
+            }
+        }
+
+        short[] pcm = new short[totalSamples];
+        for (int i = 0; i < totalSamples; i++) {
+            double v = mix[i];
+            if (v > 0.96) v = 0.96;
+            else if (v < -0.96) v = -0.96;
+            pcm[i] = (short) Math.round(v * 32767.0);
+        }
+        return pcm;
+    }
+
+    private void startAlarmSoundAndVibrate() {
+        stopLocalRingAndVibrateOnly();
+        // If ClassAlarmService foreground service is already playing this alarm, do NOT play a second overlapping track!
+        if (!isPreviewMode && ClassAlarmService.isPlayingForNotifyId(notifyId)) {
+            return;
+        }
+        if (soundEnabled) {
+            synchronized (ClassAlarmActivity.class) {
+                try {
+                    int sampleRate = 44100;
+                    short[] pcm = synthesizeAppChimePcm(ringtoneStyle, sampleRate);
+                    int bufferBytes = pcm.length * 2;
+                    AudioAttributes attrs = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build();
+                    AudioFormat format = new AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build();
+                    AudioTrack track = new AudioTrack(
+                        attrs,
+                        format,
+                        bufferBytes,
+                        AudioTrack.MODE_STATIC,
+                        AudioManager.AUDIO_SESSION_ID_GENERATE
+                    );
+                    track.write(pcm, 0, pcm.length);
+                    track.setLoopPoints(0, pcm.length, -1);
+                    activeChimeTrack = track;
+                    track.play();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+
+        if (vibrationEnabled) {
+            try {
+                vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+                if (vibrator != null && vibrator.hasVibrator()) {
+                    long[] pattern = new long[]{0L, 450L, 200L, 450L, 650L};
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        vibrator.vibrate(VibrationEffect.createWaveform(pattern, 0));
+                    } else {
+                        vibrator.vibrate(pattern, 0);
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void stopLocalRingAndVibrateOnly() {
+        synchronized (ClassAlarmActivity.class) {
+            try {
+                if (activeChimeTrack != null) {
+                    try {
+                        activeChimeTrack.pause();
+                        activeChimeTrack.flush();
+                        activeChimeTrack.stop();
+                    } catch (Exception ignored) {
+                    }
+                    try {
+                        activeChimeTrack.release();
+                    } catch (Exception ignored) {
+                    }
+                    activeChimeTrack = null;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        try {
+            if (vibrator != null) {
+                vibrator.cancel();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void stopRingAndVibrate() {
+        stopLocalRingAndVibrateOnly();
+        if (!isPreviewMode) {
+            ClassAlarmService.stopAlarm(this, false);
+        }
+    }
+
+    private void cancelAlarmNotification() {
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null && notifyId != 0) {
+                nm.cancel(notifyId);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        handler.removeCallbacks(countdownTickRunnable);
+        stopRingAndVibrate();
+        if (receiverRegistered) {
+            try {
+                unregisterReceiver(dismissReceiver);
+            } catch (Exception ignored) {
+            }
+            receiverRegistered = false;
+        }
+        super.onDestroy();
+    }
+}

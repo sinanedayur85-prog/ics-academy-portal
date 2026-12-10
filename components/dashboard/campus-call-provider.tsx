@@ -16,6 +16,7 @@ import {
   set as rtdbSet,
   update as rtdbUpdate,
 } from 'firebase/database'
+import { getPortalAuthHeaders } from '@/lib/portal-session-client'
 import {
   ChevronDown,
   Maximize2,
@@ -72,7 +73,7 @@ function dispatchCallPushSignal(callPayload: {
   for (const url of endpoints) {
     fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...getPortalAuthHeaders() },
       body,
     }).catch(() => {})
   }

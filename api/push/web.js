@@ -12,23 +12,7 @@ import {
   upsertUsthadAlarmSchedule,
   upsertWebPushSub,
 } from '../_push-web-store.js'
-
-function applyCors(req, res) {
-  const origin = typeof req.headers?.origin === 'string' ? req.headers.origin : ''
-  const isAllowedOrigin =
-    !origin ||
-    /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.(vercel\.app|run\.app|netlify\.app)$/i.test(origin) ||
-    /^(capacitor|https?):\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)
-
-  if (origin && isAllowedOrigin) {
-    res.setHeader('Access-Control-Allow-Origin', origin)
-    res.setHeader('Vary', 'Origin')
-  }
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
-  res.setHeader('Cache-Control', 'no-store')
-  res.setHeader('Content-Type', 'application/json')
-}
+import { applyCampusCors, checkRateLimit } from '../_shared-runtime.js'
 
 function resolveAction(req) {
   const qAction = typeof req.query?.action === 'string' ? req.query.action.trim().toLowerCase() : ''
@@ -44,14 +28,30 @@ function resolveAction(req) {
 }
 
 export default async function handler(req, res) {
-  applyCors(req, res)
+  const originAllowed = applyCampusCors(req, res, {
+    methods: 'GET, POST, OPTIONS',
+    headers: 'Content-Type, Authorization',
+    jsonContentType: true,
+  })
 
   if (req.method === 'OPTIONS') {
     res.status(204).end()
     return
   }
 
+  if (!originAllowed) {
+    res.status(403).json({ ok: false, error: 'Origin not allowed.' })
+    return
+  }
+
   const action = resolveAction(req)
+  if (req.method === 'POST') {
+    const rate = checkRateLimit(req, `push-web-${action}`, 60, 60_000)
+    if (!rate.allowed) {
+      res.status(429).json({ ok: false, error: 'Too many requests. Please try again shortly.' })
+      return
+    }
+  }
 
   try {
     if (action === 'vapid-public-key') {
