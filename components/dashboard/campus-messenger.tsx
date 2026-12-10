@@ -110,867 +110,91 @@ import {
 } from '@/lib/mobile-pdf'
 import { rtdb, sanitizeRtdbKey } from '@/src/lib/firebase'
 import { cn } from '@/lib/utils'
+import {
+  type CampusMessengerProps,
+  type ChatCallMeta,
+  type ChatContactMeta,
+  type ChatCustomList,
+  type ChatLocationMeta,
+  type ChatMessage,
+  type ChatPollMeta,
+  type ChatPollOption,
+  type ChatPresenceEntry,
+  type ChatReplyRef,
+  type ChatRoomDescriptor,
+  type ChatRoomMeta,
+  type ChatTypingEntry,
+  type ChatUserSettings,
+  type LightboxImageState,
+  type MessengerRole,
+  type ProfilePhotoViewerState,
+} from '@/components/dashboard/messenger/types'
+import {
+  CHAT_SYNC_BASES,
+  DEFAULT_CHAT_SETTINGS,
+  LOCAL_CHAT_MESSAGES_KEY,
+  LOCAL_CHAT_META_KEY,
+  LOCAL_CHAT_SETTINGS_KEY,
+  QUICK_REACTIONS,
+  STAFF_ROOM_ID,
+  buildFirestoreChatMessagePayload,
+  buildInitialSeedMessages,
+  buildInitialSeedMeta,
+  createSynthesizedVoiceWavDataUrl,
+  extractActorIdsFromRtdb,
+  formatChatTime,
+  formatInstagramDateDivider,
+  formatInstagramRelativeTime,
+  formatLastSeenStatus,
+  formatMessengerDisplayName,
+  formatMessengerStudentName,
+  formatReceiptTimestamp,
+  formatSidebarDateOrTime,
+  formatVoiceDuration,
+  formatVoiceDurationPadded,
+  getIstDayNumber,
+  getMessengerAvatarText,
+  getOrderedChatSyncBases,
+  loadChatSettings,
+  loadLocalMessages,
+  loadLocalMeta,
+  makeBatchRoomId,
+  makeDirectRoomId,
+  mergeTimestampMaps,
+  playSubtleSendSound,
+  prepareMediaUrlForFirestore,
+  resolveActorDirectoryProfile,
+  sanitizeFirestoreDocId,
+  sanitizeTimestampMap,
+  stripUndefinedForRtdb,
+} from '@/components/dashboard/messenger/helpers'
+import {
+  AddToListModal,
+  ClearChatModal,
+  CreatePollModal,
+  DeleteMessageDialog,
+  ForwardToModal,
+  PhotoLightboxModal,
+  PollVotesModal,
+  ProfilePhotoViewerModal,
+  SendLocationModal,
+  ShareContactModal,
+  StarredMessagesModal,
+} from '@/components/dashboard/messenger/modals'
+import {
+  ChatSettingsModal,
+  NewChatDirectoryModal,
+} from '@/components/dashboard/messenger/directory-and-settings-modals'
+
+export * from '@/components/dashboard/messenger/types'
+export { makeDirectRoomId, makeBatchRoomId, STAFF_ROOM_ID }
+
+void CHAT_SYNC_BASES
+void DEFAULT_CHAT_SETTINGS
+void buildInitialSeedMessages
+void buildInitialSeedMeta
 
-export type MessengerRole = 'student' | 'usthad' | 'principal'
 
-export interface ChatReplyRef {
-  messageId: string
-  senderName: string
-  previewText: string
-}
-
-export interface ChatCallMeta {
-  callId: string
-  callType: CallMediaType
-  callStatus: CampusCallStatus
-  durationSec?: number
-  callerId: string
-  calleeId: string
-}
-
-export interface ChatLocationMeta {
-  label: string
-  address?: string
-  latitude: number
-  longitude: number
-}
-
-export interface ChatContactMeta {
-  actorId: string
-  name: string
-  role: MessengerRole
-  subtitle?: string
-  avatarUrl?: string
-}
-
-export interface ChatPollOption {
-  id: string
-  text: string
-}
-
-export interface ChatPollMeta {
-  question: string
-  options: ChatPollOption[]
-  allowMultiple: boolean
-  votes: Record<string, string[]>
-}
-
-export interface ChatCustomList {
-  id: string
-  name: string
-  roomIds: string[]
-}
-
-export interface ChatMessage {
-  id: string
-  roomId: string
-  senderId: string
-  senderName: string
-  senderRole: MessengerRole
-  senderBadge?: string
-  text: string
-  mediaType: 'none' | 'voice' | 'image' | 'pdf' | 'call' | 'location' | 'contact' | 'poll'
-  callMeta?: ChatCallMeta
-  locationMeta?: ChatLocationMeta
-  contactMeta?: ChatContactMeta
-  pollMeta?: ChatPollMeta
-  mediaUrl?: string
-  mediaName?: string
-  mediaSizeLabel?: string
-  mediaDurationSec?: number
-  imageQuality?: 'standard' | 'hd'
-  imageDimensions?: string
-  replyTo?: ChatReplyRef
-  reactions: Record<string, string[]>
-  deliveredTo?: string[]
-  deliveredAtMap?: Record<string, number>
-  readBy: string[]
-  readAtMap?: Record<string, number>
-  starredBy?: string[]
-  isForwarded?: boolean
-  isDeleted?: boolean
-  deletedBy?: string
-  deletedById?: string
-  deletedFor?: string[]
-  createdAt: string
-  createdAtMs: number
-}
-
-export interface ChatRoomMeta {
-  roomId: string
-  onlyAdminsCanPost: boolean
-  pinnedMessageId: string | null
-  groupAvatarUrl?: string
-  adminActorIds?: string[]
-  updatedAtMs: number
-}
-
-export interface ChatPresenceEntry {
-  actorId: string
-  actorName: string
-  actorRole: MessengerRole
-  lastSeenMs: number
-  isOnline?: boolean
-  hideOnline?: boolean
-}
-
-export interface ChatUserSettings {
-  showOnlineStatus: boolean
-  sendReadReceipts: boolean
-  enterToSend: boolean
-  soundEffects: boolean
-  chatFontSize: 'small' | 'medium' | 'large'
-  chatWallpaper: 'default' | 'pitch_dark' | 'soft_mint' | 'warm_slate'
-  defaultImageQuality: 'standard' | 'hd'
-}
-
-export interface ChatTypingEntry {
-  actorId: string
-  actorName: string
-  mode: 'typing' | 'recording' | 'idle'
-  updatedAtMs: number
-}
-
-export interface ChatRoomDescriptor {
-  roomId: string
-  type: 'batch_group' | 'staff_group' | 'direct_usthad' | 'direct_student'
-  title: string
-  searchName?: string
-  subtitle: string
-  badgeLabel: string
-  batchName?: string
-  peerId?: string
-  peerRole?: MessengerRole
-  avatarText: string
-  avatarUrl?: string
-  isStaffOnly?: boolean
-}
-
-const LOCAL_CHAT_MESSAGES_KEY = 'ics_campus_messenger_messages_v2'
-const LOCAL_CHAT_META_KEY = 'ics_campus_messenger_meta_v2'
-const LOCAL_CHAT_SETTINGS_KEY = 'ics_campus_chat_settings_v1'
-const QUICK_REACTIONS = ['👍', '❤️', '🤲', '📚', '✅', '🌟'] as const
-
-const DEFAULT_CHAT_SETTINGS: ChatUserSettings = {
-  showOnlineStatus: true,
-  sendReadReceipts: true,
-  enterToSend: true,
-  soundEffects: true,
-  chatFontSize: 'medium',
-  chatWallpaper: 'default',
-  defaultImageQuality: 'standard',
-}
-
-function loadChatSettings(): ChatUserSettings {
-  if (typeof window === 'undefined') return DEFAULT_CHAT_SETTINGS
-  try {
-    const raw = window.localStorage.getItem(LOCAL_CHAT_SETTINGS_KEY)
-    if (!raw) return DEFAULT_CHAT_SETTINGS
-    const parsed = JSON.parse(raw) as Partial<ChatUserSettings>
-    return {
-      showOnlineStatus:
-        typeof parsed.showOnlineStatus === 'boolean'
-          ? parsed.showOnlineStatus
-          : DEFAULT_CHAT_SETTINGS.showOnlineStatus,
-      sendReadReceipts:
-        typeof parsed.sendReadReceipts === 'boolean'
-          ? parsed.sendReadReceipts
-          : DEFAULT_CHAT_SETTINGS.sendReadReceipts,
-      enterToSend:
-        typeof parsed.enterToSend === 'boolean'
-          ? parsed.enterToSend
-          : DEFAULT_CHAT_SETTINGS.enterToSend,
-      soundEffects:
-        typeof parsed.soundEffects === 'boolean'
-          ? parsed.soundEffects
-          : DEFAULT_CHAT_SETTINGS.soundEffects,
-      chatFontSize:
-        parsed.chatFontSize === 'small' ||
-        parsed.chatFontSize === 'medium' ||
-        parsed.chatFontSize === 'large'
-          ? parsed.chatFontSize
-          : DEFAULT_CHAT_SETTINGS.chatFontSize,
-      chatWallpaper:
-        parsed.chatWallpaper === 'default' ||
-        parsed.chatWallpaper === 'pitch_dark' ||
-        parsed.chatWallpaper === 'soft_mint' ||
-        parsed.chatWallpaper === 'warm_slate'
-          ? parsed.chatWallpaper
-          : DEFAULT_CHAT_SETTINGS.chatWallpaper,
-      defaultImageQuality:
-        parsed.defaultImageQuality === 'hd' || parsed.defaultImageQuality === 'standard'
-          ? parsed.defaultImageQuality
-          : DEFAULT_CHAT_SETTINGS.defaultImageQuality,
-    }
-  } catch {
-    return DEFAULT_CHAT_SETTINGS
-  }
-}
-
-function playSubtleSendSound() {
-  if (typeof window === 'undefined') return
-  try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
-    if (!AudioCtx) return
-    const ctx = new AudioCtx()
-    const osc = ctx.createOscillator()
-    const gain = ctx.createGain()
-    osc.type = 'sine'
-    osc.frequency.setValueAtTime(520, ctx.currentTime)
-    osc.frequency.exponentialRampToValueAtTime(740, ctx.currentTime + 0.06)
-    gain.gain.setValueAtTime(0.04, ctx.currentTime)
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.07)
-    osc.connect(gain)
-    gain.connect(ctx.destination)
-    osc.start()
-    osc.stop(ctx.currentTime + 0.07)
-  } catch {
-    // Ignore audio context restrictions
-  }
-}
-
-const CHAT_SYNC_BASES = [
-  '/api/campus/chat',
-  'https://ais-pre-rhfqjrwneaewkmnanoof2j-896319436298.asia-east1.run.app/api/campus/chat',
-  'https://ais-dev-rhfqjrwneaewkmnanoof2j-896319436298.asia-east1.run.app/api/campus/chat',
-]
-
-function getOrderedChatSyncBases(): string[] {
-  if (typeof window === 'undefined') return ['/api/campus/chat']
-  const isCapacitorOrLocal =
-    Boolean((window as unknown as { ICSNativeBridge?: unknown }).ICSNativeBridge) ||
-    window.location.protocol === 'capacitor:' ||
-    (window.location.hostname === 'localhost' && /Android/i.test(navigator.userAgent))
-
-  if (isCapacitorOrLocal) {
-    return [
-      'https://ais-pre-rhfqjrwneaewkmnanoof2j-896319436298.asia-east1.run.app/api/campus/chat',
-      'https://ais-dev-rhfqjrwneaewkmnanoof2j-896319436298.asia-east1.run.app/api/campus/chat',
-      '/api/campus/chat',
-    ]
-  }
-  return CHAT_SYNC_BASES
-}
-
-function sanitizeFirestoreDocId(raw: string): string {
-  return raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128) || 'doc'
-}
-
-async function prepareMediaUrlForFirestore(
-  mediaType: ChatMessage['mediaType'],
-  mediaUrl?: string,
-): Promise<string | undefined> {
-  if (!mediaUrl || mediaUrl.startsWith('blob:')) return undefined
-  if (mediaUrl.length <= 720000) return mediaUrl
-  if (
-    mediaType === 'image' &&
-    mediaUrl.startsWith('data:image/') &&
-    typeof window !== 'undefined'
-  ) {
-    const attemptCompress = (maxDim: number, quality: number) =>
-      new Promise<string | undefined>((resolve) => {
-        const img = new window.Image()
-        img.onload = () => {
-          try {
-            const w = Math.max(1, img.naturalWidth || img.width || 1280)
-            const h = Math.max(1, img.naturalHeight || img.height || 960)
-            const scale = Math.max(w, h) > maxDim ? maxDim / Math.max(w, h) : 1
-            const canvas = document.createElement('canvas')
-            canvas.width = Math.max(1, Math.round(w * scale))
-            canvas.height = Math.max(1, Math.round(h * scale))
-            const ctx = canvas.getContext('2d')
-            if (!ctx) {
-              resolve(undefined)
-              return
-            }
-            ctx.imageSmoothingEnabled = true
-            ctx.imageSmoothingQuality = 'high'
-            ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
-            const compressed = canvas.toDataURL('image/jpeg', quality)
-            resolve(compressed.length <= 740000 ? compressed : undefined)
-          } catch {
-            resolve(undefined)
-          }
-        }
-        img.onerror = () => resolve(undefined)
-        img.src = mediaUrl
-      })
-    const firstPass = await attemptCompress(1440, 0.76)
-    if (firstPass) return firstPass
-    return attemptCompress(960, 0.65)
-  }
-  return undefined
-}
-
-function extractActorIdsFromRtdb(
-  mapVal: unknown,
-  arrayVal: unknown,
-  fallbackSenderId?: string,
-): string[] {
-  const out = new Set<string>()
-  if (mapVal && typeof mapVal === 'object' && !Array.isArray(mapVal)) {
-    for (const [k, v] of Object.entries(mapVal as Record<string, unknown>)) {
-      if (v) out.add(String(k))
-    }
-  }
-  if (Array.isArray(arrayVal)) {
-    for (const item of arrayVal) {
-      if (item) out.add(String(item))
-    }
-  }
-  if (fallbackSenderId) {
-    out.add(String(fallbackSenderId))
-  }
-  return Array.from(out)
-}
-
-function stripUndefinedForRtdb<T>(value: T): T {
-  if (Array.isArray(value)) {
-    return value
-      .filter((item) => item !== undefined)
-      .map((item) => stripUndefinedForRtdb(item)) as unknown as T
-  }
-  if (value && typeof value === 'object') {
-    const clean: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      if (v !== undefined) {
-        clean[k] = stripUndefinedForRtdb(v)
-      }
-    }
-    return clean as T
-  }
-  return value
-}
-
-function buildFirestoreChatMessagePayload(msg: ChatMessage, safeMediaUrl?: string) {
-  const senderKey = sanitizeRtdbKey(msg.senderId)
-  const deliveredList =
-    Array.isArray(msg.deliveredTo) && msg.deliveredTo.length > 0
-      ? msg.deliveredTo.slice(0, 300)
-      : [msg.senderId]
-  const deliveredToMap: Record<string, boolean> = {}
-  for (const id of deliveredList) {
-    deliveredToMap[sanitizeRtdbKey(id)] = true
-  }
-  deliveredToMap[senderKey] = true
-
-  const readList =
-    Array.isArray(msg.readBy) && msg.readBy.length > 0 ? msg.readBy.slice(0, 300) : [msg.senderId]
-  const readByMap: Record<string, boolean> = {}
-  for (const id of readList) {
-    readByMap[sanitizeRtdbKey(id)] = true
-  }
-  readByMap[senderKey] = true
-
-  const starredByMap: Record<string, boolean> = {}
-  if (Array.isArray(msg.starredBy)) {
-    for (const id of msg.starredBy.slice(0, 300)) {
-      starredByMap[sanitizeRtdbKey(id)] = true
-    }
-  }
-
-  const deletedForMap: Record<string, boolean> = {}
-  if (Array.isArray(msg.deletedFor)) {
-    for (const id of msg.deletedFor.slice(0, 300)) {
-      deletedForMap[sanitizeRtdbKey(id)] = true
-    }
-  }
-
-  const payload: Record<string, unknown> = {
-    id: msg.id,
-    campusId: 'ics-academy',
-    roomId: msg.roomId.slice(0, 160),
-    senderId: msg.senderId,
-    senderName: (msg.senderName || 'Campus Member').slice(0, 120),
-    senderRole: msg.senderRole,
-    text: (msg.text || '').slice(0, 8000),
-    mediaType: msg.mediaType,
-    reactions: msg.reactions || {},
-    deliveredToMap,
-    deliveredAtMap:
-      msg.deliveredAtMap && typeof msg.deliveredAtMap === 'object' ? msg.deliveredAtMap : {},
-    readByMap,
-    readAtMap: msg.readAtMap && typeof msg.readAtMap === 'object' ? msg.readAtMap : {},
-    starredByMap,
-    isForwarded: Boolean(msg.isForwarded),
-    deletedForMap,
-    isDeleted: Boolean(msg.isDeleted),
-    createdAtMs: Math.floor(msg.createdAtMs || Date.now()),
-  }
-
-  if (msg.senderBadge) payload.senderBadge = msg.senderBadge.slice(0, 80)
-  if (safeMediaUrl && safeMediaUrl.length <= 750000) payload.mediaUrl = safeMediaUrl
-  if (msg.mediaName) payload.mediaName = msg.mediaName.slice(0, 200)
-  if (msg.mediaSizeLabel) payload.mediaSizeLabel = msg.mediaSizeLabel.slice(0, 64)
-  if (typeof msg.mediaDurationSec === 'number') {
-    payload.mediaDurationSec = Math.max(0, Math.min(3600, Math.round(msg.mediaDurationSec)))
-  }
-  if (msg.imageQuality === 'standard' || msg.imageQuality === 'hd') {
-    payload.imageQuality = msg.imageQuality
-  }
-  if (msg.imageDimensions) payload.imageDimensions = msg.imageDimensions.slice(0, 40)
-  if (msg.replyTo) {
-    payload.replyTo = {
-      messageId: String(msg.replyTo.messageId).slice(0, 128),
-      senderName: String(msg.replyTo.senderName).slice(0, 120),
-      previewText: String(msg.replyTo.previewText).slice(0, 200),
-    }
-  }
-  if (msg.callMeta) {
-    payload.callMeta = stripUndefinedForRtdb(msg.callMeta)
-  }
-  if (msg.locationMeta) {
-    payload.locationMeta = {
-      label: String(msg.locationMeta.label || 'Shared Location').slice(0, 140),
-      ...(msg.locationMeta.address
-        ? { address: String(msg.locationMeta.address).slice(0, 220) }
-        : {}),
-      latitude: Number(msg.locationMeta.latitude) || 0,
-      longitude: Number(msg.locationMeta.longitude) || 0,
-    }
-  }
-  if (msg.contactMeta) {
-    payload.contactMeta = {
-      actorId: String(msg.contactMeta.actorId || '').slice(0, 64),
-      name: String(msg.contactMeta.name || 'Campus Member').slice(0, 120),
-      role: msg.contactMeta.role,
-      ...(msg.contactMeta.subtitle
-        ? { subtitle: String(msg.contactMeta.subtitle).slice(0, 120) }
-        : {}),
-      ...(msg.contactMeta.avatarUrl
-        ? { avatarUrl: String(msg.contactMeta.avatarUrl).slice(0, 500) }
-        : {}),
-    }
-  }
-  if (msg.pollMeta) {
-    payload.pollMeta = {
-      question: String(msg.pollMeta.question || '').slice(0, 240),
-      options: msg.pollMeta.options.slice(0, 8).map((o) => ({
-        id: String(o.id),
-        text: String(o.text).slice(0, 120),
-      })),
-      allowMultiple: Boolean(msg.pollMeta.allowMultiple),
-      votes: msg.pollMeta.votes || {},
-    }
-  }
-  return stripUndefinedForRtdb(payload)
-}
-
-export function makeDirectRoomId(idA: string, idB: string): string {
-  const sorted = [idA.trim(), idB.trim()].sort()
-  return `direct__${sorted[0]}__${sorted[1]}`
-}
-
-export function makeBatchRoomId(className: string): string {
-  const clean = className.split('•')[0].replace(/^Class\s+/i, '').trim()
-  return `batch_group__${clean}`
-}
-
-export const STAFF_ROOM_ID = 'staff_group__usthads'
-
-/**
- * Generates a valid, playable short WAV data URL for synthesized voice notes
- * when browser MediaRecorder is unavailable or blocked inside a sandboxed preview.
- */
-function createSynthesizedVoiceWavDataUrl(durationSec = 4): string {
-  const sampleRate = 8000
-  const numSamples = Math.max(1, Math.min(15, durationSec)) * sampleRate
-  const buffer = new ArrayBuffer(44 + numSamples)
-  const view = new DataView(buffer)
-
-  const writeString = (offset: number, str: string) => {
-    for (let i = 0; i < str.length; i++) {
-      view.setUint8(offset + i, str.charCodeAt(i))
-    }
-  }
-
-  writeString(0, 'RIFF')
-  view.setUint32(4, 36 + numSamples, true)
-  writeString(8, 'WAVE')
-  writeString(12, 'fmt ')
-  view.setUint32(16, 16, true)
-  view.setUint16(20, 1, true)
-  view.setUint16(22, 1, true)
-  view.setUint32(24, sampleRate, true)
-  view.setUint32(28, sampleRate, true)
-  view.setUint16(32, 1, true)
-  view.setUint16(34, 8, true)
-  writeString(36, 'data')
-  view.setUint32(40, numSamples, true)
-
-  for (let i = 0; i < numSamples; i++) {
-    const t = i / sampleRate
-    const envelope = Math.sin(Math.PI * (i / numSamples))
-    const freq = 220 + 60 * Math.sin(2 * Math.PI * 2.5 * t)
-    const sample = Math.sin(2 * Math.PI * freq * t) * envelope * 28
-    view.setUint8(44 + i, Math.max(0, Math.min(255, Math.round(128 + sample))))
-  }
-
-  const bytes = new Uint8Array(buffer)
-  let binary = ''
-  for (let i = 0; i < bytes.byteLength; i++) {
-    binary += String.fromCharCode(bytes[i])
-  }
-  return `data:audio/wav;base64,${typeof window !== 'undefined' ? window.btoa(binary) : ''}`
-}
-
-const IST_TIME_ZONE = 'Asia/Kolkata'
-const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000
-const MS_PER_DAY = 24 * 60 * 60 * 1000
-
-function getIstDayNumber(ms: number): number {
-  return Math.floor((ms + IST_OFFSET_MS) / MS_PER_DAY)
-}
-
-function getIstYear(ms: number): number {
-  return new Date(ms + IST_OFFSET_MS).getUTCFullYear()
-}
-
-function formatChatTime(ms: number): string {
-  try {
-    return new Date(ms).toLocaleTimeString('en-IN', {
-      timeZone: IST_TIME_ZONE,
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: true,
-    })
-  } catch {
-    return 'Just now'
-  }
-}
-
-function formatLastSeenStatus(ms: number, nowMs: number = Date.now()): string {
-  try {
-    const timeStr = new Date(ms)
-      .toLocaleTimeString('en-IN', {
-        timeZone: IST_TIME_ZONE,
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: true,
-      })
-      .toLowerCase()
-    const diffDays = getIstDayNumber(nowMs) - getIstDayNumber(ms)
-    if (diffDays <= 0) {
-      return `last seen today at ${timeStr}`
-    }
-    if (diffDays === 1) {
-      return `last seen yesterday at ${timeStr}`
-    }
-    const sameYear = getIstYear(ms) === getIstYear(nowMs)
-    const datePart = new Date(ms).toLocaleDateString('en-IN', {
-      timeZone: IST_TIME_ZONE,
-      day: 'numeric',
-      month: 'short',
-      ...(sameYear ? {} : { year: 'numeric' }),
-    })
-    return `last seen ${datePart} at ${timeStr}`
-  } catch {
-    return `last seen ${formatChatTime(ms)}`
-  }
-}
-
-function formatSidebarDateOrTime(ms: number, nowMs: number = Date.now()): string {
-  try {
-    const diffDays = getIstDayNumber(nowMs) - getIstDayNumber(ms)
-    if (diffDays <= 0) {
-      return formatChatTime(ms)
-    }
-    if (diffDays === 1) {
-      return 'Yesterday'
-    }
-    const sameYear = getIstYear(ms) === getIstYear(nowMs)
-    return new Date(ms).toLocaleDateString('en-IN', {
-      timeZone: IST_TIME_ZONE,
-      day: 'numeric',
-      month: 'short',
-      ...(sameYear ? {} : { year: '2-digit' }),
-    })
-  } catch {
-    return formatChatTime(ms)
-  }
-}
-
-function formatInstagramDateDivider(ms: number, nowMs: number = Date.now()): string {
-  try {
-    const diffDays = getIstDayNumber(nowMs) - getIstDayNumber(ms)
-    if (diffDays <= 0) return 'TODAY'
-    if (diffDays === 1) return 'YESTERDAY'
-    const d = new Date(ms)
-    const day = d.toLocaleDateString('en-IN', { timeZone: IST_TIME_ZONE, day: '2-digit' })
-    const month = d
-      .toLocaleDateString('en-IN', { timeZone: IST_TIME_ZONE, month: 'short' })
-      .toUpperCase()
-    const year = d.toLocaleDateString('en-IN', { timeZone: IST_TIME_ZONE, year: 'numeric' })
-    return `${day}-${month}-${year}`
-  } catch {
-    return ''
-  }
-}
-
-function formatInstagramRelativeTime(ms: number, nowMs: number = Date.now()): string {
-  const diffSec = Math.max(0, Math.floor((nowMs - ms) / 1000))
-  if (diffSec < 60) return 'now'
-  const diffMin = Math.floor(diffSec / 60)
-  if (diffMin < 60) return `${diffMin}m`
-  const diffHr = Math.floor(diffMin / 60)
-  if (diffHr < 24) return `${diffHr}h`
-  const diffDay = Math.floor(diffHr / 24)
-  if (diffDay < 7) return `${diffDay}d`
-  const diffWeek = Math.floor(diffDay / 7)
-  return `${diffWeek}w`
-}
-
-function formatVoiceDurationPadded(sec: number): string {
-  const safe = Math.max(0, Math.floor(sec))
-  const m = Math.floor(safe / 60)
-  const s = safe % 60
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
-}
-
-const MUHAMMED_WORD_RE = /^m[ou]hamm?[ae]d\.?$/i
-const INITIAL_TOKEN_RE = /^[A-Z]{1,3}\.?$/
-
-/**
- * Messenger-only student name formatter:
- * Removes any occurrence of "Muhammed" / "Mohammed" / "Muhammad" and omits the first name word
- * while preserving the rest of the name and initials (e.g. "Muhammed Sinan. KP" -> "Sinan. KP",
- * "Ahmed Swalih. N" -> "Swalih. N", "Muhammed Jouhar Saheel. TK" -> "Jouhar Saheel. TK").
- * Never strips single-word names or reduces a name to only initials.
- * Usthads & Principal always retain their full official name.
- */
-function formatMessengerStudentName(fullName: string): string {
-  const cleaned = (fullName || '').trim().replace(/\s+/g, ' ')
-  if (!cleaned) return 'Student'
-
-  const tokens = cleaned.split(' ').filter(Boolean)
-  if (tokens.length <= 1) return cleaned
-
-  const firstIsMuhammed = MUHAMMED_WORD_RE.test(tokens[0].replace(/\.+$/, ''))
-  let remaining = tokens.filter((t) => !MUHAMMED_WORD_RE.test(t.replace(/\.+$/, '')))
-  if (remaining.length === 0) return cleaned
-
-  const isRealNameWord = (token: string): boolean => {
-    const core = token.replace(/^\.+|\.+$/g, '')
-    if (!core) return false
-    const beforeDot = core.split('.')[0] || ''
-    if (beforeDot.length >= 3) return true
-    if (INITIAL_TOKEN_RE.test(core)) return false
-    return core.length >= 3
-  }
-
-  if (!firstIsMuhammed && remaining.length > 1) {
-    const afterFirst = remaining.slice(1)
-    if (afterFirst.some(isRealNameWord)) {
-      remaining = afterFirst
-    }
-  }
-
-  const formatted = remaining.join(' ').replace(/^\.+/, '').trim()
-  return formatted || cleaned
-}
-
-function formatMessengerDisplayName(name: string, role?: MessengerRole): string {
-  if (role === 'student') {
-    return formatMessengerStudentName(name)
-  }
-  return name
-}
-
-function getMessengerAvatarText(displayName: string): string {
-  const cleaned = (displayName || '').replace(/^Usthad\s+/i, '').trim()
-  const words = cleaned.split(/\s+/).filter(Boolean)
-  if (words.length >= 2) {
-    return `${words[0][0] || ''}${words[1][0] || ''}`.toUpperCase()
-  }
-  return cleaned.slice(0, 2).toUpperCase() || 'IC'
-}
-
-function formatReceiptTimestamp(ms?: number): string {
-  if (!ms || !Number.isFinite(ms) || ms <= 0) return '—'
-  try {
-    const nowMs = Date.now()
-    const timeStr = new Date(ms)
-      .toLocaleTimeString('en-IN', {
-        timeZone: IST_TIME_ZONE,
-        hour: 'numeric',
-        minute: '2-digit',
-        hour12: true,
-      })
-      .toLowerCase()
-    const diffDays = getIstDayNumber(nowMs) - getIstDayNumber(ms)
-    if (diffDays <= 0) {
-      return `Today, ${timeStr}`
-    }
-    if (diffDays === 1) {
-      return `Yesterday, ${timeStr}`
-    }
-    const sameYear = getIstYear(ms) === getIstYear(nowMs)
-    const datePart = new Date(ms).toLocaleDateString('en-IN', {
-      timeZone: IST_TIME_ZONE,
-      day: 'numeric',
-      month: 'short',
-      ...(sameYear ? {} : { year: 'numeric' }),
-    })
-    return `${datePart}, ${timeStr}`
-  } catch {
-    return '—'
-  }
-}
-
-function sanitizeTimestampMap(raw: unknown): Record<string, number> {
-  if (!raw || typeof raw !== 'object') return {}
-  const out: Record<string, number> = {}
-  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    const num = Number(v)
-    if (k && Number.isFinite(num) && num > 0) {
-      out[k] = Math.floor(num)
-    }
-  }
-  return out
-}
-
-function mergeTimestampMaps(
-  a?: Record<string, number>,
-  b?: Record<string, number>,
-): Record<string, number> {
-  const out: Record<string, number> = {}
-  for (const src of [a, b]) {
-    if (!src || typeof src !== 'object') continue
-    for (const [k, v] of Object.entries(src)) {
-      const num = Number(v)
-      if (!k || !Number.isFinite(num) || num <= 0) continue
-      if (!out[k] || num < out[k]) {
-        out[k] = Math.floor(num)
-      }
-    }
-  }
-  return out
-}
-
-function resolveActorDirectoryProfile(actorId: string): {
-  id: string
-  name: string
-  subtitle: string
-  avatarText: string
-  avatarUrl?: string
-  role: MessengerRole
-} {
-  const canonical = getCanonicalUsthadId(actorId)
-  if (canonical === ACADEMY_PRINCIPAL.usthadId || actorId === ACADEMY_PRINCIPAL.id) {
-    return {
-      id: canonical,
-      name: ACADEMY_PRINCIPAL.name,
-      subtitle: 'Principal • ICS Academy',
-      avatarText: 'PR',
-      avatarUrl:
-        OFFICIAL_CLASS_USTHADS.find((u) => u.id === ACADEMY_PRINCIPAL.usthadId)?.avatarUrl,
-      role: 'principal',
-    }
-  }
-  const usthadMatch =
-    OFFICIAL_CLASS_USTHADS.find((u) => u.id === actorId || u.id === canonical) ||
-    CLASS_USTHADS.find((u) => u.id === actorId || u.id === canonical)
-  if (usthadMatch) {
-    return {
-      id: usthadMatch.id,
-      name: usthadMatch.name,
-      subtitle: usthadMatch.designation || `Class ${usthadMatch.className} Usthad`,
-      avatarText: usthadMatch.name
-        .replace(/^Usthad\s+/i, '')
-        .slice(0, 2)
-        .toUpperCase(),
-      avatarUrl: usthadMatch.avatarUrl,
-      role: 'usthad',
-    }
-  }
-  const studentMatch = students.find((s) => s.id === actorId)
-  if (studentMatch) {
-    const messengerName = formatMessengerStudentName(studentMatch.name)
-    return {
-      id: studentMatch.id,
-      name: messengerName,
-      subtitle: `Class ${studentMatch.className} • ${studentMatch.admissionNo}`,
-      avatarText: getMessengerAvatarText(messengerName),
-      avatarUrl: studentMatch.avatarUrl,
-      role: 'student',
-    }
-  }
-  return {
-    id: actorId,
-    name: actorId,
-    subtitle: 'ICS Academy Member',
-    avatarText: actorId.slice(0, 2).toUpperCase(),
-    role: 'student',
-  }
-}
-
-function formatVoiceDuration(sec: number): string {
-  const clean = Math.max(1, Math.round(sec || 1))
-  const m = Math.floor(clean / 60)
-  const s = clean % 60
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
-}
-
-function buildInitialSeedMessages(): Record<string, ChatMessage[]> {
-  return {}
-}
-
-function buildInitialSeedMeta(): Record<string, ChatRoomMeta> {
-  return {}
-}
-
-function loadLocalMessages(): Record<string, ChatMessage[]> {
-  const seeded = buildInitialSeedMessages()
-  if (typeof window === 'undefined') return seeded
-  ensureCleanLaunchStorage()
-  try {
-    const raw = window.localStorage.getItem(LOCAL_CHAT_MESSAGES_KEY)
-    if (!raw) return seeded
-    const parsed = JSON.parse(raw) as Record<string, ChatMessage[]>
-    if (!parsed || typeof parsed !== 'object') return seeded
-    const merged: Record<string, ChatMessage[]> = { ...seeded }
-    for (const [roomId, msgs] of Object.entries(parsed)) {
-      if (Array.isArray(msgs) && msgs.length > 0) {
-        merged[roomId] = msgs.map((m) =>
-          m.mediaType === 'voice' && m.text.includes('Voice Message')
-            ? { ...m, text: '' }
-            : m,
-        )
-      }
-    }
-    return merged
-  } catch {
-    return seeded
-  }
-}
-
-function loadLocalMeta(): Record<string, ChatRoomMeta> {
-  const seeded = buildInitialSeedMeta()
-  if (typeof window === 'undefined') return seeded
-  ensureCleanLaunchStorage()
-  try {
-    const raw = window.localStorage.getItem(LOCAL_CHAT_META_KEY)
-    if (!raw) return seeded
-    const parsed = JSON.parse(raw) as Record<string, ChatRoomMeta>
-    if (!parsed || typeof parsed !== 'object') return seeded
-    return { ...seeded, ...parsed }
-  } catch {
-    return seeded
-  }
-}
-
-export interface CampusMessengerProps {
-  role: MessengerRole
-  student?: Student
-  usthad?: ClassUsthad
-  principal?: PrincipalProfile
-  activeClassName?: string
-  mobileFullScreen?: boolean
-  isMessengerVisible?: boolean
-  mobileTabActive?: boolean
-}
 
 export function CampusMessenger({
   role,
@@ -8437,905 +7661,111 @@ export function CampusMessenger({
       </div>
 
       {/* NEW CHAT DIRECTORY MODAL (Quickly Start Direct Chat with Any Usthad or Student Across All Classes) */}
-      {showNewChatModal && (
-        <div
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
-          onClick={() => setShowNewChatModal(false)}
-        >
-          <div
-            className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl bg-card shadow-2xl dark:bg-[#0B1014]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between px-5 pb-3 pt-5">
-              <div>
-                <h3 className="font-display text-base font-bold text-foreground">
-                  Start Direct Chat (Usthads &amp; Students)
-                </h3>
-                <p className="text-xs text-muted-foreground">
-                  Select any Usthad or Student from any class to open a 1-to-1 chat
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowNewChatModal(false)}
-                className="flex size-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground dark:hover:bg-[#1C2329]"
-              >
-                <X className="size-4" aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className="px-4 pb-3">
-              <div className="relative">
-                <Search
-                  className="pointer-events-none absolute left-3.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
-                  aria-hidden="true"
-                />
-                <input
-                  type="search"
-                  value={newChatSearchQuery}
-                  onChange={(e) => setNewChatSearchQuery(e.target.value)}
-                  placeholder="Search any Usthad or Student by name or class..."
-                  className="h-10 w-full rounded-full border-0 bg-muted pl-9 pr-4 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none dark:bg-[#141A1F]"
-                />
-              </div>
-            </div>
-
-            <div className="flex-1 space-y-4 overflow-y-auto px-4 pb-5">
-              {(() => {
-                const nq = newChatSearchQuery.trim().toLowerCase()
-                const matchingUsthads = OFFICIAL_CLASS_USTHADS.filter(
-                  (u) =>
-                    u.id !== actor.id &&
-                    (!nq ||
-                      u.name.toLowerCase().includes(nq) ||
-                      (u.designation || '').toLowerCase().includes(nq) ||
-                      u.className.toLowerCase().includes(nq)),
-                )
-                const matchingStudents = students
-                  .filter(
-                    (s) =>
-                      s.id !== actor.id &&
-                      (nq
-                        ? s.name.toLowerCase().includes(nq) ||
-                          s.className.toLowerCase().includes(nq) ||
-                          s.admissionNo.toLowerCase().includes(nq)
-                        : studentBatchFilter === 'ALL' || s.className === studentBatchFilter),
-                  )
-                  .sort((a, b) => compareAcademyClassOrder(a.className, b.className))
-
-                return (
-                  <>
-                    {matchingUsthads.length > 0 && (
-                      <div>
-                        <p className="mb-2 text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                          Teaching &amp; Class Usthads ({matchingUsthads.length})
-                        </p>
-                        <div className="grid gap-1.5">
-                          {matchingUsthads.map((u) => (
-                            <button
-                              key={u.id}
-                              type="button"
-                              onClick={() => {
-                                setSelectedRoomId(makeDirectRoomId(actor.id, u.id))
-                                setMobileShowChatPane(true)
-                                setShowNewChatModal(false)
-                                setNewChatSearchQuery('')
-                              }}
-                              className="flex items-center justify-between rounded-2xl bg-muted/60 px-3.5 py-2.5 text-left transition-colors hover:bg-muted dark:bg-[#141A1F] dark:hover:bg-[#1C2329]"
-                            >
-                              <div className="flex min-w-0 items-center gap-2.5">
-                                {u.avatarUrl ? (
-                                  <img
-                                    src={u.avatarUrl}
-                                    alt={u.name}
-                                    className="size-8 shrink-0 rounded-full object-cover object-top"
-                                  />
-                                ) : null}
-                                <p className="truncate text-xs font-bold text-foreground">
-                                  {u.name}
-                                </p>
-                              </div>
-                              <span className="rounded-full bg-[#0095F6]/15 px-3 py-1 text-[10px] font-bold text-[#0077CC] dark:text-[#0095F6]">
-                                Message
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    <div>
-                      <div className="mb-2 flex items-center justify-between gap-2">
-                        <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                          Students ({matchingStudents.length})
-                        </p>
-                        <ThemeSelect
-                          value={studentBatchFilter}
-                          onChange={(e) => setStudentBatchFilter(e.target.value)}
-                          className="h-8 rounded-full border-0 bg-muted px-3 text-[11px] font-semibold dark:bg-[#141A1F]"
-                        >
-                          <option value={actor.className}>My Class ({actor.className})</option>
-                          <option value="ALL">All Classes ({students.length})</option>
-                          {ACADEMY_CLASSES.map((c) => (
-                            <option key={c.id} value={c.className}>
-                              Class {c.className}
-                            </option>
-                          ))}
-                        </ThemeSelect>
-                      </div>
-                      <div className="grid gap-1.5">
-                        {matchingStudents.map((st) => {
-                          const messengerStudentName = formatMessengerStudentName(st.name)
-                          return (
-                            <button
-                              key={st.id}
-                              type="button"
-                              onClick={() => {
-                                setSelectedRoomId(makeDirectRoomId(actor.id, st.id))
-                                setMobileShowChatPane(true)
-                                setShowNewChatModal(false)
-                                setNewChatSearchQuery('')
-                              }}
-                              className="flex items-center justify-between rounded-2xl bg-muted/60 px-3.5 py-2.5 text-left transition-colors hover:bg-muted dark:bg-[#141A1F] dark:hover:bg-[#1C2329]"
-                            >
-                              <div className="flex min-w-0 items-center gap-2.5">
-                                {st.avatarUrl ? (
-                                  <img
-                                    src={st.avatarUrl}
-                                    alt={messengerStudentName}
-                                    className="size-8 shrink-0 rounded-full object-cover object-top"
-                                  />
-                                ) : (
-                                  <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[#0095F6]/15 font-poppins text-[11px] font-bold text-[#0077CC] dark:text-[#0095F6]">
-                                    {getMessengerAvatarText(messengerStudentName)}
-                                  </span>
-                                )}
-                                <div className="min-w-0">
-                                  <p className="truncate text-xs font-bold text-foreground">
-                                    {messengerStudentName}
-                                  </p>
-                                  <p className="truncate text-[10px] text-muted-foreground">
-                                    Class {st.className} • <span className="font-mono tabular-nums">{st.admissionNo}</span>
-                                  </p>
-                                </div>
-                              </div>
-                              <span className="rounded-full bg-[#0095F6]/15 px-3 py-1 text-[10px] font-bold text-[#0077CC] dark:text-[#0095F6]">
-                                Chat
-                              </span>
-                            </button>
-                          )
-                        })}
-                      </div>
-                    </div>
-                  </>
-                )
-              })()}
-            </div>
-          </div>
-        </div>
-      )}
+      <NewChatDirectoryModal
+        open={showNewChatModal}
+        actorId={actor.id}
+        actorClassName={actor.className}
+        searchQuery={newChatSearchQuery}
+        studentBatchFilter={studentBatchFilter}
+        onClose={() => setShowNewChatModal(false)}
+        onSearchChange={setNewChatSearchQuery}
+        onBatchFilterChange={setStudentBatchFilter}
+        onSelectDirectRoom={(roomId) => {
+          setSelectedRoomId(roomId)
+          setMobileShowChatPane(true)
+          setShowNewChatModal(false)
+          setNewChatSearchQuery('')
+        }}
+      />
 
       {/* INSTAGRAM-STYLE CHAT SETTINGS MODAL */}
-      {showSettingsModal && (
-        <div
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
-          onClick={() => setShowSettingsModal(false)}
-        >
-          <div
-            className="flex max-h-[88vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl bg-card shadow-2xl dark:bg-[#0B1014]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Modal Header */}
-            <div className="flex items-center justify-between px-5 pb-3 pt-5">
-              <div className="flex items-center gap-3">
-                <span className="flex size-10 items-center justify-center rounded-full bg-[#0095F6]/15 text-[#0077CC] dark:text-[#0095F6]">
-                  <Settings className="size-4.5" aria-hidden="true" />
-                </span>
-                <div>
-                  <h3 className="font-poppins text-base font-bold text-foreground">
-                    Chat Settings
-                  </h3>
-                  <p className="text-xs text-muted-foreground">
-                    Privacy, display, font size &amp; chat history controls
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowSettingsModal(false)}
-                aria-label="Close Chat Settings"
-                className="flex size-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground dark:hover:bg-[#1C2329]"
-              >
-                <X className="size-4" aria-hidden="true" />
-              </button>
-            </div>
-
-            {/* Settings Content */}
-            <div className="flex-1 space-y-5 overflow-y-auto px-5 pb-5 pt-2">
-              {/* Chat-Only Profile Display Name (Option B) */}
-              <div className="space-y-3 rounded-2xl bg-muted/60 p-3.5 dark:bg-[#141A1F]">
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-foreground">
-                    My Chat Display Name (Chats Only)
-                  </p>
-                  <p className="mt-0.5 text-[11px] text-muted-foreground">
-                    Everyone sees this name in Chats. Your official academy name stays unchanged.
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={settingsChatNameInput}
-                    onChange={(e) => setSettingsChatNameInput(e.target.value)}
-                    maxLength={48}
-                    placeholder={formatMessengerDisplayName(actor.name, actor.role)}
-                    className="h-9 flex-1 rounded-xl bg-background px-3 text-xs font-medium text-foreground focus:outline-none focus:ring-2 focus:ring-[#0095F6] dark:bg-black"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => handleSaveOwnChatDisplayName(settingsChatNameInput)}
-                    className="h-9 rounded-xl bg-[#0095F6] px-3.5 text-xs font-bold text-white transition-colors hover:bg-[#0084DC]"
-                  >
-                    Save
-                  </button>
-                </div>
-                {publicChatNames[actor.id] && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSettingsChatNameInput('')
-                      handleSaveOwnChatDisplayName('')
-                    }}
-                    className="text-[11px] font-semibold text-rose-500 hover:underline"
-                  >
-                    Reset to official name ({formatMessengerDisplayName(actor.name, actor.role)})
-                  </button>
-                )}
-              </div>
-
-              {/* Saved / Starred Messages Quick Access */}
-              <button
-                type="button"
-                onClick={() => {
-                  setShowSettingsModal(false)
-                  setShowStarredModal(true)
-                }}
-                className="flex w-full items-center justify-between gap-3 rounded-2xl bg-muted/60 p-3.5 text-left transition-colors hover:bg-muted dark:bg-[#141A1F] dark:hover:bg-[#1C2329]"
-              >
-                <div className="flex items-center gap-3">
-                  <span className="flex size-9 items-center justify-center rounded-full bg-amber-500/15 text-amber-500">
-                    <Star className="size-4" aria-hidden="true" />
-                  </span>
-                  <div>
-                    <p className="text-xs font-bold text-foreground">Starred Messages</p>
-                    <p className="text-[11px] text-muted-foreground">
-                      {allStarredItems.length === 0
-                        ? 'No saved messages yet'
-                        : `${allStarredItems.length} saved ${allStarredItems.length === 1 ? 'message' : 'messages'} synced across devices`}
-                    </p>
-                  </div>
-                </div>
-                <span className="rounded-full bg-[#0095F6]/15 px-3 py-1 text-[11px] font-semibold text-[#0077CC] dark:text-[#0095F6]">
-                  View
-                </span>
-              </button>
-
-              {/* 1. Privacy Settings */}
-              <div className="space-y-2.5">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                  1. Privacy &amp; Presence
-                </p>
-
-                <label className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl bg-muted/60 p-3.5 transition-colors hover:bg-muted dark:bg-[#141A1F] dark:hover:bg-[#1C2329]">
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-foreground">
-                      Show Online &amp; Last Seen Status
-                    </p>
-                    <p className="mt-0.5 text-[11px] text-muted-foreground">
-                      Display &ldquo;online&rdquo; in the chat header only while actively using the app
-                    </p>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={chatSettings.showOnlineStatus}
-                    onChange={(e) => updateChatSetting('showOnlineStatus', e.target.checked)}
-                    className="size-4 shrink-0 accent-[#0095F6]"
-                  />
-                </label>
-
-                <label className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl bg-muted/60 p-3.5 transition-colors hover:bg-muted dark:bg-[#141A1F] dark:hover:bg-[#1C2329]">
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-foreground">
-                      Read Receipts / Blue Ticks
-                    </p>
-                    <p className="mt-0.5 text-[11px] text-muted-foreground">
-                      Show blue double ticks when messages are opened and read
-                    </p>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={chatSettings.sendReadReceipts}
-                    onChange={(e) => updateChatSetting('sendReadReceipts', e.target.checked)}
-                    className="size-4 shrink-0 accent-[#0095F6]"
-                  />
-                </label>
-              </div>
-
-              {/* 2. Chat Appearance & Font Size */}
-              <div className="space-y-3">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                  2. Appearance &amp; Font
-                </p>
-
-                <div className="rounded-2xl bg-muted/60 p-3.5 dark:bg-[#141A1F]">
-                  <p className="text-xs font-bold text-foreground">
-                    Message Font Size
-                  </p>
-                  <div className="mt-2.5 grid grid-cols-3 gap-2">
-                    {(
-                      [
-                        { id: 'small', label: 'Small' },
-                        { id: 'medium', label: 'Medium' },
-                        { id: 'large', label: 'Large' },
-                      ] as const
-                    ).map((opt) => {
-                      const active = chatSettings.chatFontSize === opt.id
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => updateChatSetting('chatFontSize', opt.id)}
-                          className={cn(
-                            'rounded-full px-2.5 py-2 text-xs font-semibold transition-all active:scale-[0.98]',
-                            active
-                              ? 'bg-[#0095F6] text-white'
-                              : 'bg-card text-muted-foreground hover:text-foreground dark:bg-[#0B1014] dark:hover:bg-[#1C2329]',
-                          )}
-                        >
-                          {opt.label}
-                        </button>
-                      )
-                    })}
-                  </div>
-                </div>
-
-                <div className="rounded-2xl bg-muted/60 p-3.5 dark:bg-[#141A1F]">
-                  <p className="text-xs font-bold text-foreground">
-                    Chat Background Theme
-                  </p>
-                  <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    {(
-                      [
-                        { id: 'default', label: 'Default Clean' },
-                        { id: 'pitch_dark', label: 'Pitch Dark / Slate' },
-                        { id: 'soft_mint', label: 'Soft Mint' },
-                        { id: 'warm_slate', label: 'Warm Paper' },
-                      ] as const
-                    ).map((opt) => {
-                      const active = chatSettings.chatWallpaper === opt.id
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => updateChatSetting('chatWallpaper', opt.id)}
-                          className={cn(
-                            'rounded-full px-2.5 py-2 text-[11px] font-semibold transition-all active:scale-[0.98]',
-                            active
-                              ? 'bg-[#0095F6] text-white'
-                              : 'bg-card text-muted-foreground hover:text-foreground dark:bg-[#0B1014] dark:hover:bg-[#1C2329]',
-                          )}
-                        >
-                          {opt.label}
-                        </button>
-                      )
-                    })}
-                  </div>
-                </div>
-              </div>
-
-              {/* 3. Keyboard & Sound Settings */}
-              <div className="space-y-2.5">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                  3. Keyboard &amp; Sound
-                </p>
-
-                <label className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl bg-muted/60 p-3.5 transition-colors hover:bg-muted dark:bg-[#141A1F] dark:hover:bg-[#1C2329]">
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-foreground">
-                      Enter Key Sends Message
-                    </p>
-                    <p className="mt-0.5 text-[11px] text-muted-foreground">
-                      Pressing Enter on the keyboard immediately sends the message
-                    </p>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={chatSettings.enterToSend}
-                    onChange={(e) => updateChatSetting('enterToSend', e.target.checked)}
-                    className="size-4 shrink-0 accent-[#0095F6]"
-                  />
-                </label>
-
-                <label className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl bg-muted/60 p-3.5 transition-colors hover:bg-muted dark:bg-[#141A1F] dark:hover:bg-[#1C2329]">
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <Volume2 className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-foreground">
-                        Message Sound Effects
-                      </p>
-                      <p className="mt-0.5 text-[11px] text-muted-foreground">
-                        Play a subtle notification sound when sending messages
-                      </p>
-                    </div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={chatSettings.soundEffects}
-                    onChange={(e) => updateChatSetting('soundEffects', e.target.checked)}
-                    className="size-4 shrink-0 accent-[#0095F6]"
-                  />
-                </label>
-
-                <div className="rounded-2xl bg-muted/60 p-3.5 dark:bg-[#141A1F]">
-                  <p className="text-xs font-bold text-foreground">
-                    Default Photo Upload Quality
-                  </p>
-                  <p className="mt-0.5 text-[11px] text-muted-foreground">
-                    Choose default quality when sharing photos (you can also switch between Standard and HD on every photo)
-                  </p>
-                  <div className="mt-2.5 grid grid-cols-2 gap-2">
-                    {(
-                      [
-                        { id: 'standard', label: 'Standard quality' },
-                        { id: 'hd', label: 'HD quality' },
-                      ] as const
-                    ).map((opt) => {
-                      const active = chatSettings.defaultImageQuality === opt.id
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => updateChatSetting('defaultImageQuality', opt.id)}
-                          className={cn(
-                            'rounded-full px-3 py-2 text-xs font-semibold transition-all active:scale-[0.98]',
-                            active
-                              ? 'bg-[#0095F6] text-white'
-                              : 'bg-card text-muted-foreground hover:text-foreground dark:bg-[#0B1014] dark:hover:bg-[#1C2329]',
-                          )}
-                        >
-                          {opt.label}
-                        </button>
-                      )
-                    })}
-                  </div>
-                </div>
-              </div>
-
-              {/* 4. Chat Storage & Clear Controls */}
-              <div className="space-y-2.5">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                  4. Chat History Management
-                </p>
-
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMessagesByRoom((prev) => ({
-                        ...prev,
-                        [activeRoom.roomId]: [],
-                      }))
-                      setSettingsToast(`Cleared messages in "${activeRoom.title}".`)
-                      window.setTimeout(() => setSettingsToast(null), 3500)
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-muted/80 px-4 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-muted dark:bg-[#141A1F] dark:hover:bg-[#1C2329]"
-                  >
-                    <Trash2 className="size-3.5 text-amber-500" aria-hidden="true" />
-                    <span>Clear Current Chat</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMessagesByRoom({})
-                      try {
-                        window.localStorage.removeItem(LOCAL_CHAT_MESSAGES_KEY)
-                      } catch {
-                        // Ignore
-                      }
-                      setSettingsToast('All local chat history has been cleared.')
-                      window.setTimeout(() => setSettingsToast(null), 3500)
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-red-500/15 px-4 py-2 text-xs font-semibold text-red-500 transition-colors hover:bg-red-500/25"
-                  >
-                    <Trash2 className="size-3.5" aria-hidden="true" />
-                    <span>Clear All Chats</span>
-                  </button>
-                </div>
-
-                {settingsToast && (
-                  <p className="rounded-2xl bg-[#0095F6]/15 px-3.5 py-2 text-xs font-semibold text-[#0077CC] dark:text-[#0095F6]">
-                    {settingsToast}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            {/* Modal Footer */}
-            <div className="flex items-center justify-end bg-muted/40 px-5 py-3.5 dark:bg-black/40">
-              <button
-                type="button"
-                onClick={() => setShowSettingsModal(false)}
-                className="rounded-full bg-[#0095F6] px-6 py-2 text-xs font-bold text-white transition-all hover:bg-[#0084DC] active:scale-[0.98]"
-              >
-                Done
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ChatSettingsModal
+        open={showSettingsModal}
+        actorId={actor.id}
+        actorName={actor.name}
+        actorRole={actor.role}
+        publicChatName={publicChatNames[actor.id]}
+        settingsChatNameInput={settingsChatNameInput}
+        starredCount={allStarredItems.length}
+        chatSettings={chatSettings}
+        settingsToast={settingsToast}
+        onClose={() => setShowSettingsModal(false)}
+        onChatNameInputChange={setSettingsChatNameInput}
+        onSaveOwnChatDisplayName={handleSaveOwnChatDisplayName}
+        onOpenStarred={() => {
+          setShowSettingsModal(false)
+          setShowStarredModal(true)
+        }}
+        onUpdateChatSetting={updateChatSetting}
+        onClearCurrentChat={() => {
+          setMessagesByRoom((prev) => ({
+            ...prev,
+            [activeRoom.roomId]: [],
+          }))
+          setSettingsToast(`Cleared messages in "${activeRoom.title}".`)
+          window.setTimeout(() => setSettingsToast(null), 3500)
+        }}
+        onClearAllChats={() => {
+          setMessagesByRoom({})
+          try {
+            window.localStorage.removeItem(LOCAL_CHAT_MESSAGES_KEY)
+          } catch {
+            // Ignore
+          }
+          setSettingsToast('All local chat history has been cleared.')
+          window.setTimeout(() => setSettingsToast(null), 3500)
+        }}
+      />
 
       {/* INSTAGRAM-STYLE DELETE MESSAGE DIALOG (Single & Multi-Select) */}
-      {deleteModalMessages.length > 0 && (
-        <div
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
-          onClick={() => setDeleteModalMessages([])}
-        >
-          <div
-            className="w-full max-w-[320px] overflow-hidden rounded-3xl bg-card p-5 shadow-2xl dark:bg-[#0B1014]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 className="text-sm font-bold text-foreground">
-              {deleteModalMessages.length === 1
-                ? 'Delete message?'
-                : `Delete ${deleteModalMessages.length} messages?`}
-            </h3>
-            <p className="mt-1.5 text-xs text-muted-foreground">
-              {deleteModalMessages.every((m) => m.isDeleted)
-                ? 'Remove deleted messages from your chat screen.'
-                : 'You can delete selected messages for everyone in this chat or only for yourself.'}
-            </p>
-
-            <div className="mt-5 flex flex-col gap-1.5">
-              {deleteModalMessages.some((m) => !m.isDeleted) &&
-                deleteModalMessages
-                  .filter((m) => !m.isDeleted)
-                  .every((m) => m.senderId === actor.id || actor.isStaff) && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleDeleteForEveryone(
-                        deleteModalMessages.filter((m) => !m.isDeleted).map((m) => m.id),
-                      )
-                    }
-                    className="w-full rounded-full bg-red-500/12 px-4 py-2.5 text-center text-xs font-bold text-red-500 transition-colors hover:bg-red-500/20"
-                  >
-                    Delete for everyone
-                  </button>
-                )}
-
-              <button
-                type="button"
-                onClick={() => handleDeleteForMe(deleteModalMessages.map((m) => m.id))}
-                className="w-full rounded-full bg-muted/70 px-4 py-2.5 text-center text-xs font-semibold text-red-500 transition-colors hover:bg-red-500/15 dark:bg-[#141A1F] dark:hover:bg-red-500/15"
-              >
-                Delete for me
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setDeleteModalMessages([])}
-                className="w-full rounded-full px-4 py-2.5 text-center text-xs font-semibold text-[#0077CC] transition-colors hover:bg-[#0095F6]/12 dark:text-[#0095F6]"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <DeleteMessageDialog
+        messages={deleteModalMessages}
+        actorId={actor.id}
+        isStaff={actor.isStaff}
+        onClose={() => setDeleteModalMessages([])}
+        onDeleteForEveryone={handleDeleteForEveryone}
+        onDeleteForMe={handleDeleteForMe}
+      />
 
       {/* INSTAGRAM-STYLE FORWARD TO MODAL (Single & Multi-Message, Multi-Recipient) */}
-      {forwardMessageIds.length > 0 && (
-        <div
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
-          onClick={() => {
-            setForwardMessageIds([])
-            setForwardTargetRoomIds([])
-          }}
-        >
-          <div
-            className="flex max-h-[86vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl bg-card shadow-2xl dark:bg-[#0B1014]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between px-5 pb-3 pt-5">
-              <div className="flex items-center gap-3">
-                <span className="flex size-10 items-center justify-center rounded-full bg-[#0095F6]/15 text-[#0077CC] dark:text-[#0095F6]">
-                  <Forward className="size-4.5" aria-hidden="true" />
-                </span>
-                <div>
-                  <h3 className="font-poppins text-base font-bold text-foreground">
-                    Forward to...
-                  </h3>
-                  <p className="text-xs text-muted-foreground">
-                    {forwardMessageIds.length === 1
-                      ? 'Forwarding 1 message'
-                      : `Forwarding ${forwardMessageIds.length} messages`}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setForwardMessageIds([])
-                  setForwardTargetRoomIds([])
-                }}
-                aria-label="Close forward dialog"
-                className="flex size-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground dark:hover:bg-[#1C2329]"
-              >
-                <X className="size-4" aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className="flex flex-col gap-2.5 px-4 pb-3">
-              <div className="relative">
-                <Search
-                  className="pointer-events-none absolute left-3.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
-                  aria-hidden="true"
-                />
-                <input
-                  type="search"
-                  value={forwardSearchQuery}
-                  onChange={(e) => setForwardSearchQuery(e.target.value)}
-                  placeholder="Search groups, teachers, or students..."
-                  className="h-10 w-full rounded-full border-0 bg-muted pl-9 pr-4 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none dark:bg-[#141A1F]"
-                />
-              </div>
-
-              <div className="flex items-center justify-between gap-2.5">
-                <span className="text-[11px] font-medium text-muted-foreground">
-                  Filter students:
-                </span>
-                <ThemeSelect
-                  value={forwardBatchFilter}
-                  onChange={(e) => setForwardBatchFilter(e.target.value)}
-                  className="h-8 flex-1 rounded-full border-0 bg-muted px-3 text-[11px] font-semibold dark:bg-[#141A1F]"
-                >
-                  <option value="ALL">All Classes &amp; Chats</option>
-                  <option value={actor.className}>My Class ({actor.className})</option>
-                  {ACADEMY_CLASSES.map((c) => (
-                    <option key={c.id} value={c.className}>
-                      Class {c.className}
-                    </option>
-                  ))}
-                </ThemeSelect>
-              </div>
-            </div>
-
-            <div className="flex-1 space-y-1.5 overflow-y-auto px-3 pb-3">
-              {allForwardRooms
-                .filter((r) => {
-                  const meta = roomsMeta[r.roomId]
-                  const isTargetAdmin =
-                    actor.isStaff || Boolean(meta?.adminActorIds?.includes(actor.id))
-                  if (meta?.onlyAdminsCanPost && !isTargetAdmin) return false
-                  const fq = forwardSearchQuery.trim().toLowerCase()
-                  if (fq) {
-                    return (
-                      r.title.toLowerCase().includes(fq) ||
-                      (r.searchName || '').toLowerCase().includes(fq) ||
-                      r.subtitle.toLowerCase().includes(fq) ||
-                      (r.batchName || '').toLowerCase().includes(fq)
-                    )
-                  }
-                  if (r.type === 'direct_student' && forwardBatchFilter !== 'ALL') {
-                    return r.batchName === forwardBatchFilter
-                  }
-                  return true
-                })
-                .map((room) => {
-                  const checked = forwardTargetRoomIds.includes(room.roomId)
-                  return (
-                    <button
-                      key={room.roomId}
-                      type="button"
-                      onClick={() =>
-                        setForwardTargetRoomIds((prev) =>
-                          prev.includes(room.roomId)
-                            ? prev.filter((id) => id !== room.roomId)
-                            : [...prev, room.roomId],
-                        )
-                      }
-                      className={cn(
-                        'flex w-full items-center justify-between gap-3 rounded-2xl px-3.5 py-2.5 text-left transition-colors',
-                        checked
-                          ? 'bg-[#0095F6]/15'
-                          : 'hover:bg-muted/70 dark:hover:bg-[#141A1F]',
-                      )}
-                    >
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        {room.avatarUrl ? (
-                          <img
-                            src={room.avatarUrl}
-                            alt={room.title}
-                            className="size-9 shrink-0 rounded-full object-cover object-top"
-                          />
-                        ) : (
-                          <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted font-poppins text-xs font-bold text-foreground dark:bg-[#141A1F] dark:text-zinc-200">
-                            {room.type === 'batch_group' ? (
-                              <Users className="size-4" aria-hidden="true" />
-                            ) : room.type === 'staff_group' ? (
-                              <Crown className="size-4" aria-hidden="true" />
-                            ) : (
-                              room.avatarText
-                            )}
-                          </span>
-                        )}
-                        <div className="min-w-0">
-                          <p className="truncate text-xs font-bold text-foreground">
-                            {room.title}
-                          </p>
-                          <p className="truncate text-[10px] text-muted-foreground">
-                            {room.subtitle}
-                          </p>
-                        </div>
-                      </div>
-                      <span
-                        className={cn(
-                          'flex size-6 shrink-0 items-center justify-center rounded-full transition-colors',
-                          checked
-                            ? 'bg-[#0095F6] text-white'
-                            : 'bg-muted dark:bg-[#1C2329]',
-                        )}
-                      >
-                        {checked && <Check className="size-3.5 stroke-[3]" aria-hidden="true" />}
-                      </span>
-                    </button>
-                  )
-                })}
-            </div>
-
-            <div className="flex items-center justify-between gap-3 bg-muted/40 px-4 py-3.5 dark:bg-black/40">
-              <p className="min-w-0 truncate text-xs text-muted-foreground">
-                {forwardTargetRoomIds.length === 0
-                  ? 'Select one or more chats'
-                  : allForwardRooms
-                      .filter((r) => forwardTargetRoomIds.includes(r.roomId))
-                      .map((r) => r.title)
-                      .join(', ')}
-              </p>
-              <button
-                type="button"
-                disabled={forwardTargetRoomIds.length === 0}
-                onClick={handleConfirmForwardMessages}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#0095F6] px-5 py-2 text-xs font-bold text-white shadow-sm transition-all hover:bg-[#0084DC] active:scale-[0.98] disabled:opacity-40"
-              >
-                <Send className="size-3.5" aria-hidden="true" />
-                <span>Forward ({forwardTargetRoomIds.length})</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ForwardToModal
+        forwardMessageIds={forwardMessageIds}
+        forwardTargetRoomIds={forwardTargetRoomIds}
+        forwardSearchQuery={forwardSearchQuery}
+        forwardBatchFilter={forwardBatchFilter}
+        actorId={actor.id}
+        actorClassName={actor.className}
+        isStaff={actor.isStaff}
+        allForwardRooms={allForwardRooms}
+        roomsMeta={roomsMeta}
+        onClose={() => {
+          setForwardMessageIds([])
+          setForwardTargetRoomIds([])
+        }}
+        onSearchChange={setForwardSearchQuery}
+        onBatchFilterChange={setForwardBatchFilter}
+        onToggleTargetRoom={(roomId) =>
+          setForwardTargetRoomIds((prev) =>
+            prev.includes(roomId) ? prev.filter((id) => id !== roomId) : [...prev, roomId],
+          )
+        }
+        onConfirmForward={handleConfirmForwardMessages}
+      />
 
       {/* STARRED MESSAGES VIEWER MODAL */}
-      {showStarredModal && (
-        <div
-          className="fixed inset-0 z-[75] flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
-          onClick={() => setShowStarredModal(false)}
-        >
-          <div
-            className="flex max-h-[86vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl bg-card shadow-2xl dark:bg-[#0B1014]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between px-5 pb-3 pt-5">
-              <div className="flex items-center gap-3">
-                <span className="flex size-10 items-center justify-center rounded-full bg-amber-500/15 text-amber-500">
-                  <Star className="size-4.5 fill-amber-400" aria-hidden="true" />
-                </span>
-                <div>
-                  <h3 className="font-poppins text-base font-bold text-foreground">
-                    Starred Messages
-                  </h3>
-                  <p className="text-xs text-muted-foreground">
-                    {allStarredItems.length === 0
-                      ? 'Tap and hold any message, then press ★ to save it here'
-                      : `${allStarredItems.length} saved ${allStarredItems.length === 1 ? 'message' : 'messages'}`}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowStarredModal(false)}
-                aria-label="Close Starred Messages"
-                className="flex size-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground dark:hover:bg-[#1C2329]"
-              >
-                <X className="size-4" aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className="flex-1 space-y-2.5 overflow-y-auto px-4 pb-5 pt-2">
-              {allStarredItems.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-12 text-center">
-                  <Star className="size-10 text-muted-foreground/35" aria-hidden="true" />
-                  <p className="mt-3 text-sm font-semibold text-foreground">
-                    No starred messages yet
-                  </p>
-                  <p className="mt-1 max-w-xs text-xs text-muted-foreground">
-                    Select any message in a group or direct chat and tap the Star icon in the top bar to bookmark it for quick reference.
-                  </p>
-                </div>
-              ) : (
-                allStarredItems.map(({ msg, roomTitle, roomId }) => (
-                  <div
-                    key={`${roomId}:${msg.id}`}
-                    className="rounded-2xl bg-muted/60 p-3.5 transition-colors hover:bg-muted dark:bg-[#141A1F] dark:hover:bg-[#1C2329]"
-                  >
-                    <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px]">
-                      <span className="truncate font-bold text-[#0077CC] dark:text-[#0095F6]">
-                        {msg.senderId === actor.id
-                          ? 'You'
-                          : formatMessengerDisplayName(msg.senderName, msg.senderRole)}{' '}
-                        • {roomTitle}
-                      </span>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <span className="text-[10px] text-muted-foreground">
-                          {formatReceiptTimestamp(msg.createdAtMs)}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleToggleStarMessages([msg], roomId)}
-                          title="Remove star"
-                          aria-label="Unstar message"
-                          className="rounded-full p-1 text-amber-500 hover:bg-amber-500/15"
-                        >
-                          <Star className="size-3.5 fill-amber-400" aria-hidden="true" />
-                        </button>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowStarredModal(false)
-                        setSelectedRoomId(roomId)
-                        setMobileShowChatPane(true)
-                        window.setTimeout(() => scrollToMessage(msg.id), 250)
-                      }}
-                      className="block w-full text-left"
-                    >
-                      {msg.mediaType === 'image' && msg.mediaUrl && (
-                        <img
-                          src={msg.mediaUrl}
-                          alt={msg.mediaName || 'Photo'}
-                          className="mb-1.5 max-h-36 rounded-xl object-cover"
-                        />
-                      )}
-                      {msg.mediaType === 'pdf' && (
-                        <p className="text-xs font-semibold text-foreground">
-                          📄 {msg.mediaName || 'PDF Document'}
-                        </p>
-                      )}
-                      {msg.mediaType === 'voice' && (
-                        <p className="text-xs font-semibold text-foreground">
-                          🎤 Voice Note ({formatVoiceDuration(msg.mediaDurationSec || 4)})
-                        </p>
-                      )}
-                      {msg.text && (
-                        <p className="line-clamp-4 whitespace-pre-wrap break-words text-xs text-foreground">
-                          {msg.text}
-                        </p>
-                      )}
-                      <span className="mt-1.5 inline-block text-[10px] font-semibold text-[#0077CC] dark:text-[#0095F6]">
-                        Jump to message →
-                      </span>
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      <StarredMessagesModal
+        open={showStarredModal}
+        actorId={actor.id}
+        items={allStarredItems}
+        onClose={() => setShowStarredModal(false)}
+        onUnstar={(msg, roomId) => handleToggleStarMessages([msg], roomId)}
+        onJumpToMessage={(roomId, messageId) => {
+          setShowStarredModal(false)
+          setSelectedRoomId(roomId)
+          setMobileShowChatPane(true)
+          window.setTimeout(() => scrollToMessage(messageId), 250)
+        }}
+      />
 
       {/* INSTAGRAM-STYLE PHOTO PREVIEW & HD / STANDARD QUALITY SELECTOR MODAL */}
       {pendingAttachment && pendingAttachment.mediaType === 'image' && (
@@ -9572,127 +8002,23 @@ export function CampusMessenger({
       )}
 
       {/* PHOTO LIGHTBOX MODAL */}
-      {lightboxImage && (
-        <div
-          className="fixed inset-0 z-[70] flex flex-col items-center justify-center bg-black/92 px-4 pt-[max(var(--safe-top),2.75rem)] pb-[max(env(safe-area-inset-bottom,0px),1rem)]"
-          onClick={() => setLightboxImage(null)}
-        >
-          <div
-            className="relative flex max-h-full w-full max-w-4xl flex-col overflow-hidden rounded-3xl bg-[#0B1014] p-2.5 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex shrink-0 items-center justify-between gap-2 px-3 py-2 text-xs text-white">
-              <div className="flex min-w-0 items-center gap-2">
-                <span className="truncate font-semibold">{lightboxImage.name}</span>
-                {lightboxImage.quality === 'hd' && (
-                  <span className="rounded-full bg-[#0095F6]/20 px-2 py-0.5 font-poppins text-[9px] font-bold tracking-wider text-[#0095F6]">
-                    HD
-                  </span>
-                )}
-                {lightboxImage.dimensions && (
-                  <span className="text-[11px] text-zinc-400 tabular-nums">
-                    ({lightboxImage.dimensions})
-                  </span>
-                )}
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                {lightboxImage.messageId && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const found = activeMessages.find((m) => m.id === lightboxImage.messageId)
-                      if (found) {
-                        setLightboxImage(null)
-                        setDeleteModalMessages([found])
-                      }
-                    }}
-                    className="inline-flex items-center gap-1 rounded-full bg-red-500/20 px-3 py-1.5 text-[11px] font-bold text-red-300 transition-colors hover:bg-red-500/30"
-                  >
-                    <Trash2 className="size-3.5" aria-hidden="true" />
-                    <span>Delete</span>
-                  </button>
-                )}
-                <a
-                  href={lightboxImage.url}
-                  download={lightboxImage.name}
-                  className="inline-flex items-center gap-1 rounded-full bg-[#0095F6] px-3.5 py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-[#0084DC]"
-                >
-                  <Download className="size-3.5" aria-hidden="true" />
-                  <span>Download</span>
-                </a>
-                <button
-                  type="button"
-                  onClick={() => setLightboxImage(null)}
-                  aria-label="Close photo viewer"
-                  className="flex size-8 items-center justify-center rounded-full bg-[#141A1F] text-white transition-colors hover:bg-[#1C2329]"
-                >
-                  <X className="size-4" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-            <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden p-1">
-              <img
-                src={lightboxImage.url}
-                alt={lightboxImage.name}
-                referrerPolicy="no-referrer"
-                className="max-h-[72vh] w-auto rounded-2xl object-contain"
-              />
-            </div>
-          </div>
-        </div>
-      )}
+      <PhotoLightboxModal
+        lightboxImage={lightboxImage}
+        onClose={() => setLightboxImage(null)}
+        onDeleteByMessageId={(messageId) => {
+          const found = activeMessages.find((m) => m.id === messageId)
+          if (found) {
+            setLightboxImage(null)
+            setDeleteModalMessages([found])
+          }
+        }}
+      />
 
       {/* FULL-SCREEN PROFILE PHOTO VIEWER MODAL (For Viewing Other Users' Chat Photos Large) */}
-      {profilePhotoViewer && typeof document !== 'undefined'
-        ? createPortal(
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-label={`${profilePhotoViewer.name} profile photo`}
-              onClick={() => setProfilePhotoViewer(null)}
-              className="fixed inset-0 z-[130] flex flex-col bg-black/95 text-white backdrop-blur-md animate-in fade-in-0 duration-200"
-              style={{
-                paddingTop: 'var(--safe-top, 0px)',
-                paddingBottom: 'var(--safe-bottom, 0px)',
-              }}
-            >
-              <div
-                onClick={(e) => e.stopPropagation()}
-                className="flex shrink-0 items-center justify-between gap-3 px-4 py-3.5 sm:px-6"
-              >
-                <div className="min-w-0">
-                  <p className="truncate font-display text-base font-semibold text-white sm:text-lg">
-                    {profilePhotoViewer.name}
-                  </p>
-                  {profilePhotoViewer.subtitle ? (
-                    <p className="truncate text-xs text-white/65">
-                      {profilePhotoViewer.subtitle}
-                    </p>
-                  ) : null}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setProfilePhotoViewer(null)}
-                  aria-label="Close profile photo"
-                  className="flex size-11 shrink-0 items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20 active:scale-95"
-                >
-                  <X className="size-5" aria-hidden="true" />
-                </button>
-              </div>
-
-              <div className="flex min-h-0 flex-1 items-center justify-center px-4 pb-8 pt-2">
-                <img
-                  src={profilePhotoViewer.url}
-                  alt={`${profilePhotoViewer.name} profile photo`}
-                  referrerPolicy="no-referrer"
-                  onClick={(e) => e.stopPropagation()}
-                  className="max-h-[78svh] w-auto max-w-[92vw] rounded-2xl object-contain shadow-[0_24px_80px_rgba(0,0,0,0.8)] ring-1 ring-white/15 animate-in zoom-in-95 duration-200"
-                />
-              </div>
-            </div>,
-            document.body,
-          )
-        : null}
+      <ProfilePhotoViewerModal
+        viewer={profilePhotoViewer}
+        onClose={() => setProfilePhotoViewer(null)}
+      />
 
       {/* INSTAGRAM-STYLE 24H STORY / STATUS CREATOR MODAL */}
       <StatusCreatorModal
@@ -9866,515 +8192,74 @@ export function CampusMessenger({
         />
       )}
       {/* CLEAR CHAT CONFIRMATION MODAL */}
-      {showClearChatConfirm && (
-        <div
-          className="fixed inset-0 z-[75] flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
-          onClick={() => setShowClearChatConfirm(false)}
-        >
-          <div
-            className="w-full max-w-sm rounded-3xl bg-card p-5 shadow-2xl dark:bg-[#0B1014]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 className="font-display text-base font-bold text-foreground">
-              Clear this chat?
-            </h3>
-            <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-              Messages in &ldquo;{activeRoom.title}&rdquo; will be cleared from your view. Other
-              members will still keep their copy.
-            </p>
-            <div className="mt-5 flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setShowClearChatConfirm(false)}
-                className="rounded-full bg-muted/70 px-4 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-muted dark:bg-[#141A1F] dark:hover:bg-[#1C2329]"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleClearCurrentChat}
-                className="rounded-full bg-rose-600 px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-rose-700"
-              >
-                Clear chat
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ClearChatModal
+        open={showClearChatConfirm}
+        roomTitle={activeRoom.title}
+        onClose={() => setShowClearChatConfirm(false)}
+        onConfirm={handleClearCurrentChat}
+      />
 
       {/* ADD TO LIST MODAL */}
-      {showAddToListModal && (
-        <div
-          className="fixed inset-0 z-[75] flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
-          onClick={() => setShowAddToListModal(false)}
-        >
-          <div
-            className="w-full max-w-sm overflow-hidden rounded-3xl bg-card shadow-2xl dark:bg-[#0B1014]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between px-5 pb-3 pt-5">
-              <div>
-                <h3 className="font-display text-base font-bold text-foreground">Add to list</h3>
-                <p className="truncate text-xs text-muted-foreground">{activeRoom.title}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowAddToListModal(false)}
-                className="flex size-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground dark:hover:bg-[#1C2329]"
-              >
-                <X className="size-4" aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className="max-h-64 space-y-1.5 overflow-y-auto px-4 py-2">
-              {customLists.map((list) => {
-                const included = list.roomIds.includes(activeRoom.roomId)
-                return (
-                  <button
-                    key={list.id}
-                    type="button"
-                    onClick={() => handleToggleRoomInList(list.id, activeRoom.roomId)}
-                    className={cn(
-                      'flex w-full items-center justify-between rounded-2xl px-3.5 py-2.5 text-left transition-colors',
-                      included
-                        ? 'bg-[#0095F6]/15'
-                        : 'bg-muted/50 hover:bg-muted dark:bg-[#141A1F] dark:hover:bg-[#1C2329]',
-                    )}
-                  >
-                    <div>
-                      <p className="text-sm font-semibold text-foreground">{list.name}</p>
-                      <p className="text-[11px] text-muted-foreground">
-                        {list.roomIds.length} {list.roomIds.length === 1 ? 'chat' : 'chats'}
-                      </p>
-                    </div>
-                    <span
-                      className={cn(
-                        'flex size-5 items-center justify-center rounded-full transition-colors',
-                        included
-                          ? 'bg-[#0095F6] text-white'
-                          : 'bg-muted dark:bg-[#1C2329]',
-                      )}
-                    >
-                      {included && <Check className="size-3.5 stroke-[3]" aria-hidden="true" />}
-                    </span>
-                  </button>
-                )
-              })}
-            </div>
-
-            <div className="bg-muted/40 p-4 dark:bg-black/40">
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={newListName}
-                  onChange={(e) => setNewListName(e.target.value)}
-                  placeholder="Create new list (e.g. Study)..."
-                  maxLength={32}
-                  className="h-9 flex-1 rounded-full border-0 bg-muted px-3.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none dark:bg-[#141A1F]"
-                />
-                <button
-                  type="button"
-                  disabled={!newListName.trim()}
-                  onClick={handleCreateCustomList}
-                  className="inline-flex h-9 items-center gap-1 rounded-full bg-[#0095F6] px-4 text-xs font-bold text-white transition-colors hover:bg-[#0084DC] disabled:opacity-40"
-                >
-                  <Plus className="size-3.5" aria-hidden="true" />
-                  <span>Add</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <AddToListModal
+        open={showAddToListModal}
+        roomId={activeRoom.roomId}
+        roomTitle={activeRoom.title}
+        customLists={customLists}
+        newListName={newListName}
+        onClose={() => setShowAddToListModal(false)}
+        onToggleRoomInList={handleToggleRoomInList}
+        onNewListNameChange={setNewListName}
+        onCreateList={handleCreateCustomList}
+      />
 
       {/* SEND LOCATION MODAL */}
-      {showLocationModal && (
-        <div
-          className="fixed inset-0 z-[75] flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
-          onClick={() => setShowLocationModal(false)}
-        >
-          <div
-            className="w-full max-w-md overflow-hidden rounded-3xl bg-card shadow-2xl dark:bg-[#0B1014]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between px-5 pb-3 pt-5">
-              <div className="flex items-center gap-2.5">
-                <span className="flex size-9 items-center justify-center rounded-full bg-[#0095F6]/15 text-[#0077CC] dark:text-[#0095F6]">
-                  <MapPin className="size-4" aria-hidden="true" />
-                </span>
-                <h3 className="font-display text-base font-bold text-foreground">Share Location</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowLocationModal(false)}
-                className="flex size-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground dark:hover:bg-[#1C2329]"
-              >
-                <X className="size-4" aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className="space-y-3 px-5 pb-5 pt-2">
-              <button
-                type="button"
-                disabled={locLoading}
-                onClick={handleDetectCurrentLocation}
-                className="flex w-full items-center gap-3 rounded-2xl bg-[#0095F6]/12 p-3 text-left transition-colors hover:bg-[#0095F6]/20"
-              >
-                <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-[#0095F6] text-white">
-                  <Navigation className="size-4.5" aria-hidden="true" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-bold text-foreground">
-                    {locLoading ? 'Detecting GPS location...' : 'Detect my current GPS location'}
-                  </p>
-                  <p className="text-[11px] text-muted-foreground">
-                    {locCoords
-                      ? `Locked: ${locCoords.lat.toFixed(5)}, ${locCoords.lng.toFixed(5)}`
-                      : 'Tap to capture exact coordinates from your phone'}
-                  </p>
-                </div>
-              </button>
-
-              {locError && (
-                <p className="rounded-2xl bg-amber-500/15 px-3.5 py-2 text-[11px] text-amber-600 dark:text-amber-300">
-                  {locError}
-                </p>
-              )}
-
-              <div className="space-y-2">
-                <label className="block text-[11px] font-semibold text-muted-foreground">
-                  Place Name
-                </label>
-                <input
-                  type="text"
-                  value={locLabel}
-                  onChange={(e) => setLocLabel(e.target.value)}
-                  maxLength={120}
-                  className="h-10 w-full rounded-xl border-0 bg-muted px-3.5 text-xs text-foreground focus:outline-none dark:bg-[#141A1F]"
-                />
-                <label className="block text-[11px] font-semibold text-muted-foreground">
-                  Address / Note
-                </label>
-                <input
-                  type="text"
-                  value={locAddress}
-                  onChange={(e) => setLocAddress(e.target.value)}
-                  maxLength={180}
-                  className="h-10 w-full rounded-xl border-0 bg-muted px-3.5 text-xs text-foreground focus:outline-none dark:bg-[#141A1F]"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowLocationModal(false)}
-                  className="rounded-full bg-muted/70 px-4 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-muted dark:bg-[#141A1F] dark:hover:bg-[#1C2329]"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleSendLocationMessage({
-                      label: locLabel.trim() || 'ICS Academy Manhappatta',
-                      address: locAddress.trim() || undefined,
-                      latitude: locCoords?.lat ?? 11.1495,
-                      longitude: locCoords?.lng ?? 76.1225,
-                    })
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-full bg-[#0095F6] px-5 py-2 text-xs font-bold text-white transition-colors hover:bg-[#0084DC]"
-                >
-                  <Send className="size-3.5" aria-hidden="true" />
-                  <span>Send Location</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <SendLocationModal
+        open={showLocationModal}
+        locLoading={locLoading}
+        locCoords={locCoords}
+        locError={locError}
+        locLabel={locLabel}
+        locAddress={locAddress}
+        onClose={() => setShowLocationModal(false)}
+        onDetectGps={handleDetectCurrentLocation}
+        onLabelChange={setLocLabel}
+        onAddressChange={setLocAddress}
+        onSendLocation={handleSendLocationMessage}
+      />
 
       {/* SHARE CONTACT MODAL */}
-      {showContactModal && (
-        <div
-          className="fixed inset-0 z-[75] flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
-          onClick={() => setShowContactModal(false)}
-        >
-          <div
-            className="flex max-h-[82vh] w-full max-w-md flex-col overflow-hidden rounded-3xl bg-card shadow-2xl dark:bg-[#0B1014]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between px-5 pb-3 pt-5">
-              <div className="flex items-center gap-2.5">
-                <span className="flex size-9 items-center justify-center rounded-full bg-[#0095F6]/15 text-[#0077CC] dark:text-[#0095F6]">
-                  <User className="size-4" aria-hidden="true" />
-                </span>
-                <h3 className="font-display text-base font-bold text-foreground">Share Contact</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowContactModal(false)}
-                className="flex size-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground dark:hover:bg-[#1C2329]"
-              >
-                <X className="size-4" aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className="px-4 pb-3">
-              <div className="relative">
-                <Search
-                  className="pointer-events-none absolute left-3.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
-                  aria-hidden="true"
-                />
-                <input
-                  type="search"
-                  value={contactSearchQuery}
-                  onChange={(e) => setContactSearchQuery(e.target.value)}
-                  placeholder="Search Usthads or students..."
-                  className="h-10 w-full rounded-full border-0 bg-muted pl-9 pr-4 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none dark:bg-[#141A1F]"
-                />
-              </div>
-            </div>
-
-            <div className="flex-1 space-y-1 overflow-y-auto px-3 pb-4">
-              {allRooms
-                .filter(
-                  (r) =>
-                    (r.type === 'direct_usthad' || r.type === 'direct_student') &&
-                    Boolean(r.peerId) &&
-                    (!contactSearchQuery.trim() ||
-                      r.title.toLowerCase().includes(contactSearchQuery.trim().toLowerCase()) ||
-                      (r.searchName || '')
-                        .toLowerCase()
-                        .includes(contactSearchQuery.trim().toLowerCase()) ||
-                      r.subtitle.toLowerCase().includes(contactSearchQuery.trim().toLowerCase())),
-                )
-                .map((r) => (
-                  <button
-                    key={r.roomId}
-                    type="button"
-                    onClick={() =>
-                      handleSendContactMessage({
-                        actorId: r.peerId!,
-                        name: r.title,
-                        role: r.peerRole || 'student',
-                        subtitle: r.subtitle,
-                        avatarUrl: r.avatarUrl,
-                      })
-                    }
-                    className="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition-colors hover:bg-muted/70 dark:hover:bg-[#141A1F]"
-                  >
-                    <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#0095F6]/15 font-poppins text-xs font-bold text-[#0077CC] dark:text-[#0095F6]">
-                      {r.avatarUrl ? (
-                        <img
-                          src={r.avatarUrl}
-                          alt={r.title}
-                          className="size-full object-cover object-top"
-                        />
-                      ) : (
-                        r.avatarText
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-xs font-bold text-foreground">{r.title}</p>
-                      <p className="truncate text-[11px] text-muted-foreground">{r.subtitle}</p>
-                    </div>
-                    <Send className="size-3.5 shrink-0 text-[#0095F6]" aria-hidden="true" />
-                  </button>
-                ))}
-            </div>
-          </div>
-        </div>
-      )}
+      <ShareContactModal
+        open={showContactModal}
+        allRooms={allRooms}
+        searchQuery={contactSearchQuery}
+        onClose={() => setShowContactModal(false)}
+        onSearchChange={setContactSearchQuery}
+        onSendContact={handleSendContactMessage}
+      />
 
       {/* CREATE POLL MODAL */}
-      {showPollModal && (
-        <div
-          className="fixed inset-0 z-[75] flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
-          onClick={() => setShowPollModal(false)}
-        >
-          <div
-            className="flex max-h-[85vh] w-full max-w-md flex-col overflow-hidden rounded-3xl bg-card shadow-2xl dark:bg-[#0B1014]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between px-5 pb-3 pt-5">
-              <div className="flex items-center gap-2.5">
-                <span className="flex size-9 items-center justify-center rounded-full bg-[#0095F6]/15 text-[#0077CC] dark:text-[#0095F6]">
-                  <BarChart3 className="size-4" aria-hidden="true" />
-                </span>
-                <h3 className="font-display text-base font-bold text-foreground">Create Poll</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowPollModal(false)}
-                className="flex size-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground dark:hover:bg-[#1C2329]"
-              >
-                <X className="size-4" aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className="flex-1 space-y-3.5 overflow-y-auto px-5 pb-4 pt-2">
-              <div>
-                <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
-                  Question
-                </label>
-                <input
-                  type="text"
-                  value={pollQuestion}
-                  onChange={(e) => setPollQuestion(e.target.value)}
-                  placeholder="Ask a question..."
-                  maxLength={220}
-                  className="h-10 w-full rounded-xl border-0 bg-muted px-3.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none dark:bg-[#141A1F]"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <label className="block text-[11px] font-semibold text-muted-foreground">
-                  Options
-                </label>
-                {pollOptions.map((opt, idx) => (
-                  <div key={idx} className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      value={opt}
-                      onChange={(e) => {
-                        const next = [...pollOptions]
-                        next[idx] = e.target.value
-                        setPollOptions(next)
-                      }}
-                      placeholder={`Option ${idx + 1}`}
-                      maxLength={100}
-                      className="h-10 flex-1 rounded-xl border-0 bg-muted px-3.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none dark:bg-[#141A1F]"
-                    />
-                    {pollOptions.length > 2 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setPollOptions((prev) => prev.filter((_, i) => i !== idx))
-                        }
-                        aria-label="Remove option"
-                        className="flex size-8 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-rose-500 dark:hover:bg-[#1C2329]"
-                      >
-                        <X className="size-3.5" aria-hidden="true" />
-                      </button>
-                    )}
-                  </div>
-                ))}
-                {pollOptions.length < 6 && (
-                  <button
-                    type="button"
-                    onClick={() => setPollOptions((prev) => [...prev, ''])}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-[#0095F6]/15 px-3.5 py-1.5 text-[11px] font-semibold text-[#0077CC] transition-colors hover:bg-[#0095F6]/25 dark:text-[#0095F6]"
-                  >
-                    <Plus className="size-3.5" aria-hidden="true" />
-                    <span>Add option</span>
-                  </button>
-                )}
-              </div>
-
-              <label className="flex cursor-pointer items-center justify-between rounded-2xl bg-muted/60 px-3.5 py-3 dark:bg-[#141A1F]">
-                <span className="text-xs font-medium text-foreground">Allow multiple answers</span>
-                <input
-                  type="checkbox"
-                  checked={pollAllowMultiple}
-                  onChange={(e) => setPollAllowMultiple(e.target.checked)}
-                  className="size-4 accent-[#0095F6]"
-                />
-              </label>
-            </div>
-
-            <div className="flex justify-end gap-2 bg-muted/40 p-4 dark:bg-black/40">
-              <button
-                type="button"
-                onClick={() => setShowPollModal(false)}
-                className="rounded-full bg-muted/70 px-4 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-muted dark:bg-[#141A1F] dark:hover:bg-[#1C2329]"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={
-                  !pollQuestion.trim() || pollOptions.filter((o) => o.trim()).length < 2
-                }
-                onClick={handleSendPollMessage}
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#0095F6] px-5 py-2 text-xs font-bold text-white transition-colors hover:bg-[#0084DC] disabled:opacity-40"
-              >
-                <Send className="size-3.5" aria-hidden="true" />
-                <span>Send Poll</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <CreatePollModal
+        open={showPollModal}
+        question={pollQuestion}
+        options={pollOptions}
+        allowMultiple={pollAllowMultiple}
+        onClose={() => setShowPollModal(false)}
+        onQuestionChange={setPollQuestion}
+        onOptionsChange={setPollOptions}
+        onAllowMultipleChange={setPollAllowMultiple}
+        onSendPoll={handleSendPollMessage}
+      />
 
       {/* POLL VOTES VIEWER MODAL */}
-      {pollVotesViewerMsgId && (() => {
-        const pollMsg = activeMessages.find((m) => m.id === pollVotesViewerMsgId)
-        if (!pollMsg?.pollMeta) return null
-        const pm = pollMsg.pollMeta
-        return (
-          <div
-            className="fixed inset-0 z-[75] flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
-            onClick={() => setPollVotesViewerMsgId(null)}
-          >
-            <div
-              className="flex max-h-[80vh] w-full max-w-md flex-col overflow-hidden rounded-3xl bg-card shadow-2xl dark:bg-[#0B1014]"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center justify-between px-5 pb-3 pt-5">
-                <div className="min-w-0 pr-2">
-                  <h3 className="font-display text-base font-bold text-foreground">Poll votes</h3>
-                  <p className="truncate text-xs text-muted-foreground">{pm.question}</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setPollVotesViewerMsgId(null)}
-                  className="flex size-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground dark:hover:bg-[#1C2329]"
-                >
-                  <X className="size-4" aria-hidden="true" />
-                </button>
-              </div>
-
-              <div className="flex-1 space-y-4 overflow-y-auto px-5 pb-5 pt-2">
-                {pm.options.map((opt) => {
-                  const voters = Array.isArray(pm.votes?.[opt.id]) ? pm.votes[opt.id] : []
-                  return (
-                    <div key={opt.id} className="space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <p className="text-xs font-bold text-foreground">{opt.text}</p>
-                        <span className="text-[11px] font-semibold text-[#0077CC] dark:text-[#0095F6] tabular-nums">
-                          {voters.length} {voters.length === 1 ? 'vote' : 'votes'}
-                        </span>
-                      </div>
-                      {voters.length === 0 ? (
-                        <p className="text-[11px] italic text-muted-foreground">No votes yet</p>
-                      ) : (
-                        <div className="space-y-1">
-                          {voters.map((voterId) => {
-                            const profile = resolveActorDirectoryProfile(voterId)
-                            return (
-                              <div
-                                key={voterId}
-                                className="flex items-center gap-2 rounded-xl bg-muted/60 px-3 py-2 dark:bg-[#141A1F]"
-                              >
-                                <span className="flex size-6 items-center justify-center rounded-full bg-[#0095F6]/15 text-[10px] font-bold text-[#0077CC] dark:text-[#0095F6]">
-                                  {profile.avatarText}
-                                </span>
-                                <span className="truncate text-xs font-medium text-foreground">
-                                  {voterId === actor.id ? `${profile.name} (You)` : profile.name}
-                                </span>
-                              </div>
-                            )
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-            </div>
-          </div>
-        )
-      })()}
+      <PollVotesModal
+        pollMessage={
+          pollVotesViewerMsgId
+            ? activeMessages.find((m) => m.id === pollVotesViewerMsgId) ?? null
+            : null
+        }
+        actorId={actor.id}
+        onClose={() => setPollVotesViewerMsgId(null)}
+      />
     </section>
   )
 }

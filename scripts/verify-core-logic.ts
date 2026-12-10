@@ -8,6 +8,40 @@ import {
   normalizeClassName,
 } from '../components/dashboard/period-attendance-helpers'
 import {
+  ACADEMY_CLASSES,
+  findStudentByAdmissionNo,
+  students,
+} from '../components/dashboard/campus-rosters'
+import {
+  ALL_ACADEMY_CLASS_NAMES,
+  formatTargetClassesBadge,
+  getClassSemesterTimetableByClassName,
+  isNonTeachingTimetableSlot,
+  normalizeArabicTimetableText,
+  parseTimetableStartMinutes,
+  sanitizeTimetableTeacher,
+} from '../components/dashboard/campus-timetable-data'
+import {
+  ACADEMY_MANAGER,
+  CLASS_USTHADS,
+  OFFICIAL_CLASS_USTHADS,
+  SHAIKHUNA_HAMZA_USTHAD,
+} from '../components/dashboard/campus-staff-data'
+import {
+  formatMessengerStudentName,
+  formatVoiceDurationPadded,
+  getMessengerAvatarText,
+  makeBatchRoomId,
+  makeDirectRoomId,
+  mergeTimestampMaps,
+  stripUndefinedForRtdb,
+} from '../components/dashboard/messenger/helpers'
+import {
+  formatNowParts,
+  getTodayDateString,
+  sanitizeDashboardId,
+} from '../components/dashboard/shared-dashboard-helpers'
+import {
   checkRateLimit,
   isAllowedCampusOrigin,
   isUsableGeminiApiKey,
@@ -243,4 +277,95 @@ test('All 11 Android native Java classes exist under android-native/ with balanc
   }
 })
 
+test('Modular campus-rosters resolves students by full or short admission ID', () => {
+  assert.ok(ACADEMY_CLASSES.length >= 10)
+  assert.ok(students.length > 100)
+  const first = students[0]
+  assert.equal(findStudentByAdmissionNo(first.admissionNo)?.id, first.id)
+  assert.equal(findStudentByAdmissionNo(first.admissionNo.replace(/^ICS/, ''))?.id, first.id)
+})
+
+test('Modular server route modules exist and server.ts stays concise', () => {
+  const expectedServerModules = [
+    'server/types.ts',
+    'server/auth-and-meta-routes.ts',
+    'server/turath-search.ts',
+    'server/ai-routes.ts',
+    'server/workspace-pdf-routes.ts',
+    'server/push-routes.ts',
+    'server/campus-sync-routes.ts',
+  ]
+  for (const mod of expectedServerModules) {
+    assert.ok(fs.existsSync(path.resolve(mod)), `Missing modular server file: ${mod}`)
+  }
+  const serverEntryLines = fs.readFileSync(path.resolve('server.ts'), 'utf8').split('\n').length
+  assert.ok(serverEntryLines < 160, `server.ts should stay concise (<160 lines), got ${serverEntryLines}`)
+})
+
+// 4. Phase 2 Modularized Frontend Helpers & Data Modules
+test('Modular campus-timetable-data normalizes Arabic labels, teacher slots, and schedules cleanly', () => {
+  assert.equal(ALL_ACADEMY_CLASS_NAMES.length, 11)
+  assert.equal(normalizeArabicTimetableText('وقت الاستحمام والغسيل'), 'وقت الإستحمام والغسيل')
+  assert.equal(sanitizeTimetableTeacher('بدون أستاذ'), '')
+  assert.equal(sanitizeTimetableTeacher('__none__'), '')
+  assert.equal(sanitizeTimetableTeacher('الأستاذ ياسر الأحسني'), 'الأستاذ ياسر الأحسني')
+  assert.equal(isNonTeachingTimetableSlot({ subject: 'SCHOOL CLASSES', teacher: '' }), true)
+  assert.equal(isNonTeachingTimetableSlot({ subject: 'وقت الإستحمام والغسيل', teacher: '' }), true)
+  assert.equal(isNonTeachingTimetableSlot({ subject: 'فتح المعين', teacher: 'الأستاذ ياسر الأحسني' }), false)
+  assert.equal(parseTimetableStartMinutes('6:30 am – 7:15 am'), 390)
+  assert.equal(parseTimetableStartMinutes('1:15 pm – 2:00 pm'), 795)
+  assert.equal(formatTargetClassesBadge(['BS 3']), 'Class BS 3 Only')
+  assert.equal(formatTargetClassesBadge(['BS 5', 'BS 4', 'BS 3', 'BS 2', 'BS 1']), 'BS Degree Classes (BS 5–BS 1)')
+  const bs5 = getClassSemesterTimetableByClassName('Class BS 5')
+  assert.equal(bs5.periods.length, 10)
+  assert.equal(bs5.semester1.length, 10)
+})
+
+test('Modular campus-staff-data preserves official usthad, manager, and supreme scholar records', () => {
+  assert.equal(OFFICIAL_CLASS_USTHADS.length, 10)
+  assert.equal(CLASS_USTHADS.length, 11)
+  assert.equal(ACADEMY_MANAGER.staffId, 'MGR-001')
+  assert.equal(SHAIKHUNA_HAMZA_USTHAD.id, 'shaikhuna-hamza-usthad')
+})
+
+test('Modular messenger helpers build deterministic room IDs, format names, and sanitize RTDB payloads', () => {
+  assert.equal(makeDirectRoomId('usthad-07', 'std-bs1-01'), makeDirectRoomId('std-bs1-01', 'usthad-07'))
+  assert.equal(makeBatchRoomId('Class BS 3 • Batch 07'), 'batch_group__BS 3')
+  assert.equal(formatMessengerStudentName('Muhammed Sinan. KP'), 'Sinan. KP')
+  assert.equal(formatMessengerStudentName('Ahmed Swalih. N'), 'Swalih. N')
+  assert.equal(getMessengerAvatarText('Usthad Yasir Ahsani'), 'YA')
+  assert.equal(formatVoiceDurationPadded(65), '01:05')
+  const merged = mergeTimestampMaps({ a: 200, b: 500 }, { a: 100, c: 300 })
+  assert.deepEqual(merged, { a: 100, b: 500, c: 300 })
+  const cleaned = stripUndefinedForRtdb({ id: '1', nested: { ok: true, drop: undefined }, arr: [1, undefined, 2] })
+  assert.deepEqual(cleaned, { id: '1', nested: { ok: true }, arr: [1, 2] })
+})
+
+test('Shared dashboard helpers sanitize IDs and produce formatted dates', () => {
+  assert.equal(sanitizeDashboardId('std/bs1?01!'), 'stdbs101')
+  assert.equal(sanitizeDashboardId('!!!', 'fallback'), 'fallback')
+  assert.match(getTodayDateString(), /^\d{4}-\d{2}-\d{2}$/)
+  const nowParts = formatNowParts()
+  assert.match(nowParts.dateString, /^\d{2}\s[A-Z][a-z]{2}\s\d{4}$/)
+  assert.match(nowParts.timeString, /^\d{2}:\d{2}\s(AM|PM)$/)
+})
+
+test('Phase 2 modular frontend files exist under components/dashboard/', () => {
+  const expectedFrontendModules = [
+    'components/dashboard/messenger/types.ts',
+    'components/dashboard/messenger/helpers.ts',
+    'components/dashboard/messenger/modals.tsx',
+    'components/dashboard/messenger/directory-and-settings-modals.tsx',
+    'components/dashboard/shared-dashboard-helpers.ts',
+    'components/dashboard/usthad-library-hub.tsx',
+    'components/dashboard/principal-library-hub.tsx',
+    'components/dashboard/campus-timetable-data.ts',
+    'components/dashboard/campus-staff-data.ts',
+  ]
+  for (const mod of expectedFrontendModules) {
+    assert.ok(fs.existsSync(path.resolve(mod)), `Missing modular frontend file: ${mod}`)
+  }
+})
+
 console.log(`\nAll ${passed} core logic & integrity tests passed!`)
+
