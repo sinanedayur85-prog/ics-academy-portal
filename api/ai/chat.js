@@ -5,6 +5,11 @@ import {
   getGeminiApiKeys,
   getGenAiClient,
 } from '../_shared-runtime.js'
+import {
+  deriveTurathArabicQuery,
+  formatTurathSourcesForSystemPrompt,
+  searchTurathShamelaCorpus,
+} from '../_turath-client.js'
 
 export const config = {
   maxDuration: 60,
@@ -86,13 +91,13 @@ const RESPONSE_CACHE_TTL_MS = 30 * 60 * 1000
 const RESPONSE_CACHE_MAX_ENTRIES = 120
 const responseCache = new Map()
 
-function buildResponseCacheKey(role, language, promptText) {
+function buildResponseCacheKey(role, language, promptText, turathEnabled = true) {
   const norm = String(promptText || '')
     .trim()
     .toLowerCase()
     .replace(/\s+/g, ' ')
   if (!norm || norm.length > 320) return ''
-  return `${role}::${language}::${norm}`
+  return `${role}::${language}::turath:${turathEnabled ? 1 : 0}::${norm}`
 }
 
 function getCachedReply(cacheKey) {
@@ -106,13 +111,13 @@ function getCachedReply(cacheKey) {
   return entry
 }
 
-function setCachedReply(cacheKey, reply, modelUsed) {
+function setCachedReply(cacheKey, reply, modelUsed, sources = []) {
   if (!cacheKey || !reply || reply.length < 10) return
   if (responseCache.size >= RESPONSE_CACHE_MAX_ENTRIES) {
     const oldestKey = responseCache.keys().next().value
     if (oldestKey) responseCache.delete(oldestKey)
   }
-  responseCache.set(cacheKey, { reply, modelUsed, ts: Date.now() })
+  responseCache.set(cacheKey, { reply, modelUsed, sources, ts: Date.now() })
 }
 
 function isModelMarkedUnavailable(modelName) {
@@ -556,6 +561,7 @@ async function tryBackupProviders({
   validLanguage,
   isLongForm,
   isClientClosed,
+  turathSources = [],
 }) {
   let lastErr = null
   for (const provider of providers) {
@@ -643,6 +649,7 @@ async function tryBackupProviders({
                     modelUsed: modelTag,
                     role,
                     language: validLanguage,
+                    ...(turathSources.length > 0 ? { sources: turathSources } : {}),
                   })
                 }
                 writeSseEvent(res, { type: 'delta', text: cleanDelta })
@@ -663,7 +670,11 @@ async function tryBackupProviders({
 
       if (headersOpened) {
         if (!isClientClosed()) {
-          writeSseEvent(res, { type: 'done', modelUsed: modelTag })
+          writeSseEvent(res, {
+            type: 'done',
+            modelUsed: modelTag,
+            ...(turathSources.length > 0 ? { sources: turathSources } : {}),
+          })
           res.end()
         }
         return { handled: true, reply: fullAccumulated, modelUsed: modelTag, streamed: true }
@@ -730,9 +741,11 @@ export default async function handler(req, res) {
       studentClass,
       attachments = [],
       stream = false,
+      turathEnabled = true,
     } = req.body ?? {}
 
     const wantsStream = Boolean(stream)
+    const useTurathLibrary = turathEnabled !== false
     const rawText = String(message || '').trim()
     const validAttachments = Array.isArray(attachments)
       ? attachments.filter((a) => a && typeof a.data === 'string' && a.data.trim())
@@ -756,12 +769,6 @@ export default async function handler(req, res) {
         : 'Please read the text in this study image, translate it clearly into Malayalam and English, and explain the key scholarly points.'
 
     const finalPrompt = (rawText || defaultPrompt).slice(0, 4000)
-    const systemInstruction = buildChatbotInstruction(
-      role,
-      validLanguage,
-      studentName,
-      studentClass,
-    )
 
     const longFormInfo = detectLongFormRequest(finalPrompt)
     // Trim history to keep mobile latency low and avoid Vercel timeouts
@@ -780,10 +787,11 @@ export default async function handler(req, res) {
     const isCacheableQuery =
       sanitizedHistory.length === 0 && validAttachments.length === 0 && !longFormInfo.isLongForm
     const cacheKey = isCacheableQuery
-      ? buildResponseCacheKey(role, validLanguage, finalPrompt)
+      ? buildResponseCacheKey(role, validLanguage, finalPrompt, useTurathLibrary)
       : ''
     const cachedHit = getCachedReply(cacheKey)
     if (cachedHit) {
+      const cachedSources = Array.isArray(cachedHit.sources) ? cachedHit.sources : []
       if (wantsStream) {
         res.status(200)
         res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
@@ -796,9 +804,14 @@ export default async function handler(req, res) {
           modelUsed: cachedHit.modelUsed,
           role,
           language: validLanguage,
+          ...(cachedSources.length > 0 ? { sources: cachedSources } : {}),
         })
         writeSseEvent(res, { type: 'delta', text: cachedHit.reply })
-        writeSseEvent(res, { type: 'done', modelUsed: cachedHit.modelUsed })
+        writeSseEvent(res, {
+          type: 'done',
+          modelUsed: cachedHit.modelUsed,
+          ...(cachedSources.length > 0 ? { sources: cachedSources } : {}),
+        })
         res.end()
         return
       }
@@ -807,9 +820,30 @@ export default async function handler(req, res) {
         modelUsed: cachedHit.modelUsed,
         role,
         language: validLanguage,
+        ...(cachedSources.length > 0 ? { sources: cachedSources } : {}),
       })
       return
     }
+
+    // Live Turath (تراث) & Shamela classical book grounding (server-side authenticated via TURATH_API_KEY)
+    let turathSources = []
+    let turathContextBlock = ''
+    if (useTurathLibrary && rawText) {
+      try {
+        const turathQuery = await deriveTurathArabicQuery(rawText, role)
+        if (turathQuery) {
+          turathSources = await searchTurathShamelaCorpus(turathQuery, 4)
+          if (turathSources.length > 0) {
+            turathContextBlock = formatTurathSourcesForSystemPrompt(turathQuery, turathSources)
+          }
+        }
+      } catch {
+        turathSources = []
+      }
+    }
+
+    const systemInstruction =
+      buildChatbotInstruction(role, validLanguage, studentName, studentClass) + turathContextBlock
 
     const inlineParts = validAttachments.slice(0, 3).map((att) => ({
       inlineData: {
@@ -945,6 +979,7 @@ export default async function handler(req, res) {
                 modelUsed: modelName,
                 role,
                 language: validLanguage,
+                ...(turathSources.length > 0 ? { sources: turathSources } : {}),
               })
               writeSseEvent(res, { type: 'delta', text: firstText })
 
@@ -961,11 +996,15 @@ export default async function handler(req, res) {
               }
 
               if (isCacheableQuery && fullReply.trim()) {
-                setCachedReply(cacheKey, fullReply.trim(), modelName)
+                setCachedReply(cacheKey, fullReply.trim(), modelName, turathSources)
               }
 
               if (!clientClosed) {
-                writeSseEvent(res, { type: 'done', modelUsed: modelName })
+                writeSseEvent(res, {
+                  type: 'done',
+                  modelUsed: modelName,
+                  ...(turathSources.length > 0 ? { sources: turathSources } : {}),
+                })
                 res.end()
               }
               return
@@ -1017,10 +1056,11 @@ export default async function handler(req, res) {
           validLanguage,
           isLongForm: longFormInfo.isLongForm,
           isClientClosed: () => clientClosed,
+          turathSources,
         })
         if (backupResult.handled) {
           if (isCacheableQuery && backupResult.reply) {
-            setCachedReply(cacheKey, backupResult.reply.trim(), backupResult.modelUsed)
+            setCachedReply(cacheKey, backupResult.reply.trim(), backupResult.modelUsed, turathSources)
           }
           return
         }
@@ -1079,13 +1119,14 @@ export default async function handler(req, res) {
               preferredWorkingModelByTier.set(tierKey, modelName)
               busyModels.delete(modelName)
               if (isCacheableQuery) {
-                setCachedReply(cacheKey, replyText, modelName)
+                setCachedReply(cacheKey, replyText, modelName, turathSources)
               }
               res.status(200).json({
                 reply: replyText,
                 modelUsed: modelName,
                 role,
                 language: validLanguage,
+                ...(turathSources.length > 0 ? { sources: turathSources } : {}),
               })
               return
             }
@@ -1124,16 +1165,18 @@ export default async function handler(req, res) {
         validLanguage,
         isLongForm: longFormInfo.isLongForm,
         isClientClosed: () => false,
+        turathSources,
       })
       if (backupResult.handled && backupResult.reply) {
         if (isCacheableQuery) {
-          setCachedReply(cacheKey, backupResult.reply, backupResult.modelUsed)
+          setCachedReply(cacheKey, backupResult.reply, backupResult.modelUsed, turathSources)
         }
         res.status(200).json({
           reply: backupResult.reply,
           modelUsed: backupResult.modelUsed,
           role,
           language: validLanguage,
+          ...(turathSources.length > 0 ? { sources: turathSources } : {}),
         })
         return
       }

@@ -50,6 +50,10 @@
       "destination": "/api/ai/study-assistant.js"
     },
     {
+      "source": "/api/turath/search",
+      "destination": "/api/turath/search.js"
+    },
+    {
       "source": "/api/auth/session",
       "destination": "/api/auth/session.js"
     },

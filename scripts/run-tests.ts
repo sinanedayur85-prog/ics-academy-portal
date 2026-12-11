@@ -2,6 +2,7 @@ import { runAttendanceRecordingTests } from './tests/attendance-recording.test'
 import { runLeaveRegisterSyncTests } from './tests/leave-register-sync.test'
 import { runFivePmAlarmSuppressionTests } from './tests/five-pm-alarm-suppression.test'
 import { runPasswordSecurityTests } from './tests/password-security.test'
+import { runTurathIntegrationTests } from './tests/turath-integration.test'
 
 async function main() {
   const startedAt = Date.now()
@@ -17,8 +18,10 @@ async function main() {
   const leavePassed = await runLeaveRegisterSyncTests()
   const alarmPassed = await runFivePmAlarmSuppressionTests()
   const passwordSecurityPassed = await runPasswordSecurityTests()
+  const turathPassed = await runTurathIntegrationTests()
 
-  const flowTotal = attendancePassed + leavePassed + alarmPassed + passwordSecurityPassed
+  const flowTotal =
+    attendancePassed + leavePassed + alarmPassed + passwordSecurityPassed + turathPassed
   const elapsedMs = Date.now() - startedAt
 
   console.log('\n============================================================')

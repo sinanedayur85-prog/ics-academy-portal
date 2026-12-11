@@ -6,6 +6,11 @@ import {
   getGenAiClient,
   markGeminiKeyInvalid,
 } from '../_shared-runtime.js'
+import {
+  deriveTurathArabicQuery,
+  formatTurathSourcesForSystemPrompt,
+  searchTurathShamelaCorpus,
+} from '../_turath-client.js'
 
 const UNAVAILABLE_MODEL_TTL_MS = 15 * 60 * 1000
 const BUSY_MODEL_COOLDOWN_MS = 45 * 1000
@@ -105,11 +110,25 @@ export default async function handler(req, res) {
             ? 'Respond in scholarly Urdu (اردو).'
             : 'Respond in clear academic English with Arabic technical terms in vocalized Arabic script.'
 
+    let studySources = []
+    let turathContextBlock = ''
+    try {
+      const turathQuery = await deriveTurathArabicQuery(cleanPrompt, 'usthad')
+      if (turathQuery) {
+        studySources = await searchTurathShamelaCorpus(turathQuery, 4)
+        if (studySources.length > 0) {
+          turathContextBlock = formatTurathSourcesForSystemPrompt(turathQuery, studySources)
+        }
+      }
+    } catch {
+      studySources = []
+    }
+
     const systemInstruction = `You are the official AI Academic & Kitab Scholar for ICS Academy (Islamic Centre Sunniyya, Manhappatta — Da'wa College).
 Student: ${studentName || "Da'wa College Scholar"}
 Mode: ${mode}
 ${langRule}
-STRICT PRIVACY RULE: Neither Usthads nor Students are permitted to view anything about other students or staff members in this Chatbot except their NAME (and class). Never disclose, guess, or generate any Admission ID (ICS2K...), Password, Batch number (e.g. Batch 14), Leader ID (CL-.../ACL-...), Staff ID (UST-.../ADM-...), attendance record, or leave status.`
+STRICT PRIVACY RULE: Neither Usthads nor Students are permitted to view anything about other students or staff members in this Chatbot except their NAME (and class). Never disclose, guess, or generate any Admission ID (ICS2K...), Password, Batch number (e.g. Batch 14), Leader ID (CL-.../ACL-...), Staff ID (UST-.../ADM-...), attendance record, or leave status.${turathContextBlock}`
 
     const baseModels = [
       'gemini-4-hydrogen',
@@ -198,6 +217,7 @@ STRICT PRIVACY RULE: Neither Usthads nor Students are permitted to view anything
               response: replyText,
               mode,
               language: validLanguage,
+              ...(studySources.length > 0 ? { sources: studySources } : {}),
             })
             return
           }
