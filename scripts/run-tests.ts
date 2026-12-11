@@ -1,6 +1,7 @@
 import { runAttendanceRecordingTests } from './tests/attendance-recording.test'
 import { runLeaveRegisterSyncTests } from './tests/leave-register-sync.test'
 import { runFivePmAlarmSuppressionTests } from './tests/five-pm-alarm-suppression.test'
+import { runPasswordSecurityTests } from './tests/password-security.test'
 
 async function main() {
   const startedAt = Date.now()
@@ -11,12 +12,13 @@ async function main() {
   // 1. Existing core logic, security, Android Java, & modular integrity suite
   await import('./verify-core-logic')
 
-  // 2. Core domain flow test suites
+  // 2. Core domain flow & security test suites
   const attendancePassed = await runAttendanceRecordingTests()
   const leavePassed = await runLeaveRegisterSyncTests()
   const alarmPassed = await runFivePmAlarmSuppressionTests()
+  const passwordSecurityPassed = await runPasswordSecurityTests()
 
-  const flowTotal = attendancePassed + leavePassed + alarmPassed
+  const flowTotal = attendancePassed + leavePassed + alarmPassed + passwordSecurityPassed
   const elapsedMs = Date.now() - startedAt
 
   console.log('\n============================================================')

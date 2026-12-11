@@ -517,7 +517,7 @@ export function LoginPortal({
     })
   }
 
-  function handleRoleSubmit(role: Role, event: FormEvent<HTMLFormElement>) {
+  async function handleRoleSubmit(role: Role, event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const data = new FormData(event.currentTarget)
     const identifier = String(data.get('identifier') ?? '').trim()
@@ -535,14 +535,14 @@ export function LoginPortal({
     if (role.id === 'student' && password.length > 0) {
       const matchedStudent = findStudentByAdmissionNo(identifier)
       if (matchedStudent && onStudentLogin) {
-        if (!verifyAccountPassword(matchedStudent.id, password)) {
+        if (!(await verifyAccountPassword(matchedStudent.id, password))) {
           setInvalidRoleId(role.id)
           setErrorMessage('Incorrect password. Please enter the password set in your Profile menu.')
           return
         }
         setInvalidRoleId(null)
         window.localStorage.setItem('loggedInStudentId', matchedStudent.id)
-        window.localStorage.setItem(`ics_own_password_${matchedStudent.id}`, password)
+        window.localStorage.removeItem(`ics_own_password_${matchedStudent.id}`)
         window.localStorage.setItem('authRole', 'student')
         onStudentLogin()
         return
@@ -552,14 +552,14 @@ export function LoginPortal({
     if (role.id === 'class-leader' && password.length > 0) {
       const matchedLeader = findClassLeaderByIdentifier(identifier)
       if (matchedLeader && (onClassLeaderLogin || onStudentLogin)) {
-        if (!verifyAccountPassword(matchedLeader.student.id, password)) {
+        if (!(await verifyAccountPassword(matchedLeader.student.id, password))) {
           setInvalidRoleId(role.id)
           setErrorMessage('Incorrect password. Please enter the password set in your Profile menu.')
           return
         }
         setInvalidRoleId(null)
         window.localStorage.setItem('loggedInStudentId', matchedLeader.student.id)
-        window.localStorage.setItem(`ics_own_password_${matchedLeader.student.id}`, password)
+        window.localStorage.removeItem(`ics_own_password_${matchedLeader.student.id}`)
         window.localStorage.setItem('loggedInLeaderId', matchedLeader.leaderId)
         window.localStorage.setItem(
           'loggedInLeaderRoleTitle',
@@ -581,7 +581,7 @@ export function LoginPortal({
         (identifier.toUpperCase() === 'TCH-0217' ? CLASS_USTHADS[0] : undefined)
       if (matchedUsthad && onUsthadLogin) {
         const canonicalUsthadId = getCanonicalUsthadId(matchedUsthad.id)
-        if (!verifyAccountPassword(canonicalUsthadId, password)) {
+        if (!(await verifyAccountPassword(canonicalUsthadId, password))) {
           setInvalidRoleId(role.id)
           setErrorMessage('Incorrect password. Please enter the password set in your Profile menu.')
           return
@@ -598,7 +598,7 @@ export function LoginPortal({
     if (role.id === 'principal' && password.length > 0) {
       const matchedPrincipal = findPrincipalByIdentifier(identifier)
       if (matchedPrincipal && onPrincipalLogin) {
-        if (!verifyAccountPassword('principal', password)) {
+        if (!(await verifyAccountPassword('principal', password))) {
           setInvalidRoleId(role.id)
           setErrorMessage('Incorrect password. Please enter the Principal password set in your Profile menu.')
           return
@@ -619,7 +619,7 @@ export function LoginPortal({
     }
 
     if (role.id === 'institution' && password.length > 0) {
-      const matchedManager = authenticateInstitutionManager(identifier, password)
+      const matchedManager = await authenticateInstitutionManager(identifier, password)
       if (matchedManager && onInstitutionLogin) {
         setInvalidRoleId(null)
         setErrorMessage(null)

@@ -12,9 +12,11 @@ import {
   Download,
   Eye,
   GraduationCap,
+  KeyRound,
   LogOut,
   Megaphone,
   Printer,
+  RotateCcw,
   School,
   Search,
   ShieldCheck,
@@ -47,6 +49,7 @@ import {
   getClassLeadersForClass,
   getClassSemesterTimetableByClassName,
   getEffectiveStudentAttendance,
+  hasAccountCustomPassword,
   isHsMergedSchoolClass,
   isNonTeachingTimetableSlot,
   getActiveLeaveSortTimestampMs,
@@ -61,6 +64,7 @@ import {
   notices as defaultNotices,
   pairLeaveAndReturnCycles,
   pullCampusStateFromServer,
+  resetAccountPasswordByManager,
   sanitizeTimetableTeacher,
   setPrincipalByManager,
   setStaffSecretaryByManager,
@@ -111,12 +115,16 @@ export function InstitutionManagerDashboard() {
   const [selectedTtClass, setSelectedTtClass] = useState<string>('BS 5')
   const [studentQuery, setStudentQuery] = useState<string>('')
   const [directoryClassFilter, setDirectoryClassFilter] = useState<string>('ALL')
-  const [directoryStatusFilter, setDirectoryStatusFilter] = useState<'all' | 'academy' | 'leave'>('all')
+  const [directoryStatusFilter, setDirectoryStatusFilter] = useState<
+    'all' | 'academy' | 'leave' | 'custom-password'
+  >('all')
   const [activeOnLeaveUsthads, setActiveOnLeaveUsthads] = useState<Record<string, ActiveUsthadLeaveInfo>>({})
   const [usthadLeaveLog, setUsthadLeaveLog] = useState<UsthadLeaveEntry[]>([])
   const [leaveTick, setLeaveTick] = useState(0)
   const [pdfBusy, setPdfBusy] = useState<string | null>(null)
   const [govToast, setGovToast] = useState<string | null>(null)
+  const [pendingResetKey, setPendingResetKey] = useState<string | null>(null)
+  const [passwordResetToast, setPasswordResetToast] = useState<string | null>(null)
   const scrollAreaRef = useRef<HTMLDivElement>(null)
 
   // Governance selection state (the ONLY editable controls for the Manager)
@@ -263,6 +271,10 @@ export function InstitutionManagerDashboard() {
     [usthadLeaveLog],
   )
 
+  const totalStudentsWithCustomPassword = students.filter((st) =>
+    hasAccountCustomPassword(st.id),
+  ).length
+
   const filteredStudents = useMemo(() => {
     const q = studentQuery.trim().toLowerCase()
     const filtered = students.filter((st) => {
@@ -275,6 +287,9 @@ export function InstitutionManagerDashboard() {
       const isLeave = Boolean(studentOnLeaveMap[st.id])
       if (directoryStatusFilter === 'leave' && !isLeave) return false
       if (directoryStatusFilter === 'academy' && isLeave) return false
+      if (directoryStatusFilter === 'custom-password' && !hasAccountCustomPassword(st.id)) {
+        return false
+      }
       if (!q) return true
       return (
         st.name.toLowerCase().includes(q) ||
@@ -293,7 +308,30 @@ export function InstitutionManagerDashboard() {
       })
     }
     return filtered
-  }, [studentQuery, directoryClassFilter, directoryStatusFilter, studentOnLeaveMap])
+  }, [
+    studentQuery,
+    directoryClassFilter,
+    directoryStatusFilter,
+    studentOnLeaveMap,
+    totalStudentsWithCustomPassword,
+  ])
+
+  function handleResetUserPassword(accountKey: string, displayLabel: string) {
+    const res = resetAccountPasswordByManager(accountKey)
+    setPendingResetKey(null)
+    if (!res.ok) {
+      setPasswordResetToast(res.error || 'Could not reset password.')
+      setTimeout(() => setPasswordResetToast(null), 5000)
+      return
+    }
+    setConfigTick((t) => t + 1)
+    setPasswordResetToast(
+      res.hadCustomPassword
+        ? `Password reset for ${displayLabel}. They can now log in with default credentials and set a new password.`
+        : `${displayLabel} is already using default login credentials.`,
+    )
+    setTimeout(() => setPasswordResetToast(null), 6000)
+  }
 
   function handleSavePrincipalChange() {
     const updated = setPrincipalByManager(selectedPrincipalId)
@@ -1249,25 +1287,110 @@ export function InstitutionManagerDashboard() {
           />
         )}
 
-        {/* TAB 5: FACULTY, LEADERS & STUDENTS DIRECTORY (READ-ONLY) */}
+        {/* TAB 5: FACULTY, LEADERS & STUDENTS DIRECTORY + PASSWORD RESET */}
         {activeTab === 'directory' && (
           <div className="space-y-6">
+            {passwordResetToast && (
+              <div
+                role="status"
+                className="flex items-center justify-between gap-2 rounded-2xl bg-emerald-500/15 px-4 py-3 text-xs font-semibold text-emerald-700 dark:text-emerald-300"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
+                  {passwordResetToast}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPasswordResetToast(null)}
+                  className="shrink-0 underline"
+                >
+                  Close
+                </button>
+              </div>
+            )}
+
             <Panel
               id="manager-faculty-directory"
-              eyebrow="Read-Only Directory"
+              eyebrow="Directory & Password Reset"
               title="Academy Leadership & Usthads"
               icon={GraduationCap}
             >
-              <div className="mb-4 rounded-2xl bg-muted/45 p-4">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-[#0077CC] dark:text-[#0095F6]">
-                  Chief Mudarris &amp; Patron
-                </p>
-                <p className="mt-1 font-display text-lg font-bold text-foreground">
-                  {SHAIKHUNA_HAMZA_USTHAD.name}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  {SHAIKHUNA_HAMZA_USTHAD.designation} · Senior Batches: {SHAIKHUNA_HAMZA_USTHAD.valiyaBatches.join(', ')}
-                </p>
+              <div className="mb-4 grid gap-3 md:grid-cols-2">
+                <div className="rounded-2xl bg-muted/45 p-4">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#0077CC] dark:text-[#0095F6]">
+                    Chief Mudarris &amp; Patron
+                  </p>
+                  <p className="mt-1 font-display text-lg font-bold text-foreground">
+                    {SHAIKHUNA_HAMZA_USTHAD.name}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {SHAIKHUNA_HAMZA_USTHAD.designation} · Senior Batches: {SHAIKHUNA_HAMZA_USTHAD.valiyaBatches.join(', ')}
+                  </p>
+                </div>
+
+                {/* Principal Portal Account Password Reset */}
+                {(() => {
+                  const principalHasCustomPwd = hasAccountCustomPassword('principal')
+                  const confirmingPrincipal = pendingResetKey === 'principal'
+                  return (
+                    <div className="flex flex-col justify-between gap-3 rounded-2xl bg-[#0095F6]/8 p-4">
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-[11px] font-bold uppercase tracking-wider text-[#0077CC] dark:text-[#0095F6]">
+                            Principal Portal Login
+                          </p>
+                          <span className="font-mono text-[11px] font-semibold text-muted-foreground">
+                            ID: {ACADEMY_PRINCIPAL.staffId}
+                          </span>
+                        </div>
+                        <p className="mt-1 font-display text-base font-bold text-foreground">
+                          {ACADEMY_PRINCIPAL.name}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/40 pt-2.5">
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                          <KeyRound className="size-3.5 text-[#0077CC] dark:text-[#0095F6]" aria-hidden="true" />
+                          {principalHasCustomPwd ? 'Custom password active' : 'Default login active'}
+                        </span>
+                        {principalHasCustomPwd ? (
+                          confirmingPrincipal ? (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setPendingResetKey(null)}
+                                className="rounded-lg bg-background px-2.5 py-1 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleResetUserPassword(
+                                    'principal',
+                                    `Principal (${ACADEMY_PRINCIPAL.name})`,
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-red-700"
+                              >
+                                <RotateCcw className="size-3" aria-hidden="true" />
+                                Confirm Reset
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setPendingResetKey('principal')}
+                              className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-700 transition-colors hover:bg-amber-500/25 dark:text-amber-400"
+                            >
+                              <RotateCcw className="size-3" aria-hidden="true" />
+                              Reset Password
+                            </button>
+                          )
+                        ) : null}
+                      </div>
+                    </div>
+                  )
+                })()}
               </div>
 
               <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
@@ -1276,47 +1399,90 @@ export function InstitutionManagerDashboard() {
                   const isSec = cid === getActiveStaffSecretaryUsthadId()
                   const isSwd = cid === getActiveSwadrUsthadId()
                   const isStaffOnLeave = Boolean(activeOnLeaveUsthads[cid])
+                  const hasCustomPwd = hasAccountCustomPassword(cid)
+                  const isConfirming = pendingResetKey === cid
                   return (
                     <div
                       key={u.id}
-                      className="flex items-center gap-3 rounded-2xl bg-muted/40 p-3.5"
+                      className="flex flex-col justify-between gap-2.5 rounded-2xl bg-muted/40 p-3.5"
                     >
-                      <ProfileInitialsAvatar
-                        name={u.name}
-                        avatarUrl={u.avatarUrl}
-                        className="size-11 shrink-0 text-xs"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-mono text-[10px] font-bold text-[#0077CC] dark:text-[#0095F6]">
-                            {u.staffId}
+                      <div className="flex items-center gap-3">
+                        <ProfileInitialsAvatar
+                          name={u.name}
+                          avatarUrl={u.avatarUrl}
+                          className="size-11 shrink-0 text-xs"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-[10px] font-bold text-[#0077CC] dark:text-[#0095F6]">
+                              {u.staffId}
+                            </span>
+                            {u.isPrincipalRole && (
+                              <span className="rounded-full bg-[#0095F6] px-2 py-0.5 text-[10px] font-bold text-white">
+                                Principal
+                              </span>
+                            )}
+                            {isSwd && (
+                              <span className="rounded-full bg-amber-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                                Swadr
+                              </span>
+                            )}
+                            {isSec && (
+                              <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                                Staff Secretary
+                              </span>
+                            )}
+                            {isStaffOnLeave && (
+                              <span className="rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                                On Leave
+                              </span>
+                            )}
+                          </div>
+                          <p className="truncate text-sm font-bold text-foreground">{u.name}</p>
+                          <p className="truncate text-[11px] text-muted-foreground">
+                            {u.fullClassLabel} · {u.designation}
+                          </p>
+                        </div>
+                      </div>
+
+                      {hasCustomPwd ? (
+                        <div className="flex items-center justify-between gap-2 border-t border-border/40 pt-2">
+                          <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-emerald-700 dark:text-emerald-400">
+                            <KeyRound className="size-3" aria-hidden="true" />
+                            Password Set
                           </span>
-                          {u.isPrincipalRole && (
-                            <span className="rounded-full bg-[#0095F6] px-2 py-0.5 text-[10px] font-bold text-white">
-                              Principal
-                            </span>
-                          )}
-                          {isSwd && (
-                            <span className="rounded-full bg-amber-600 px-2 py-0.5 text-[10px] font-bold text-white">
-                              Swadr
-                            </span>
-                          )}
-                          {isSec && (
-                            <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white">
-                              Staff Secretary
-                            </span>
-                          )}
-                          {isStaffOnLeave && (
-                            <span className="rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold text-white">
-                              On Leave
-                            </span>
+                          {isConfirming ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setPendingResetKey(null)}
+                                className="rounded-lg bg-background px-2 py-0.5 text-[10.5px] font-medium text-muted-foreground hover:text-foreground"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleResetUserPassword(cid, `${u.name} (${u.staffId})`)
+                                }
+                                className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-2 py-0.5 text-[10.5px] font-semibold text-white hover:bg-red-700"
+                              >
+                                <RotateCcw className="size-2.5" aria-hidden="true" />
+                                Confirm
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setPendingResetKey(cid)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-amber-700 transition-colors hover:bg-amber-500/25 dark:text-amber-400"
+                            >
+                              <RotateCcw className="size-2.5" aria-hidden="true" />
+                              Reset Password
+                            </button>
                           )}
                         </div>
-                        <p className="truncate text-sm font-bold text-foreground">{u.name}</p>
-                        <p className="truncate text-[11px] text-muted-foreground">
-                          {u.fullClassLabel} · {u.designation}
-                        </p>
-                      </div>
+                      ) : null}
                     </div>
                   )
                 })}
@@ -1325,7 +1491,7 @@ export function InstitutionManagerDashboard() {
 
             <Panel
               id="manager-students-directory"
-              eyebrow="Read-Only Student Roster"
+              eyebrow="Student Roster & Password Reset"
               title={`All Students (${filteredStudents.length})`}
               icon={ClipboardList}
             >
@@ -1355,13 +1521,18 @@ export function InstitutionManagerDashboard() {
                   <ThemeSelect
                     value={directoryStatusFilter}
                     onChange={(e) =>
-                      setDirectoryStatusFilter(e.target.value as 'all' | 'academy' | 'leave')
+                      setDirectoryStatusFilter(
+                        e.target.value as 'all' | 'academy' | 'leave' | 'custom-password',
+                      )
                     }
                     className="h-10 w-full rounded-full bg-muted/60 px-4 text-xs font-semibold text-foreground outline-none sm:w-auto"
                   >
                     <option value="all">All Status ({students.length})</option>
                     <option value="academy">In Campus ({totalInCampus})</option>
                     <option value="leave">On Leave ({totalOnLeave})</option>
+                    <option value="custom-password">
+                      Custom Password Set ({totalStudentsWithCustomPassword})
+                    </option>
                   </ThemeSelect>
                 </div>
               </div>
@@ -1376,32 +1547,78 @@ export function InstitutionManagerDashboard() {
                     total > 0 ? Math.round((eff.attendance.present / total) * 100) : 100
                   const leader = CLASS_LEADERS.find((l) => l.studentId === st.id)
                   const leaveInfo = studentOnLeaveMap[st.id]
+                  const hasCustomPwd = hasAccountCustomPassword(st.id)
+                  const isConfirming = pendingResetKey === st.id
                   return (
                     <div
                       key={`mob_st_${st.id}`}
-                      className="flex items-center justify-between gap-3 rounded-2xl bg-muted/35 px-3.5 py-3"
+                      className="flex flex-col gap-2 rounded-2xl bg-muted/35 px-3.5 py-3"
                     >
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-xs font-bold text-foreground">{st.name}</p>
-                        <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
-                          {st.admissionNo} · {st.className}
-                          {leader ? ` · ${leader.roleTitle}` : ''}
-                        </p>
-                        {leaveInfo ? (
-                          <p className="mt-0.5 truncate text-[10.5px] text-muted-foreground">
-                            {leaveInfo.reason}
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-bold text-foreground">{st.name}</p>
+                          <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
+                            {st.admissionNo} · {st.className}
+                            {leader ? ` · ${leader.roleTitle}` : ''}
                           </p>
-                        ) : null}
+                          {leaveInfo ? (
+                            <p className="mt-0.5 truncate text-[10.5px] text-muted-foreground">
+                              {leaveInfo.reason}
+                            </p>
+                          ) : null}
+                        </div>
+                        {leaveInfo ? (
+                          <span className="shrink-0 rounded-full bg-red-600 px-2.5 py-0.5 text-[10.5px] font-bold text-white">
+                            On Leave
+                          </span>
+                        ) : (
+                          <span className="shrink-0 font-mono text-xs font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+                            {rate}%
+                          </span>
+                        )}
                       </div>
-                      {leaveInfo ? (
-                        <span className="shrink-0 rounded-full bg-red-600 px-2.5 py-0.5 text-[10.5px] font-bold text-white">
-                          On Leave
-                        </span>
-                      ) : (
-                        <span className="shrink-0 font-mono text-xs font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
-                          {rate}%
-                        </span>
-                      )}
+
+                      {hasCustomPwd ? (
+                        <div className="flex items-center justify-between gap-2 border-t border-border/40 pt-2">
+                          <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-emerald-700 dark:text-emerald-400">
+                            <KeyRound className="size-3" aria-hidden="true" />
+                            Custom Password
+                          </span>
+                          {isConfirming ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setPendingResetKey(null)}
+                                className="rounded-lg bg-background px-2 py-0.5 text-[10.5px] font-medium text-muted-foreground hover:text-foreground"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleResetUserPassword(
+                                    st.id,
+                                    `${st.name} (${st.admissionNo})`,
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-2 py-0.5 text-[10.5px] font-semibold text-white hover:bg-red-700"
+                              >
+                                <RotateCcw className="size-2.5" aria-hidden="true" />
+                                Confirm
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setPendingResetKey(st.id)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-amber-700 transition-colors hover:bg-amber-500/25 dark:text-amber-400"
+                            >
+                              <RotateCcw className="size-2.5" aria-hidden="true" />
+                              Reset Pass
+                            </button>
+                          )}
+                        </div>
+                      ) : null}
                     </div>
                   )
                 })}
@@ -1417,6 +1634,7 @@ export function InstitutionManagerDashboard() {
                       <th className="px-3.5 py-2.5">Class</th>
                       <th className="px-3.5 py-2.5">Status / Role</th>
                       <th className="px-3.5 py-2.5 text-right">Attendance</th>
+                      <th className="px-3.5 py-2.5 text-right">Password</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/40 tabular-nums">
@@ -1428,6 +1646,8 @@ export function InstitutionManagerDashboard() {
                         total > 0 ? Math.round((eff.attendance.present / total) * 100) : 100
                       const leader = CLASS_LEADERS.find((l) => l.studentId === st.id)
                       const leaveInfo = studentOnLeaveMap[st.id]
+                      const hasCustomPwd = hasAccountCustomPassword(st.id)
+                      const isConfirming = pendingResetKey === st.id
                       return (
                         <tr key={st.id} className="hover:bg-muted/25">
                           <td className="px-3.5 py-2.5 font-mono font-semibold text-[#0077CC] dark:text-[#0095F6]">
@@ -1446,6 +1666,45 @@ export function InstitutionManagerDashboard() {
                           </td>
                           <td className="px-3.5 py-2.5 text-right font-mono font-bold text-emerald-600 dark:text-emerald-400">
                             {rate}%
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right">
+                            {hasCustomPwd ? (
+                              isConfirming ? (
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => setPendingResetKey(null)}
+                                    className="rounded-lg bg-muted px-2 py-1 text-[10.5px] font-medium text-muted-foreground hover:text-foreground"
+                                  >
+                                    Cancel
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleResetUserPassword(
+                                        st.id,
+                                        `${st.name} (${st.admissionNo})`,
+                                      )
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-2 py-1 text-[10.5px] font-semibold text-white hover:bg-red-700"
+                                  >
+                                    <RotateCcw className="size-3" aria-hidden="true" />
+                                    Confirm
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setPendingResetKey(st.id)}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 px-2.5 py-1 text-[10.5px] font-semibold text-amber-700 transition-colors hover:bg-amber-500/25 dark:text-amber-400"
+                                >
+                                  <RotateCcw className="size-3" aria-hidden="true" />
+                                  Reset Pass
+                                </button>
+                              )
+                            ) : (
+                              <span className="text-[11px] text-muted-foreground">Default</span>
+                            )}
                           </td>
                         </tr>
                       )

@@ -27,6 +27,12 @@ import {
 } from '@/src/lib/firebase'
 import { getPortalAuthHeaders } from '@/lib/portal-session-client'
 import {
+  hashPassword,
+  isHashedPassword,
+  purgeLegacyPlaintextPasswordStorage,
+  verifyPasswordHash,
+} from '@/lib/password-hash'
+import {
   buildRecordedPeriodAlarmKey,
   getUnrecordedSlotsForDate,
   isPeriodAttendanceRecorded,
@@ -169,10 +175,10 @@ export function getActiveSemester(): 1 | 2 {
 }
 
 
-export function authenticateInstitutionManager(
+export async function authenticateInstitutionManager(
   identifier: string,
   password: string,
-): InstitutionManagerProfile | undefined {
+): Promise<InstitutionManagerProfile | undefined> {
   const cleanedId = normalizeAdmissionKey(identifier)
   const cleanPwd = String(password || '').trim()
   if (!cleanedId || !cleanPwd) return undefined
@@ -187,7 +193,8 @@ export function authenticateInstitutionManager(
     validIds.add('INSTITUTION')
   }
   if (!validIds.has(cleanedId)) return undefined
-  if (!verifyAccountPassword('manager', cleanPwd, ACADEMY_MANAGER.defaultPassword)) {
+  const ok = await verifyAccountPassword('manager', cleanPwd, ACADEMY_MANAGER.defaultPassword)
+  if (!ok) {
     return undefined
   }
   return ACADEMY_MANAGER
@@ -3421,11 +3428,9 @@ export function applyAcademyAdminConfig(config: AcademyAdminConfig): void {
     ACADEMY_PRINCIPAL.avatarUrl = principalSyncedAvatar
   }
 
-  // Apply custom Principal & Institution Manager Login IDs and Manager Password
+  // Apply custom Principal & Institution Manager Login IDs (customPasswords stores hashed credentials only)
   ACADEMY_PRINCIPAL.staffId = config.principalLoginId?.trim() || 'ADM-001'
   ACADEMY_MANAGER.staffId = config.managerLoginId?.trim() || 'MGR-001'
-  ACADEMY_MANAGER.defaultPassword =
-    config.customPasswords?.['manager']?.trim() || 'ICS@Naeem2026'
 
   const classAssignments = config.classUsthadAssignments ?? {}
   const nextClassUsthads: ClassUsthad[] = BASE_CLASS_USTHADS_SNAPSHOT.map((baseSlot) => {
@@ -3650,27 +3655,56 @@ export function getAccountCustomPassword(accountKey: string): string {
   return typeof saved === 'string' ? saved.trim() : ''
 }
 
-export function verifyAccountPassword(
+export function hasAccountCustomPassword(accountKey: string): boolean {
+  return Boolean(getAccountCustomPassword(accountKey))
+}
+
+export function isAccountPasswordHashed(accountKey: string): boolean {
+  return isHashedPassword(getAccountCustomPassword(accountKey))
+}
+
+export async function verifyAccountPassword(
   accountKey: string,
   enteredPassword: string,
   fallbackDefaultPassword?: string,
-): boolean {
+): Promise<boolean> {
+  const cleanKey = String(accountKey || '').trim()
   const cleanEntered = String(enteredPassword || '').trim()
-  if (!cleanEntered) return false
-  const customPwd = getAccountCustomPassword(accountKey)
-  if (customPwd) {
-    return cleanEntered === customPwd
+  if (!cleanKey || !cleanEntered) return false
+
+  const storedCustom = getAccountCustomPassword(cleanKey)
+  if (storedCustom) {
+    const result = await verifyPasswordHash(cleanEntered, storedCustom)
+    if (result.matched && result.needsRehash) {
+      // Automatically upgrade legacy plain-text passwords to salted PBKDF2-SHA256 hash on login
+      try {
+        const upgradedHash = await hashPassword(cleanEntered)
+        const current = loadAcademyAdminConfig()
+        saveAcademyAdminConfig({
+          ...current,
+          customPasswords: {
+            ...(current.customPasswords ?? {}),
+            [cleanKey]: upgradedHash,
+          },
+        })
+      } catch {
+        // Ignore background upgrade errors; login still succeeds
+      }
+    }
+    return result.matched
   }
+
   if (fallbackDefaultPassword) {
-    return cleanEntered === fallbackDefaultPassword
+    const fallbackResult = await verifyPasswordHash(cleanEntered, fallbackDefaultPassword)
+    return fallbackResult.matched
   }
   return true
 }
 
-export function updateStudentPasswordBySelf(
+export async function updateStudentPasswordBySelf(
   studentId: string,
   newPassword: string,
-): { ok: boolean; error?: string } {
+): Promise<{ ok: boolean; error?: string }> {
   const cleanId = String(studentId || '').trim()
   const cleanPwd = String(newPassword || '').trim()
   if (!cleanId) {
@@ -3679,30 +3713,59 @@ export function updateStudentPasswordBySelf(
   if (cleanPwd.length < 4 || cleanPwd.length > 40) {
     return { ok: false, error: 'Password must be between 4 and 40 characters.' }
   }
+  const hashedPwd = await hashPassword(cleanPwd)
   const current = loadAcademyAdminConfig()
   saveAcademyAdminConfig({
     ...current,
     customPasswords: {
       ...(current.customPasswords ?? {}),
-      [cleanId]: cleanPwd,
+      [cleanId]: hashedPwd,
     },
   })
-  if (typeof window !== 'undefined') {
-    try {
-      window.localStorage.setItem(`ics_own_password_${cleanId}`, cleanPwd)
-    } catch {
-      // Ignore storage error
-    }
-  }
+  purgeLegacyPlaintextPasswordStorage()
   return { ok: true }
 }
 
-export function updateNonStudentCredentialsBySelf(params: {
+/**
+ * Institution Manager-only helper to clear a forgotten custom password for a Student,
+ * Class Usthad, or Principal account, restoring default login so the user can sign in
+ * and set a fresh password.
+ */
+export function resetAccountPasswordByManager(
+  accountKey: string,
+): { ok: boolean; hadCustomPassword: boolean; error?: string } {
+  const cleanKey = String(accountKey || '').trim()
+  if (!cleanKey) {
+    return { ok: false, hadCustomPassword: false, error: 'Account not found.' }
+  }
+  if (cleanKey.toLowerCase() === 'manager') {
+    return {
+      ok: false,
+      hadCustomPassword: false,
+      error: 'Change the Manager password from the Manager profile menu.',
+    }
+  }
+  const current = loadAcademyAdminConfig()
+  const existingMap = { ...(current.customPasswords ?? {}) }
+  const hadCustomPassword = Boolean(existingMap[cleanKey])
+  if (!hadCustomPassword) {
+    return { ok: true, hadCustomPassword: false }
+  }
+  delete existingMap[cleanKey]
+  saveAcademyAdminConfig({
+    ...current,
+    customPasswords: existingMap,
+  })
+  purgeLegacyPlaintextPasswordStorage()
+  return { ok: true, hadCustomPassword: true }
+}
+
+export async function updateNonStudentCredentialsBySelf(params: {
   kind: 'usthad' | 'principal' | 'manager'
   usthadId?: string
   newLoginId: string
   newPassword?: string
-}): { ok: boolean; error?: string; updatedLoginId?: string } {
+}): Promise<{ ok: boolean; error?: string; updatedLoginId?: string }> {
   const cleanLoginId = String(params.newLoginId || '').trim()
   const cleanPwd = typeof params.newPassword === 'string' ? params.newPassword.trim() : ''
 
@@ -3758,6 +3821,7 @@ export function updateNonStudentCredentialsBySelf(params: {
       return { ok: false, error: 'This Login ID is already assigned to another role.' }
     }
 
+    const hashedPwd = cleanPwd ? await hashPassword(cleanPwd) : ''
     const prevEdit = current.editedUsthads?.[canonicalId] ?? {}
     const nextConfig: AcademyAdminConfig = {
       ...current,
@@ -3768,11 +3832,11 @@ export function updateNonStudentCredentialsBySelf(params: {
           staffId: cleanLoginId,
         },
       },
-      ...(cleanPwd
+      ...(hashedPwd
         ? {
             customPasswords: {
               ...(current.customPasswords ?? {}),
-              [canonicalId]: cleanPwd,
+              [canonicalId]: hashedPwd,
             },
           }
         : {}),
@@ -3809,14 +3873,15 @@ export function updateNonStudentCredentialsBySelf(params: {
     if (usthadCollision || normalizeAdmissionKey(ACADEMY_MANAGER.staffId) === normalizedNextId) {
       return { ok: false, error: 'This Login ID is already assigned to another account.' }
     }
+    const hashedPwd = cleanPwd ? await hashPassword(cleanPwd) : ''
     const nextConfig: AcademyAdminConfig = {
       ...current,
       principalLoginId: cleanLoginId,
-      ...(cleanPwd
+      ...(hashedPwd
         ? {
             customPasswords: {
               ...(current.customPasswords ?? {}),
-              principal: cleanPwd,
+              principal: hashedPwd,
             },
           }
         : {}),
@@ -3846,14 +3911,15 @@ export function updateNonStudentCredentialsBySelf(params: {
   if (staffCollision || normalizeAdmissionKey(ACADEMY_PRINCIPAL.staffId) === normalizedNextId) {
     return { ok: false, error: 'This Login ID is already assigned to another account.' }
   }
+  const hashedPwd = cleanPwd ? await hashPassword(cleanPwd) : ''
   const nextConfig: AcademyAdminConfig = {
     ...current,
     managerLoginId: cleanLoginId,
-    ...(cleanPwd
+    ...(hashedPwd
       ? {
           customPasswords: {
             ...(current.customPasswords ?? {}),
-            manager: cleanPwd,
+            manager: hashedPwd,
           },
         }
       : {}),
@@ -7141,6 +7207,7 @@ export function getAttendancePeriodTimeLockStatus(
 if (typeof window !== 'undefined') {
   try {
     ensureCleanLaunchStorage()
+    purgeLegacyPlaintextPasswordStorage()
     ensureLiveCampusFirestoreSync()
     ensureStudentLeavesRtdbSync()
     ensureUsthadLeavesRtdbSync()

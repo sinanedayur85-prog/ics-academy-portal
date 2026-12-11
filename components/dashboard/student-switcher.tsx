@@ -8,8 +8,6 @@ import {
   Building2,
   Camera,
   Check,
-  Eye,
-  EyeOff,
   GraduationCap,
   Hash,
   KeyRound,
@@ -25,8 +23,8 @@ import {
   ACADEMY_MANAGER,
   ACADEMY_PRINCIPAL,
   OFFICIAL_CLASS_USTHADS,
-  getAccountCustomPassword,
   getCanonicalUsthadId,
+  hasAccountCustomPassword,
   updateNonStudentCredentialsBySelf,
   updateStudentPasswordBySelf,
   type ClassUsthad,
@@ -124,8 +122,8 @@ export function StudentSwitcher({ student }: StudentSwitcherProps) {
   const [open, setOpen] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false)
   const [photoModalOpen, setPhotoModalOpen] = useState(false)
-  const [showOwnPassword, setShowOwnPassword] = useState(false)
   const [editingPassword, setEditingPassword] = useState(false)
+  const [savingPassword, setSavingPassword] = useState(false)
   const [newPasswordInput, setNewPasswordInput] = useState('')
   const [confirmPasswordInput, setConfirmPasswordInput] = useState('')
   const [credFeedback, setCredFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
@@ -142,21 +140,15 @@ export function StudentSwitcher({ student }: StudentSwitcherProps) {
   }, [])
 
   const liveStudent = students.find((s) => s.id === student.id) ?? student
-  const savedCustomPassword = getAccountCustomPassword(liveStudent.id)
-
-  const ownPassword =
-    savedCustomPassword ||
-    (typeof window !== 'undefined' &&
-      window.localStorage.getItem(`ics_own_password_${liveStudent.id}`)) ||
-    liveStudent.admissionNo
+  const hasCustomStudentPassword = hasAccountCustomPassword(liveStudent.id)
 
   const isClassLeader =
     typeof window !== 'undefined' && window.localStorage.getItem('authRole') === 'class-leader'
 
   useEffect(() => {
     if (!open) {
-      setShowOwnPassword(false)
       setEditingPassword(false)
+      setSavingPassword(false)
       setNewPasswordInput('')
       setConfirmPasswordInput('')
       setCredFeedback(null)
@@ -176,23 +168,29 @@ export function StudentSwitcher({ student }: StudentSwitcherProps) {
     }
   }, [open])
 
-  function handleSaveStudentPassword(e: React.FormEvent<HTMLFormElement>) {
+  async function handleSaveStudentPassword(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
+    if (savingPassword) return
     const cleanNext = newPasswordInput.trim()
     const cleanConfirm = confirmPasswordInput.trim()
     if (cleanNext !== cleanConfirm) {
       setCredFeedback({ kind: 'error', text: 'Passwords do not match.' })
       return
     }
-    const res = updateStudentPasswordBySelf(liveStudent.id, cleanNext)
-    if (!res.ok) {
-      setCredFeedback({ kind: 'error', text: res.error || 'Could not update password.' })
-      return
+    setSavingPassword(true)
+    try {
+      const res = await updateStudentPasswordBySelf(liveStudent.id, cleanNext)
+      if (!res.ok) {
+        setCredFeedback({ kind: 'error', text: res.error || 'Could not update password.' })
+        return
+      }
+      setEditingPassword(false)
+      setNewPasswordInput('')
+      setConfirmPasswordInput('')
+      setCredFeedback({ kind: 'success', text: 'Password encrypted & updated successfully.' })
+    } finally {
+      setSavingPassword(false)
     }
-    setEditingPassword(false)
-    setNewPasswordInput('')
-    setConfirmPasswordInput('')
-    setCredFeedback({ kind: 'success', text: 'Password updated successfully.' })
   }
 
   return (
@@ -290,22 +288,11 @@ export function StudentSwitcher({ student }: StudentSwitcherProps) {
                 <KeyRound className="size-3.5 text-[#0077CC] dark:text-[#0095F6]" aria-hidden="true" />
                 My Password
               </dt>
-              <dd className="flex items-center gap-1 font-mono text-xs font-semibold text-foreground">
-                <span className="max-w-[7.5rem] truncate">
-                  {showOwnPassword ? ownPassword : '••••••••'}
+              <dd className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                  <ShieldCheck className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span>{hasCustomStudentPassword ? 'Encrypted' : 'Default ID'}</span>
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setShowOwnPassword((v) => !v)}
-                  aria-label={showOwnPassword ? 'Hide password' : 'Show password'}
-                  className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-[#0095F6]"
-                >
-                  {showOwnPassword ? (
-                    <EyeOff className="size-3.5" aria-hidden="true" />
-                  ) : (
-                    <Eye className="size-3.5" aria-hidden="true" />
-                  )}
-                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -362,10 +349,11 @@ export function StudentSwitcher({ student }: StudentSwitcherProps) {
                   </button>
                   <button
                     type="submit"
-                    className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#0095F6] px-2.5 text-[11px] font-semibold text-white hover:bg-[#0077CC]"
+                    disabled={savingPassword}
+                    className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#0095F6] px-2.5 text-[11px] font-semibold text-white hover:bg-[#0077CC] disabled:opacity-60"
                   >
                     <Check className="size-3" aria-hidden="true" />
-                    Save Password
+                    {savingPassword ? 'Saving…' : 'Save Password'}
                   </button>
                 </div>
               </form>
@@ -462,7 +450,7 @@ export function UsthadSwitcher({ usthad }: { usthad: ClassUsthad }) {
   const [guideOpen, setGuideOpen] = useState(false)
   const [photoModalOpen, setPhotoModalOpen] = useState(false)
   const [editingCreds, setEditingCreds] = useState(false)
-  const [showPwd, setShowPwd] = useState(false)
+  const [savingCreds, setSavingCreds] = useState(false)
   const [loginIdInput, setLoginIdInput] = useState('')
   const [passwordInput, setPasswordInput] = useState('')
   const [credFeedback, setCredFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
@@ -481,12 +469,12 @@ export function UsthadSwitcher({ usthad }: { usthad: ClassUsthad }) {
   const canonicalUsthadId = getCanonicalUsthadId(usthad.id)
   const liveUsthad =
     OFFICIAL_CLASS_USTHADS.find((u) => u.id === canonicalUsthadId || u.id === usthad.id) ?? usthad
-  const customUsthadPwd = getAccountCustomPassword(canonicalUsthadId)
+  const hasCustomUsthadPwd = hasAccountCustomPassword(canonicalUsthadId)
 
   useEffect(() => {
     if (!open) {
       setEditingCreds(false)
-      setShowPwd(false)
+      setSavingCreds(false)
       setCredFeedback(null)
       return
     }
@@ -504,24 +492,31 @@ export function UsthadSwitcher({ usthad }: { usthad: ClassUsthad }) {
     }
   }, [open])
 
-  function handleSaveUsthadCreds(e: React.FormEvent<HTMLFormElement>) {
+  async function handleSaveUsthadCreds(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
-    const res = updateNonStudentCredentialsBySelf({
-      kind: 'usthad',
-      usthadId: canonicalUsthadId,
-      newLoginId: loginIdInput,
-      newPassword: passwordInput.trim() || undefined,
-    })
-    if (!res.ok) {
-      setCredFeedback({ kind: 'error', text: res.error || 'Could not update credentials.' })
-      return
+    if (savingCreds) return
+    const nextPassword = passwordInput.trim()
+    setSavingCreds(true)
+    try {
+      const res = await updateNonStudentCredentialsBySelf({
+        kind: 'usthad',
+        usthadId: canonicalUsthadId,
+        newLoginId: loginIdInput,
+        newPassword: nextPassword || undefined,
+      })
+      if (!res.ok) {
+        setCredFeedback({ kind: 'error', text: res.error || 'Could not update credentials.' })
+        return
+      }
+      setEditingCreds(false)
+      setPasswordInput('')
+      setCredFeedback({
+        kind: 'success',
+        text: `Updated Login ID (${res.updatedLoginId})${nextPassword ? ' & Encrypted Password' : ''}.`,
+      })
+    } finally {
+      setSavingCreds(false)
     }
-    setEditingCreds(false)
-    setPasswordInput('')
-    setCredFeedback({
-      kind: 'success',
-      text: `Updated Login ID (${res.updatedLoginId})${passwordInput.trim() ? ' & Password' : ''}.`,
-    })
   }
 
   return (
@@ -624,24 +619,15 @@ export function UsthadSwitcher({ usthad }: { usthad: ClassUsthad }) {
                 <KeyRound className="size-3.5 text-[#0077CC] dark:text-[#0095F6]" aria-hidden="true" />
                 Password
               </dt>
-              <dd className="flex items-center gap-1 font-mono text-xs font-semibold text-foreground">
-                <span className="max-w-[6.5rem] truncate">
-                  {customUsthadPwd ? (showPwd ? customUsthadPwd : '••••••••') : 'Not set'}
-                </span>
-                {customUsthadPwd ? (
-                  <button
-                    type="button"
-                    onClick={() => setShowPwd((v) => !v)}
-                    aria-label={showPwd ? 'Hide password' : 'Show password'}
-                    className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-[#0095F6]"
-                  >
-                    {showPwd ? (
-                      <EyeOff className="size-3.5" aria-hidden="true" />
-                    ) : (
-                      <Eye className="size-3.5" aria-hidden="true" />
-                    )}
-                  </button>
-                ) : null}
+              <dd className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                {hasCustomUsthadPwd ? (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                    <ShieldCheck className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span>Encrypted</span>
+                  </span>
+                ) : (
+                  <span className="text-[11px] font-medium text-muted-foreground">Not set</span>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -706,10 +692,11 @@ export function UsthadSwitcher({ usthad }: { usthad: ClassUsthad }) {
                   </button>
                   <button
                     type="submit"
-                    className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#0095F6] px-2.5 text-[11px] font-semibold text-white hover:bg-[#0077CC]"
+                    disabled={savingCreds}
+                    className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#0095F6] px-2.5 text-[11px] font-semibold text-white hover:bg-[#0077CC] disabled:opacity-60"
                   >
                     <Check className="size-3" aria-hidden="true" />
-                    Save
+                    {savingCreds ? 'Saving…' : 'Save'}
                   </button>
                 </div>
               </form>
@@ -844,7 +831,7 @@ export function PrincipalSwitcher({ principal }: { principal: PrincipalProfile }
   const [guideOpen, setGuideOpen] = useState(false)
   const [photoModalOpen, setPhotoModalOpen] = useState(false)
   const [editingCreds, setEditingCreds] = useState(false)
-  const [showPwd, setShowPwd] = useState(false)
+  const [savingCreds, setSavingCreds] = useState(false)
   const [loginIdInput, setLoginIdInput] = useState('')
   const [passwordInput, setPasswordInput] = useState('')
   const [credFeedback, setCredFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
@@ -865,12 +852,12 @@ export function PrincipalSwitcher({ principal }: { principal: PrincipalProfile }
     ACADEMY_PRINCIPAL.avatarUrl ||
     principal.avatarUrl
   const livePrincipalLoginId = ACADEMY_PRINCIPAL.staffId || principal.staffId
-  const customPrincipalPwd = getAccountCustomPassword('principal')
+  const hasCustomPrincipalPwd = hasAccountCustomPassword('principal')
 
   useEffect(() => {
     if (!open) {
       setEditingCreds(false)
-      setShowPwd(false)
+      setSavingCreds(false)
       setCredFeedback(null)
       return
     }
@@ -888,23 +875,30 @@ export function PrincipalSwitcher({ principal }: { principal: PrincipalProfile }
     }
   }, [open])
 
-  function handleSavePrincipalCreds(e: React.FormEvent<HTMLFormElement>) {
+  async function handleSavePrincipalCreds(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
-    const res = updateNonStudentCredentialsBySelf({
-      kind: 'principal',
-      newLoginId: loginIdInput,
-      newPassword: passwordInput.trim() || undefined,
-    })
-    if (!res.ok) {
-      setCredFeedback({ kind: 'error', text: res.error || 'Could not update credentials.' })
-      return
+    if (savingCreds) return
+    const nextPassword = passwordInput.trim()
+    setSavingCreds(true)
+    try {
+      const res = await updateNonStudentCredentialsBySelf({
+        kind: 'principal',
+        newLoginId: loginIdInput,
+        newPassword: nextPassword || undefined,
+      })
+      if (!res.ok) {
+        setCredFeedback({ kind: 'error', text: res.error || 'Could not update credentials.' })
+        return
+      }
+      setEditingCreds(false)
+      setPasswordInput('')
+      setCredFeedback({
+        kind: 'success',
+        text: `Updated Principal ID (${res.updatedLoginId})${nextPassword ? ' & Encrypted Password' : ''}.`,
+      })
+    } finally {
+      setSavingCreds(false)
     }
-    setEditingCreds(false)
-    setPasswordInput('')
-    setCredFeedback({
-      kind: 'success',
-      text: `Updated Principal ID (${res.updatedLoginId})${passwordInput.trim() ? ' & Password' : ''}.`,
-    })
   }
 
   return (
@@ -1007,24 +1001,15 @@ export function PrincipalSwitcher({ principal }: { principal: PrincipalProfile }
                 <KeyRound className="size-3.5 text-[#0077CC] dark:text-[#0095F6]" aria-hidden="true" />
                 Password
               </dt>
-              <dd className="flex items-center gap-1 font-mono text-xs font-semibold text-foreground">
-                <span className="max-w-[6.5rem] truncate">
-                  {customPrincipalPwd ? (showPwd ? customPrincipalPwd : '••••••••') : 'Not set'}
-                </span>
-                {customPrincipalPwd ? (
-                  <button
-                    type="button"
-                    onClick={() => setShowPwd((v) => !v)}
-                    aria-label={showPwd ? 'Hide password' : 'Show password'}
-                    className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-[#0095F6]"
-                  >
-                    {showPwd ? (
-                      <EyeOff className="size-3.5" aria-hidden="true" />
-                    ) : (
-                      <Eye className="size-3.5" aria-hidden="true" />
-                    )}
-                  </button>
-                ) : null}
+              <dd className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                {hasCustomPrincipalPwd ? (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                    <ShieldCheck className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span>Encrypted</span>
+                  </span>
+                ) : (
+                  <span className="text-[11px] font-medium text-muted-foreground">Not set</span>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -1089,10 +1074,11 @@ export function PrincipalSwitcher({ principal }: { principal: PrincipalProfile }
                   </button>
                   <button
                     type="submit"
-                    className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#0095F6] px-2.5 text-[11px] font-semibold text-white hover:bg-[#0077CC]"
+                    disabled={savingCreds}
+                    className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#0095F6] px-2.5 text-[11px] font-semibold text-white hover:bg-[#0077CC] disabled:opacity-60"
                   >
                     <Check className="size-3" aria-hidden="true" />
-                    Save
+                    {savingCreds ? 'Saving…' : 'Save'}
                   </button>
                 </div>
               </form>
@@ -1230,7 +1216,7 @@ export function PrincipalSwitcher({ principal }: { principal: PrincipalProfile }
 export function InstitutionManagerSwitcher({ onSignOut }: { onSignOut: () => void }) {
   const [open, setOpen] = useState(false)
   const [editingCreds, setEditingCreds] = useState(false)
-  const [showPwd, setShowPwd] = useState(false)
+  const [savingCreds, setSavingCreds] = useState(false)
   const [loginIdInput, setLoginIdInput] = useState('')
   const [passwordInput, setPasswordInput] = useState('')
   const [credFeedback, setCredFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
@@ -1247,12 +1233,12 @@ export function InstitutionManagerSwitcher({ onSignOut }: { onSignOut: () => voi
   }, [])
 
   const liveManagerId = ACADEMY_MANAGER.staffId || 'MGR-001'
-  const liveManagerPwd = getAccountCustomPassword('manager') || ACADEMY_MANAGER.defaultPassword
+  const hasCustomManagerPwd = hasAccountCustomPassword('manager')
 
   useEffect(() => {
     if (!open) {
       setEditingCreds(false)
-      setShowPwd(false)
+      setSavingCreds(false)
       setCredFeedback(null)
       return
     }
@@ -1270,23 +1256,30 @@ export function InstitutionManagerSwitcher({ onSignOut }: { onSignOut: () => voi
     }
   }, [open])
 
-  function handleSaveManagerCreds(e: React.FormEvent<HTMLFormElement>) {
+  async function handleSaveManagerCreds(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
-    const res = updateNonStudentCredentialsBySelf({
-      kind: 'manager',
-      newLoginId: loginIdInput,
-      newPassword: passwordInput.trim() || undefined,
-    })
-    if (!res.ok) {
-      setCredFeedback({ kind: 'error', text: res.error || 'Could not update credentials.' })
-      return
+    if (savingCreds) return
+    const nextPassword = passwordInput.trim()
+    setSavingCreds(true)
+    try {
+      const res = await updateNonStudentCredentialsBySelf({
+        kind: 'manager',
+        newLoginId: loginIdInput,
+        newPassword: nextPassword || undefined,
+      })
+      if (!res.ok) {
+        setCredFeedback({ kind: 'error', text: res.error || 'Could not update credentials.' })
+        return
+      }
+      setEditingCreds(false)
+      setPasswordInput('')
+      setCredFeedback({
+        kind: 'success',
+        text: `Updated Manager ID (${res.updatedLoginId})${nextPassword ? ' & Encrypted Password' : ''}.`,
+      })
+    } finally {
+      setSavingCreds(false)
     }
-    setEditingCreds(false)
-    setPasswordInput('')
-    setCredFeedback({
-      kind: 'success',
-      text: `Updated Manager ID (${res.updatedLoginId})${passwordInput.trim() ? ' & Password' : ''}.`,
-    })
   }
 
   return (
@@ -1363,22 +1356,11 @@ export function InstitutionManagerSwitcher({ onSignOut }: { onSignOut: () => voi
                 <KeyRound className="size-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
                 Password
               </dt>
-              <dd className="flex items-center gap-1 font-mono text-xs font-semibold text-foreground">
-                <span className="max-w-[6.5rem] truncate">
-                  {showPwd ? liveManagerPwd : '••••••••'}
+              <dd className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                  <ShieldCheck className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span>{hasCustomManagerPwd ? 'Encrypted' : 'Default Protected'}</span>
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setShowPwd((v) => !v)}
-                  aria-label={showPwd ? 'Hide password' : 'Show password'}
-                  className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-amber-600"
-                >
-                  {showPwd ? (
-                    <EyeOff className="size-3.5" aria-hidden="true" />
-                  ) : (
-                    <Eye className="size-3.5" aria-hidden="true" />
-                  )}
-                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -1443,10 +1425,11 @@ export function InstitutionManagerSwitcher({ onSignOut }: { onSignOut: () => voi
                   </button>
                   <button
                     type="submit"
-                    className="inline-flex h-7 items-center gap-1 rounded-lg bg-amber-600 px-2.5 text-[11px] font-semibold text-white hover:bg-amber-700"
+                    disabled={savingCreds}
+                    className="inline-flex h-7 items-center gap-1 rounded-lg bg-amber-600 px-2.5 text-[11px] font-semibold text-white hover:bg-amber-700 disabled:opacity-60"
                   >
                     <Check className="size-3" aria-hidden="true" />
-                    Save
+                    {savingCreds ? 'Saving…' : 'Save'}
                   </button>
                 </div>
               </form>
