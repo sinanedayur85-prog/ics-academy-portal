@@ -53,6 +53,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { MonthYearSelect } from '@/components/ui/month-year-select'
+import { getSemesterForMonthId } from '@/lib/jamia-syllabus-utils'
 import { cn } from '@/lib/utils'
 
 const ARABIC_CHAR_REGEX = /[\u0600-\u06FF]/
@@ -77,13 +78,13 @@ function buildAllClassesSyllabusMap(
   monthId: string,
   allRecords: CampusAcademicRecord[],
 ): Array<{ className: string; rows: CampusAcademicRecord[] }> {
-  const activeSemester = getActiveSemester()
+  const effectiveSemester = getSemesterForMonthId(monthId, getActiveSemester())
 
   return ALL_ACADEMY_CLASS_NAMES.map((className) => {
     const normClass = normalizeClassName(className)
     const slug = normClass.replace(/\s+/g, '_').toLowerCase()
     const schedule = getClassSemesterTimetableByClassName(normClass)
-    const activeSlots = activeSemester === 1 ? schedule.semester1 : schedule.semester2
+    const activeSlots = effectiveSemester === 1 ? schedule.semester1 : schedule.semester2
 
     const existingForMonth = allRecords.filter(
       (r) =>
@@ -107,10 +108,19 @@ function buildAllClassesSyllabusMap(
         (r) => r.id === deterministicId || r.admissionNo === periodLabel,
       )
       if (matched) {
+        const isJamiaImported = matched.answers?.jamiaImported === 'true'
+        const preserveCustomTeacher =
+          isJamiaImported && matched.answers?.jamiaCustomTeacher === 'true'
         byId.set(matched.id, {
           ...matched,
-          title: normalizeArabicTimetableText(slot.subject || matched.title),
-          studentName: slot.teacher || matched.studentName,
+          title:
+            isJamiaImported && matched.title
+              ? matched.title
+              : normalizeArabicTimetableText(slot.subject || matched.title),
+          studentName:
+            preserveCustomTeacher && matched.studentName
+              ? matched.studentName
+              : slot.teacher || matched.studentName,
         })
         return
       }
@@ -308,6 +318,7 @@ export function StaffSecretaryPanel({
         month: selectedMonth,
         subjectOrCategory: formattedRange,
         answers: {
+          ...(row.answers || {}),
           fromChapter: fromClean,
           toChapter: toClean,
         },

@@ -19,6 +19,7 @@ import {
   HeartHandshake,
   Image as ImageIcon,
   Lock,
+  Pencil,
   Plus,
   Printer,
   Send,
@@ -29,6 +30,7 @@ import {
   Unlock,
   Upload,
   UserCheck,
+  X,
 } from 'lucide-react'
 import {
   HOLIDAY_ACTIVITY_CATEGORIES,
@@ -56,6 +58,7 @@ import {
   getClassSemesterTimetableByClassName,
   getUsthadScheduledPeriodsAcrossClasses,
   isNonTeachingTimetableSlot,
+  isUsthadAssignedClassUsthadOfBatch,
   normalizeClassName,
   parseMonthId,
   publishCampusNotification,
@@ -71,6 +74,12 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { MonthYearSelect } from '@/components/ui/month-year-select'
 import { ThemeSelect } from '@/components/ui/theme-select'
+import {
+  canUsthadViewFullClassSyllabus,
+  computeCompletedPagesFromRemaining,
+  getSemesterForMonthId,
+  isSyllabusDraftChanged,
+} from '@/lib/jamia-syllabus-utils'
 import { cn } from '@/lib/utils'
 
 function formatTodayDateDisplay(): string {
@@ -460,8 +469,9 @@ export function buildClassSyllabusRows(
   }
 
   // Ensure every teaching timetable period has a syllabus tracker row for this month
+  const effectiveSemester = getSemesterForMonthId(monthId, getActiveSemester())
   const activeSlots =
-    getActiveSemester() === 1 ? semTimetable.semester1 : semTimetable.semester2
+    effectiveSemester === 1 ? semTimetable.semester1 : semTimetable.semester2
   activeSlots.forEach((slot, pIdx) => {
     if (isNonTeachingTimetableSlot(slot)) return
     const periodNumber = pIdx + 1
@@ -472,11 +482,20 @@ export function buildClassSyllabusRows(
     )
     if (matchByPeriod) {
       const assignedTeacher = findUsthadForTeacherName(slot.teacher)
+      const isJamiaImported = matchByPeriod.answers?.jamiaImported === 'true'
+      const preserveCustomTeacher =
+        isJamiaImported && matchByPeriod.answers?.jamiaCustomTeacher === 'true'
       byId.set(matchByPeriod.id, {
         ...matchByPeriod,
-        title: slot.subject,
-        studentName: slot.teacher,
-        studentId: assignedTeacher?.id || matchByPeriod.studentId,
+        title: isJamiaImported && matchByPeriod.title ? matchByPeriod.title : slot.subject,
+        studentName:
+          preserveCustomTeacher && matchByPeriod.studentName
+            ? matchByPeriod.studentName
+            : slot.teacher,
+        studentId:
+          preserveCustomTeacher && matchByPeriod.studentId
+            ? matchByPeriod.studentId
+            : assignedTeacher?.id || matchByPeriod.studentId,
       })
       return
     }
@@ -536,7 +555,8 @@ export function buildUsthadTeachingSyllabusRows(
   monthId: string,
   allRecords: CampusAcademicRecord[],
 ): CampusAcademicRecord[] {
-  const scheduledSlots = getUsthadScheduledPeriodsAcrossClasses(usthad, getActiveSemester())
+  const effectiveSemester = getSemesterForMonthId(monthId, getActiveSemester())
+  const scheduledSlots = getUsthadScheduledPeriodsAcrossClasses(usthad, effectiveSemester)
   const resultMap = new Map<string, CampusAcademicRecord>()
 
   for (const slot of scheduledSlots) {
@@ -545,11 +565,18 @@ export function buildUsthadTeachingSyllabusRows(
       (r) => r.admissionNo === slot.periodLabel || r.title === slot.subject,
     )
     if (matched) {
-      resultMap.set(matched.id, matched)
+      // Only include if still taught by this Usthad (respecting Principal Jamia custom teacher reassignment)
+      const isReassignedAway =
+        matched.answers?.jamiaCustomTeacher === 'true' &&
+        matched.studentId !== usthad.id &&
+        !doesUsthadMatchTeacherName(usthad, matched.studentName || '')
+      if (!isReassignedAway) {
+        resultMap.set(matched.id, matched)
+      }
     }
   }
 
-  // Also include any custom syllabus rows assigned to this Usthad
+  // Also include any custom or Jamia-imported syllabus rows assigned to this Usthad
   for (const r of allRecords) {
     if (
       r.recordKind === 'monthly_syllabus' &&
@@ -1035,6 +1062,7 @@ export function StudentAcademicHub({
     >
   >({})
   const [savingSyllabusId, setSavingSyllabusId] = useState<string | null>(null)
+  const [editingSyllabusIds, setEditingSyllabusIds] = useState<Record<string, boolean>>({})
   const [showAddKitabForm, setShowAddKitabForm] = useState(false)
   const [newKitabName, setNewKitabName] = useState('')
   const [newKitabPeriodLabel, setNewKitabPeriodLabel] = useState('Extra Kitab')
@@ -1094,10 +1122,27 @@ export function StudentAcademicHub({
 
   async function handleClassLeaderSaveSyllabusRow(row: CampusAcademicRecord) {
     if (!isClassLeader) return
+    const existingRange = extractSyllabusChapterRange(row)
+    const draft = syllabusEdits[row.id]
+    const hasBeenSaved = Number(row.updatedAtMs || 0) > 0
+    const isChanged = isSyllabusDraftChanged(
+      {
+        fromChapter: existingRange.fromChapter,
+        toChapter: existingRange.toChapter,
+        totalPages: Number(row.totalMarks ?? 0),
+        completedPages: Number(row.obtainedMarks ?? 0),
+        remarks: row.remarks || '',
+        hasBeenSaved,
+      },
+      draft,
+    )
+    if (!isChanged) {
+      setEditingSyllabusIds((prev) => ({ ...prev, [row.id]: false }))
+      return
+    }
+
     setSavingSyllabusId(row.id)
     try {
-      const existingRange = extractSyllabusChapterRange(row)
-      const draft = syllabusEdits[row.id]
       const fromChapter = (draft?.fromChapter ?? existingRange.fromChapter).trim()
       const toChapter = (draft?.toChapter ?? existingRange.toChapter).trim()
       const formattedChapterRange = formatSyllabusChapterRange(fromChapter, toChapter)
@@ -1111,7 +1156,13 @@ export function StudentAcademicHub({
         (draft?.remarks ?? row.remarks ?? '').trim() ||
         `Updated by Class Leader ${student.name}: ${completedPages}/${totalPages} pages (${remainingPages} remaining).`
 
-      const matchedTeacher = findUsthadForTeacherName(row.studentName || '')
+      const matchedTeacher =
+        findUsthadForTeacherName(row.studentName || '') ||
+        OFFICIAL_CLASS_USTHADS.find((u) => u.id === row.studentId)
+      const classUsthad = OFFICIAL_CLASS_USTHADS.find((u) =>
+        isUsthadAssignedClassUsthadOfBatch(u, normClass),
+      )
+
       const updatedRecord: CampusAcademicRecord = {
         ...row,
         className: normClass,
@@ -1119,6 +1170,7 @@ export function StudentAcademicHub({
         month: selectedMonth,
         subjectOrCategory: formattedChapterRange,
         answers: {
+          ...(row.answers || {}),
           fromChapter,
           toChapter,
         },
@@ -1141,20 +1193,29 @@ export function StudentAcademicHub({
         delete next[row.id]
         return next
       })
+      setEditingSyllabusIds((prev) => ({ ...prev, [row.id]: false }))
+
+      const targetRecipientIds = Array.from(
+        new Set(
+          [matchedTeacher?.id || row.studentId, classUsthad?.id].filter(
+            (id): id is string => Boolean(id && id.trim()),
+          ),
+        ),
+      )
 
       publishCampusNotification({
         type: 'notice',
-        title: `Syllabus Update · Class ${normClass}`,
-        message: `${student.name} (Class Leader) updated "${row.title}" (${row.studentName}): ${formattedChapterRange} — Target: ${totalPages}p, Completed: ${completedPages}p, Remaining: ${remainingPages}p.`,
+        title: `Syllabus Update · Class ${normClass} (${row.title})`,
+        message: `${student.name} (Class Leader) updated "${row.title}" (${row.studentName}): ${formattedChapterRange} — Target: ${totalPages}p, Done: ${completedPages}p, Left: ${remainingPages}p.`,
         targetClass: normClass,
-        targetStaffOnly: true,
+        targetRecipientIds: targetRecipientIds.length > 0 ? targetRecipientIds : undefined,
         actorId: student.id,
         actorName: `${student.name} (Class Leader)`,
         href: '#academic-hub',
       })
 
       setStatusBanner(
-        `Saved "${row.title}" and notified ${row.studentName}.`,
+        `Saved "${row.title}" and updated ${row.studentName}'s dashboard (${remainingPages} pages remaining).`,
       )
     } finally {
       setSavingSyllabusId(null)
@@ -1981,164 +2042,280 @@ export function StudentAcademicHub({
                       </div>
                     </div>
 
-                    {isClassLeader ? (
-                      <div className="mt-4 space-y-3 border-t border-border/40 pt-3.5">
-                        <div className="grid gap-3 sm:grid-cols-2">
-                          <div className="space-y-1">
-                            <Label className="flex items-center justify-between text-[11px] font-semibold text-[#0077CC] dark:text-[#0095F6]">
-                              <span>Where Reached</span>
-                              <span dir="rtl" lang="ar" className="font-arabic text-xs font-bold">
-                                أين وصلنا (الموضع الحالي)
+                    {isClassLeader ? (() => {
+                      const hasBeenSaved = Number(row.updatedAtMs || 0) > 0
+                      const isJamiaOfficial = row.answers?.jamiaImported === 'true'
+                      const isEditing = !hasBeenSaved || Boolean(editingSyllabusIds[row.id])
+                      const isDirty = isSyllabusDraftChanged(
+                        {
+                          fromChapter: parsedRange.fromChapter,
+                          toChapter: parsedRange.toChapter,
+                          totalPages: Number(row.totalMarks ?? 0),
+                          completedPages: Number(row.obtainedMarks ?? 0),
+                          remarks: row.remarks || '',
+                          hasBeenSaved,
+                        },
+                        draft,
+                      )
+
+                      if (!isEditing) {
+                        return (
+                          <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2.5 border-t border-border/40 pt-3">
+                            <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2.5 py-0.5 font-semibold text-emerald-700 dark:text-emerald-400">
+                                <CheckCircle2 className="size-3" aria-hidden="true" />
+                                Saved
                               </span>
-                            </Label>
-                            <Input
-                              dir="rtl"
-                              lang="ar"
-                              value={fromChapterVal}
-                              onChange={(e) =>
-                                setSyllabusEdits((prev) => ({
-                                  ...prev,
-                                  [row.id]: {
-                                    fromChapter: e.target.value,
-                                    toChapter: toChapterVal,
-                                    totalPages: totalPagesVal,
-                                    completedPages: completedPagesVal,
-                                    remarks: remarksVal,
-                                  },
-                                }))
-                              }
-                              placeholder="مثال: باب الوضوء — ص ٢٤"
-                              className="h-10 font-arabic text-right text-sm"
-                            />
-                          </div>
-
-                          <div className="space-y-1">
-                            <Label className="flex items-center justify-between text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-                              <span>Target To Reach</span>
-                              <span dir="rtl" lang="ar" className="font-arabic text-xs font-bold">
-                                أين يجب أن نصل (المطلوب)
+                              {isJamiaOfficial && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-[#0095F6]/12 px-2.5 py-0.5 font-semibold text-[#0077CC] dark:text-[#38BDF8]">
+                                  Jamia Plan
+                                </span>
+                              )}
+                              <span>
+                                Updated by {row.actorName} ({row.dateString || selectedMonth})
                               </span>
-                            </Label>
-                            <Input
-                              dir="rtl"
-                              lang="ar"
-                              value={toChapterVal}
-                              onChange={(e) =>
-                                setSyllabusEdits((prev) => ({
-                                  ...prev,
-                                  [row.id]: {
-                                    fromChapter: fromChapterVal,
-                                    toChapter: e.target.value,
-                                    totalPages: totalPagesVal,
-                                    completedPages: completedPagesVal,
-                                    remarks: remarksVal,
-                                  },
-                                }))
-                              }
-                              placeholder="مثال: إلى نهاية كتاب الصلاة — ص ٥٠"
-                              className="h-10 font-arabic text-right text-sm"
-                            />
-                          </div>
-                        </div>
+                            </div>
 
-                        <div className="space-y-1">
-                          <Label className="flex items-center justify-between text-[11px] text-muted-foreground">
-                            <span>Notes (Optional)</span>
-                            <span dir="rtl" lang="ar" className="font-arabic text-xs font-semibold">
-                              ملاحظات الكتاب
-                            </span>
-                          </Label>
-                          <Input
-                            dir="rtl"
-                            lang="ar"
-                            value={remarksVal}
-                            onChange={(e) =>
-                              setSyllabusEdits((prev) => ({
-                                ...prev,
-                                [row.id]: {
-                                  fromChapter: fromChapterVal,
-                                  toChapter: toChapterVal,
-                                  totalPages: totalPagesVal,
-                                  completedPages: completedPagesVal,
-                                  remarks: e.target.value,
-                                },
-                              }))
-                            }
-                            placeholder="مثال: تم المراجعة مع الأستاذ..."
-                            className="h-9 font-arabic text-right text-xs"
-                          />
-                        </div>
-
-                        <div className="grid gap-3 sm:grid-cols-12 sm:items-end">
-                          <div className="space-y-1 sm:col-span-4">
-                            <Label className="text-[11px] text-muted-foreground">
-                              Target Pages
-                            </Label>
-                            <Input
-                              type="number"
-                              min={0}
-                              max={1000}
-                              value={totalPagesVal}
-                              onChange={(e) =>
-                                setSyllabusEdits((prev) => ({
-                                  ...prev,
-                                  [row.id]: {
-                                    fromChapter: fromChapterVal,
-                                    toChapter: toChapterVal,
-                                    totalPages: Math.max(0, Number(e.target.value) || 0),
-                                    completedPages: completedPagesVal,
-                                    remarks: remarksVal,
-                                  },
-                                }))
-                              }
-                              className="h-9 font-mono text-xs font-bold tabular-nums"
-                            />
-                          </div>
-
-                          <div className="space-y-1 sm:col-span-4">
-                            <Label className="text-[11px] text-emerald-700 dark:text-emerald-400">
-                              Completed Pages
-                            </Label>
-                            <Input
-                              type="number"
-                              min={0}
-                              max={1000}
-                              value={completedPagesVal}
-                              onChange={(e) =>
-                                setSyllabusEdits((prev) => ({
-                                  ...prev,
-                                  [row.id]: {
-                                    fromChapter: fromChapterVal,
-                                    toChapter: toChapterVal,
-                                    totalPages: totalPagesVal,
-                                    completedPages: Math.max(0, Number(e.target.value) || 0),
-                                    remarks: remarksVal,
-                                  },
-                                }))
-                              }
-                              className="h-9 font-mono text-xs font-bold tabular-nums"
-                            />
-                          </div>
-
-                          <div className="sm:col-span-4">
                             <Button
                               type="button"
+                              variant="outline"
                               size="sm"
-                              disabled={savingSyllabusId === row.id}
-                              onClick={() => handleClassLeaderSaveSyllabusRow(row)}
-                              className="h-9 w-full rounded-full bg-[#0095F6] text-xs font-semibold text-white hover:bg-[#0077CC]"
+                              onClick={() =>
+                                setEditingSyllabusIds((prev) => ({
+                                  ...prev,
+                                  [row.id]: true,
+                                }))
+                              }
+                              className="h-8 rounded-full border-[#0095F6]/40 px-3.5 text-xs font-semibold text-[#0077CC] hover:bg-[#0095F6]/10 dark:text-[#38BDF8]"
                             >
-                              <Send className="mr-1.5 size-3.5" aria-hidden="true" />
-                              {savingSyllabusId === row.id
-                                ? 'Saving...'
-                                : 'Save & Notify Usthad'}
+                              <Pencil className="mr-1.5 size-3.5" aria-hidden="true" />
+                              Edit / Update Pages
                             </Button>
                           </div>
+                        )
+                      }
+
+                      return (
+                        <div className="mt-4 space-y-3 border-t border-border/40 pt-3.5">
+                          {isJamiaOfficial && (
+                            <div className="flex items-center justify-between rounded-xl bg-[#0095F6]/10 px-3 py-2 text-[11px] font-medium text-[#0077CC] dark:text-[#38BDF8]">
+                              <span>
+                                Jamia Official Plan pre-filled by Principal. Update{' '}
+                                <strong>Remaining Pages</strong> below and save.
+                              </span>
+                            </div>
+                          )}
+
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            <div className="space-y-1">
+                              <Label className="flex items-center justify-between text-[11px] font-semibold text-[#0077CC] dark:text-[#0095F6]">
+                                <span>Where Reached</span>
+                                <span dir="rtl" lang="ar" className="font-arabic text-xs font-bold">
+                                  أين وصلنا (الموضع الحالي)
+                                </span>
+                              </Label>
+                              <Input
+                                dir="rtl"
+                                lang="ar"
+                                value={fromChapterVal}
+                                onChange={(e) =>
+                                  setSyllabusEdits((prev) => ({
+                                    ...prev,
+                                    [row.id]: {
+                                      fromChapter: e.target.value,
+                                      toChapter: toChapterVal,
+                                      totalPages: totalPagesVal,
+                                      completedPages: completedPagesVal,
+                                      remarks: remarksVal,
+                                    },
+                                  }))
+                                }
+                                placeholder="مثال: باب الوضوء — ص ٢٤"
+                                className="h-10 font-arabic text-right text-sm"
+                              />
+                            </div>
+
+                            <div className="space-y-1">
+                              <Label className="flex items-center justify-between text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                                <span>Target To Reach</span>
+                                <span dir="rtl" lang="ar" className="font-arabic text-xs font-bold">
+                                  أين يجب أن نصل (المطلوب)
+                                </span>
+                              </Label>
+                              <Input
+                                dir="rtl"
+                                lang="ar"
+                                value={toChapterVal}
+                                onChange={(e) =>
+                                  setSyllabusEdits((prev) => ({
+                                    ...prev,
+                                    [row.id]: {
+                                      fromChapter: fromChapterVal,
+                                      toChapter: e.target.value,
+                                      totalPages: totalPagesVal,
+                                      completedPages: completedPagesVal,
+                                      remarks: remarksVal,
+                                    },
+                                  }))
+                                }
+                                placeholder="مثال: إلى نهاية كتاب الصلاة — ص ٥٠"
+                                className="h-10 font-arabic text-right text-sm"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="space-y-1">
+                            <Label className="flex items-center justify-between text-[11px] text-muted-foreground">
+                              <span>Notes (Optional)</span>
+                              <span dir="rtl" lang="ar" className="font-arabic text-xs font-semibold">
+                                ملاحظات الكتاب
+                              </span>
+                            </Label>
+                            <Input
+                              dir="rtl"
+                              lang="ar"
+                              value={remarksVal}
+                              onChange={(e) =>
+                                setSyllabusEdits((prev) => ({
+                                  ...prev,
+                                  [row.id]: {
+                                    fromChapter: fromChapterVal,
+                                    toChapter: toChapterVal,
+                                    totalPages: totalPagesVal,
+                                    completedPages: completedPagesVal,
+                                    remarks: e.target.value,
+                                  },
+                                }))
+                              }
+                              placeholder="مثال: تم المراجعة مع الأستاذ..."
+                              className="h-9 font-arabic text-right text-xs"
+                            />
+                          </div>
+
+                          <div className="grid gap-3 sm:grid-cols-12 sm:items-end">
+                            <div className="space-y-1 sm:col-span-3">
+                              <Label className="text-[11px] text-muted-foreground">
+                                Target Pages
+                              </Label>
+                              <Input
+                                type="number"
+                                min={0}
+                                max={1000}
+                                value={totalPagesVal}
+                                onChange={(e) =>
+                                  setSyllabusEdits((prev) => ({
+                                    ...prev,
+                                    [row.id]: {
+                                      fromChapter: fromChapterVal,
+                                      toChapter: toChapterVal,
+                                      totalPages: Math.max(0, Number(e.target.value) || 0),
+                                      completedPages: completedPagesVal,
+                                      remarks: remarksVal,
+                                    },
+                                  }))
+                                }
+                                className="h-9 font-mono text-xs font-bold tabular-nums"
+                              />
+                            </div>
+
+                            <div className="space-y-1 sm:col-span-3">
+                              <Label className="text-[11px] text-amber-700 dark:text-amber-300">
+                                Remaining Pages (Left)
+                              </Label>
+                              <Input
+                                type="number"
+                                min={0}
+                                max={1000}
+                                value={remainingPagesVal}
+                                onChange={(e) => {
+                                  const nextRemaining = Math.max(0, Number(e.target.value) || 0)
+                                  const nextCompleted = computeCompletedPagesFromRemaining(
+                                    totalPagesVal,
+                                    nextRemaining,
+                                  )
+                                  setSyllabusEdits((prev) => ({
+                                    ...prev,
+                                    [row.id]: {
+                                      fromChapter: fromChapterVal,
+                                      toChapter: toChapterVal,
+                                      totalPages: totalPagesVal,
+                                      completedPages: nextCompleted,
+                                      remarks: remarksVal,
+                                    },
+                                  }))
+                                }}
+                                className="h-9 border-amber-500/40 font-mono text-xs font-bold tabular-nums"
+                              />
+                            </div>
+
+                            <div className="space-y-1 sm:col-span-2">
+                              <Label className="text-[11px] text-emerald-700 dark:text-emerald-400">
+                                Done Pages
+                              </Label>
+                              <Input
+                                type="number"
+                                min={0}
+                                max={1000}
+                                value={completedPagesVal}
+                                onChange={(e) =>
+                                  setSyllabusEdits((prev) => ({
+                                    ...prev,
+                                    [row.id]: {
+                                      fromChapter: fromChapterVal,
+                                      toChapter: toChapterVal,
+                                      totalPages: totalPagesVal,
+                                      completedPages: Math.max(0, Number(e.target.value) || 0),
+                                      remarks: remarksVal,
+                                    },
+                                  }))
+                                }
+                                className="h-9 font-mono text-xs font-bold tabular-nums"
+                              />
+                            </div>
+
+                            <div className="flex items-center gap-2 sm:col-span-4">
+                              {hasBeenSaved && (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => {
+                                    setSyllabusEdits((prev) => {
+                                      const next = { ...prev }
+                                      delete next[row.id]
+                                      return next
+                                    })
+                                    setEditingSyllabusIds((prev) => ({
+                                      ...prev,
+                                      [row.id]: false,
+                                    }))
+                                  }}
+                                  className="h-9 rounded-full px-3 text-xs text-muted-foreground"
+                                >
+                                  <X className="size-3.5" aria-hidden="true" />
+                                </Button>
+                              )}
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={savingSyllabusId === row.id || !isDirty}
+                                onClick={() => handleClassLeaderSaveSyllabusRow(row)}
+                                className="h-9 flex-1 rounded-full bg-[#0095F6] text-xs font-semibold text-white hover:bg-[#0077CC] disabled:opacity-50"
+                              >
+                                <Send className="mr-1.5 size-3.5" aria-hidden="true" />
+                                {savingSyllabusId === row.id
+                                  ? 'Saving...'
+                                  : isDirty
+                                    ? 'Save & Update Usthad'
+                                    : 'No Changes'}
+                              </Button>
+                            </div>
+                          </div>
                         </div>
-                      </div>
-                    ) : (
+                      )
+                    })() : (
                       <p className="mt-2.5 text-[11px] text-muted-foreground">
-                        Last updated by {row.actorName} on {row.dateString || 'Nov 2026'}
+                        Last updated by {row.actorName} on {row.dateString || selectedMonth}
                       </p>
                     )}
                   </div>
@@ -3104,6 +3281,11 @@ export function UsthadAcademicHub({
     [normClass, selectedMonth, records],
   )
 
+  const canViewFullClassSyllabus = useMemo(
+    () => canUsthadViewFullClassSyllabus({ role, usthad: resolvedUsthad, normClass }),
+    [role, resolvedUsthad, normClass],
+  )
+
   async function handleUsthadUpdateSyllabusPages(
     row: CampusAcademicRecord,
     allowFullEdit: boolean,
@@ -3826,158 +4008,213 @@ export function UsthadAcademicHub({
               </div>
             )}
 
-            {/* Section B: Full Class Syllabus Table for Active Class */}
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h4 className="font-display text-base font-bold text-foreground">
-                  Class {normClass} Syllabus ({selectedMonth})
-                </h4>
-              </div>
+            {/* Section B: Full Class Syllabus Table — Strictly for Assigned Class Usthad, Principal, or Staff Secretary */}
+            {canViewFullClassSyllabus ? (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="font-display text-base font-bold text-foreground">
+                      Class {normClass} — All Usthads&apos; Subjects ({`${buildMonthMetaForId(selectedMonth).shortMonth} ${buildMonthMetaForId(selectedMonth).year}`})
+                    </h4>
+                    <p className="text-xs text-muted-foreground">
+                      {role === 'principal'
+                        ? `Full syllabus overview across all teachers in Class ${normClass}.`
+                        : `Class Usthad View: review all subjects taught by every Usthad in Class ${normClass}. Your own teaching subjects are highlighted.`}
+                    </p>
+                  </div>
+                  {myTeachingSyllabusRows.length === 0 && (
+                    <MonthYearSelect
+                      idPrefix="usthad-class-syllabus-period"
+                      value={selectedMonth}
+                      year={parseMonthId(selectedMonth).year}
+                      onChange={(nextMonthId) => setSelectedMonth(nextMonthId)}
+                      selectClassName="h-9 rounded-xl border border-input bg-background px-2.5 text-xs font-semibold text-foreground outline-none"
+                    />
+                  )}
+                </div>
 
-              <div className="overflow-x-auto rounded-2xl bg-muted/35">
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b border-border/40 bg-muted/50 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-                    <tr>
-                      <th className="px-3.5 py-3">Kitab</th>
-                      <th className="px-3.5 py-3">Usthad</th>
-                      <th className="px-3.5 py-3">أين وصلنا / أين يجب أن نصل</th>
-                      <th className="px-3.5 py-3">Target</th>
-                      <th className="px-3.5 py-3">Done</th>
-                      <th className="px-3.5 py-3">Left</th>
-                      <th className="px-3.5 py-3 text-right">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border/40 tabular-nums">
-                    {activeClassSyllabusRows.map((row) => {
-                      const parsedRange = extractSyllabusChapterRange(row)
-                      const fromRtl = getSyllabusFieldRtlProps(parsedRange.fromChapter)
-                      const toRtl = getSyllabusFieldRtlProps(parsedRange.toChapter)
-                      const titleRtl = getSyllabusFieldRtlProps(row.title)
-                      const canEditThisSubject =
-                        role === 'principal' ||
-                        row.studentId === actorId ||
-                        (resolvedUsthad
-                          ? doesUsthadMatchTeacherName(resolvedUsthad, row.studentName || '')
-                          : false)
-                      const draft = usthadSyllabusEdits[row.id]
-                      const totalVal = Number(draft?.totalPages ?? row.totalMarks ?? 0)
-                      const completedVal = Number(draft?.completedPages ?? row.obtainedMarks ?? 0)
-                      const remainingVal = Math.max(0, totalVal - completedVal)
+                <div className="overflow-x-auto rounded-2xl bg-muted/35">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-border/40 bg-muted/50 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+                      <tr>
+                        <th className="px-3.5 py-3">Kitab</th>
+                        <th className="px-3.5 py-3">Usthad</th>
+                        <th className="px-3.5 py-3">أين وصلنا / أين يجب أن نصل</th>
+                        <th className="px-3.5 py-3">Target</th>
+                        <th className="px-3.5 py-3">Done</th>
+                        <th className="px-3.5 py-3">Left</th>
+                        <th className="px-3.5 py-3 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border/40 tabular-nums">
+                      {activeClassSyllabusRows.map((row) => {
+                        const parsedRange = extractSyllabusChapterRange(row)
+                        const fromRtl = getSyllabusFieldRtlProps(parsedRange.fromChapter)
+                        const toRtl = getSyllabusFieldRtlProps(parsedRange.toChapter)
+                        const titleRtl = getSyllabusFieldRtlProps(row.title)
+                        const isMyOwnSubject =
+                          row.studentId === actorId ||
+                          (resolvedUsthad
+                            ? row.studentId === resolvedUsthad.id ||
+                              doesUsthadMatchTeacherName(resolvedUsthad, row.studentName || '')
+                            : false)
+                        const canEditThisSubject = role === 'principal' || isMyOwnSubject
+                        const draft = usthadSyllabusEdits[row.id]
+                        const totalVal = Number(draft?.totalPages ?? row.totalMarks ?? 0)
+                        const completedVal = Number(draft?.completedPages ?? row.obtainedMarks ?? 0)
+                        const remainingVal = Math.max(0, totalVal - completedVal)
 
-                      return (
-                        <tr key={row.id} className="hover:bg-muted/30">
-                          <td className="px-3.5 py-3">
-                            <span className="font-mono text-[11px] font-bold text-[#0077CC] dark:text-[#0095F6]">
-                              {row.admissionNo}
-                            </span>
-                            <p
-                              dir={titleRtl.dir}
-                              lang={titleRtl.lang}
-                              className={cn(
-                                'font-semibold text-foreground',
-                                titleRtl.isRtl && 'font-arabic text-right text-sm',
-                              )}
-                            >
-                              {row.title}
-                            </p>
-                          </td>
-                          <td className="px-3.5 py-3 font-medium text-foreground">
-                            {row.studentName}
-                          </td>
-                          <td className="px-3.5 py-3 text-foreground">
-                            <div className="space-y-1.5 text-xs">
-                              <div>
-                                <span dir="rtl" lang="ar" className="font-arabic block text-right text-[11px] font-bold text-[#0077CC] dark:text-[#38BDF8]">
-                                  أين وصلنا
-                                </span>
-                                <p
-                                  dir={parsedRange.fromChapter ? fromRtl.dir : 'rtl'}
-                                  lang={parsedRange.fromChapter ? fromRtl.lang : 'ar'}
-                                  className={cn(
-                                    'font-medium text-foreground',
-                                    parsedRange.fromChapter ? fromRtl.displayClass : 'font-arabic text-right text-muted-foreground',
-                                  )}
-                                >
-                                  {parsedRange.fromChapter
-                                    ? renderMultilingualInline(parsedRange.fromChapter, fromRtl.isRtl)
-                                    : 'لم يُسجّل بعد'}
-                                </p>
-                              </div>
-                              <div>
-                                <span dir="rtl" lang="ar" className="font-arabic block text-right text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
-                                  أين يجب أن نصل
-                                </span>
-                                <p
-                                  dir={parsedRange.toChapter ? toRtl.dir : 'rtl'}
-                                  lang={parsedRange.toChapter ? toRtl.lang : 'ar'}
-                                  className={cn(
-                                    'font-medium text-foreground',
-                                    parsedRange.toChapter ? toRtl.displayClass : 'font-arabic text-right text-muted-foreground',
-                                  )}
-                                >
-                                  {parsedRange.toChapter
-                                    ? renderMultilingualInline(parsedRange.toChapter, toRtl.isRtl)
-                                    : 'لم يُسجّل بعد'}
-                                </p>
-                              </div>
-                            </div>
-                          </td>
-                          <td className="px-3.5 py-3 font-mono font-bold text-foreground">
-                            {totalVal}p
-                          </td>
-                          <td className="px-3.5 py-3">
-                            {canEditThisSubject ? (
-                              <Input
-                                type="number"
-                                min={0}
-                                max={1000}
-                                value={completedVal}
-                                onChange={(e) =>
-                                  setUsthadSyllabusEdits((prev) => ({
-                                    ...prev,
-                                    [row.id]: {
-                                      chapter: row.subjectOrCategory || '',
-                                      totalPages: totalVal,
-                                      completedPages: Math.max(0, Number(e.target.value) || 0),
-                                      remarks: draft?.remarks ?? row.remarks ?? '',
-                                    },
-                                  }))
-                                }
-                                className="h-8 w-24 font-mono text-xs font-bold tabular-nums"
-                              />
-                            ) : (
-                              <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
-                                {completedVal}p
-                              </span>
+                        return (
+                          <tr
+                            key={row.id}
+                            className={cn(
+                              'hover:bg-muted/30',
+                              isMyOwnSubject && 'bg-[#0095F6]/5',
                             )}
-                          </td>
-                          <td className="px-3.5 py-3 font-mono font-bold text-amber-700 dark:text-amber-300">
-                            {remainingVal}p
-                          </td>
-                          <td className="px-3.5 py-3 text-right">
-                            {canEditThisSubject ? (
-                              <Button
-                                type="button"
-                                size="sm"
-                                disabled={savingSyllabusId === row.id}
-                                onClick={() =>
-                                  handleUsthadUpdateSyllabusPages(row, role === 'principal')
-                                }
-                                className="h-8 rounded-full bg-[#0095F6] px-3.5 text-xs font-semibold text-white hover:bg-[#0077CC]"
+                          >
+                            <td className="px-3.5 py-3">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-mono text-[11px] font-bold text-[#0077CC] dark:text-[#0095F6]">
+                                  {row.admissionNo}
+                                </span>
+                                {isMyOwnSubject && (
+                                  <span className="rounded-full bg-[#0095F6]/15 px-2 py-0.5 text-[10px] font-bold text-[#0077CC] dark:text-[#38BDF8]">
+                                    My Subject
+                                  </span>
+                                )}
+                                {row.answers?.jamiaImported === 'true' && (
+                                  <span className="rounded-full bg-emerald-500/12 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
+                                    Jamia
+                                  </span>
+                                )}
+                              </div>
+                              <p
+                                dir={titleRtl.dir}
+                                lang={titleRtl.lang}
+                                className={cn(
+                                  'font-semibold text-foreground',
+                                  titleRtl.isRtl && 'font-arabic text-right text-sm',
+                                )}
                               >
-                                Save
-                              </Button>
-                            ) : (
-                              <span className="text-[11px] text-muted-foreground">View Only</span>
-                            )}
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
+                                {row.title}
+                              </p>
+                            </td>
+                            <td className="px-3.5 py-3 font-medium text-foreground">
+                              {row.studentName}
+                            </td>
+                            <td className="px-3.5 py-3 text-foreground">
+                              <div className="space-y-1.5 text-xs">
+                                <div>
+                                  <span dir="rtl" lang="ar" className="font-arabic block text-right text-[11px] font-bold text-[#0077CC] dark:text-[#38BDF8]">
+                                    أين وصلنا
+                                  </span>
+                                  <p
+                                    dir={parsedRange.fromChapter ? fromRtl.dir : 'rtl'}
+                                    lang={parsedRange.fromChapter ? fromRtl.lang : 'ar'}
+                                    className={cn(
+                                      'font-medium text-foreground',
+                                      parsedRange.fromChapter ? fromRtl.displayClass : 'font-arabic text-right text-muted-foreground',
+                                    )}
+                                  >
+                                    {parsedRange.fromChapter
+                                      ? renderMultilingualInline(parsedRange.fromChapter, fromRtl.isRtl)
+                                      : 'لم يُسجّل بعد'}
+                                  </p>
+                                </div>
+                                <div>
+                                  <span dir="rtl" lang="ar" className="font-arabic block text-right text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                                    أين يجب أن نصل
+                                  </span>
+                                  <p
+                                    dir={parsedRange.toChapter ? toRtl.dir : 'rtl'}
+                                    lang={parsedRange.toChapter ? toRtl.lang : 'ar'}
+                                    className={cn(
+                                      'font-medium text-foreground',
+                                      parsedRange.toChapter ? toRtl.displayClass : 'font-arabic text-right text-muted-foreground',
+                                    )}
+                                  >
+                                    {parsedRange.toChapter
+                                      ? renderMultilingualInline(parsedRange.toChapter, toRtl.isRtl)
+                                      : 'لم يُسجّل بعد'}
+                                  </p>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="px-3.5 py-3 font-mono font-bold text-foreground">
+                              {totalVal}p
+                            </td>
+                            <td className="px-3.5 py-3">
+                              {canEditThisSubject ? (
+                                <Input
+                                  type="number"
+                                  min={0}
+                                  max={1000}
+                                  value={completedVal}
+                                  onChange={(e) =>
+                                    setUsthadSyllabusEdits((prev) => ({
+                                      ...prev,
+                                      [row.id]: {
+                                        chapter: row.subjectOrCategory || '',
+                                        totalPages: totalVal,
+                                        completedPages: Math.max(0, Number(e.target.value) || 0),
+                                        remarks: draft?.remarks ?? row.remarks ?? '',
+                                      },
+                                    }))
+                                  }
+                                  className="h-8 w-24 font-mono text-xs font-bold tabular-nums"
+                                />
+                              ) : (
+                                <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                                  {completedVal}p
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-3.5 py-3 font-mono font-bold text-amber-700 dark:text-amber-300">
+                              {remainingVal}p
+                            </td>
+                            <td className="px-3.5 py-3 text-right">
+                              {canEditThisSubject ? (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  disabled={savingSyllabusId === row.id}
+                                  onClick={() =>
+                                    handleUsthadUpdateSyllabusPages(row, role === 'principal')
+                                  }
+                                  className="h-8 rounded-full bg-[#0095F6] px-3.5 text-xs font-semibold text-white hover:bg-[#0077CC]"
+                                >
+                                  Save
+                                </Button>
+                              ) : (
+                                <span className="text-[11px] text-muted-foreground">View Only</span>
+                              )}
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               </div>
-            </div>
+            ) : myTeachingSyllabusRows.length === 0 ? (
+              <div className="rounded-2xl border border-border/50 bg-muted/25 p-5 text-center">
+                <p className="text-sm font-semibold text-foreground">
+                  No teaching subjects assigned for {`${buildMonthMetaForId(selectedMonth).shortMonth} ${buildMonthMetaForId(selectedMonth).year}`}
+                </p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Select another month above or contact the Principal to verify your timetable subjects.
+                </p>
+                <div className="mt-3 flex justify-center">
+                  <MonthYearSelect
+                    idPrefix="usthad-empty-syllabus-period"
+                    value={selectedMonth}
+                    year={parseMonthId(selectedMonth).year}
+                    onChange={(nextMonthId) => setSelectedMonth(nextMonthId)}
+                    selectClassName="h-9 rounded-xl border border-input bg-background px-2.5 text-xs font-semibold text-foreground outline-none"
+                  />
+                </div>
+              </div>
+            ) : null}
           </div>
         )}
 

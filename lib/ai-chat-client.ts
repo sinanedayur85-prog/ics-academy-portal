@@ -618,3 +618,83 @@ export async function fetchTtsSpeechAudio(payload: {
 
   return null
 }
+
+export interface JamiaSyllabusClientExtractResponse {
+  modelUsed: string
+  detectedHeader: string
+  detectedSemester: 1 | 2
+  months: Array<{
+    monthNumber: number
+    monthNameArabic: string
+    monthId: string
+  }>
+  subjects: Array<{
+    subjectName: string
+    kitabName: string
+    monthlyPlans: Array<{
+      monthNumber: number
+      monthNameArabic: string
+      monthId: string
+      fromChapter: string
+      toChapter: string
+      totalPages: number
+      isRevisionOrExam: boolean
+      rawText?: string
+    }>
+  }>
+}
+
+export async function parseJamiaSyllabusFile(payload: {
+  fileBase64: string
+  mimeType: string
+  className: string
+  semester: 1 | 2
+  startYear: number
+}): Promise<JamiaSyllabusClientExtractResponse> {
+  const urls = getCandidateApiUrls('/api/ai/parse-jamia-syllabus')
+  let lastErrorMsg = 'Unable to extract syllabus from the uploaded file.'
+
+  for (const url of urls) {
+    const controller = new AbortController()
+    const timeoutId = setTimeout(() => controller.abort(), 58000)
+
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify(payload),
+      })
+      clearTimeout(timeoutId)
+
+      const contentType = (res.headers.get('content-type') || '').toLowerCase()
+      if (res.ok && contentType.includes('application/json')) {
+        const data = (await res.json()) as JamiaSyllabusClientExtractResponse
+        if (data && Array.isArray(data.subjects)) {
+          return data
+        }
+      }
+
+      if (contentType.includes('application/json')) {
+        const errBody = (await res.json().catch(() => ({}))) as { error?: string }
+        if (errBody?.error) {
+          lastErrorMsg = formatClientAiErrorMessage(errBody.error)
+          if (res.status >= 400 && res.status < 500 && res.status !== 404 && res.status !== 408 && res.status !== 429) {
+            throw new Error(lastErrorMsg)
+          }
+        }
+      }
+    } catch (err) {
+      clearTimeout(timeoutId)
+      if (err instanceof Error && err.name !== 'AbortError' && !isRetryableClientError(err.message)) {
+        if (urls.length === 1 || err.message === lastErrorMsg) {
+          throw err
+        }
+      }
+      lastErrorMsg = formatClientAiErrorMessage(err)
+    }
+  }
+
+  throw new Error(lastErrorMsg)
+}
+

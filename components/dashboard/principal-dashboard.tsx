@@ -214,6 +214,11 @@ const ParentReportModal = lazy(() =>
     default: m.ParentReportModal,
   })),
 )
+const PrincipalJamiaSyllabusImporter = lazy(() =>
+  import('@/components/dashboard/principal-jamia-syllabus-importer').then((m) => ({
+    default: m.PrincipalJamiaSyllabusImporter,
+  })),
+)
 import { Timetable } from '@/components/dashboard/timetable'
 import {
   exportAllClassesMasterTimetablePdf,
@@ -6039,6 +6044,13 @@ export function PrincipalDashboard() {
         {/* MONTHLY TESTS, STAR OF THE MONTH, HOLIDAY & SSF DA'WA LOGS, PRIVATE CONDUCT & ZADUL KHAIR PDF HUB (PRINCIPAL VIEW) */}
         {activeTab === 'monitor' && (
           <div className="flex flex-col gap-6">
+            <Suspense fallback={null}>
+              <PrincipalJamiaSyllabusImporter
+                actorId={`principal-${principal.usthadId || 'principal'}`}
+                actorName={principal.name}
+                defaultClassName={selectedClassName}
+              />
+            </Suspense>
             <Suspense fallback={null}>
               <UsthadAcademicHub
                 actorId={`principal-${principal.usthadId || 'principal'}`}

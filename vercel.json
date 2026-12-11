@@ -50,6 +50,10 @@
       "destination": "/api/ai/study-assistant.js"
     },
     {
+      "source": "/api/ai/parse-jamia-syllabus",
+      "destination": "/api/ai/parse-jamia-syllabus.js"
+    },
+    {
       "source": "/api/turath/search",
       "destination": "/api/turath/search.js"
     },
