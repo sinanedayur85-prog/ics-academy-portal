@@ -1915,11 +1915,17 @@ function isPeriodSubmissionDataIdentical(
 const RTDB_RECORDED_PERIODS_PATH = 'campusChatMeta/__recordedPeriods'
 
 
+function isTestCloudSyncDisabled(): boolean {
+  return Boolean(
+    (globalThis as { __ICS_TEST_DISABLE_CLOUD_SYNC__?: boolean }).__ICS_TEST_DISABLE_CLOUD_SYNC__,
+  )
+}
+
 function mirrorRecordedPeriodToRtdb(
   sub: Pick<PeriodAttendanceSubmission, 'date' | 'className' | 'periodIndex' | 'submittedByName' | 'sessionStatus'>,
   isDeleted: boolean,
 ): void {
-  if (typeof window === 'undefined') return
+  if (typeof window === 'undefined' || isTestCloudSyncDisabled()) return
   const dateKey = String(sub.date || '').trim()
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return
   const periodKey = buildRecordedPeriodAlarmKey(sub.className, sub.periodIndex)
@@ -4820,7 +4826,7 @@ export async function pushCampusSyncToServer(payload: {
   academyAdminConfig?: AcademyAdminConfig
   notification?: CampusNotification
 }): Promise<void> {
-  if (typeof window === 'undefined') return
+  if (typeof window === 'undefined' || isTestCloudSyncDisabled()) return
   if (payload.notification) {
     void writeNotificationToFirestore(payload.notification)
     const dispatchUrls = Array.from(
@@ -5246,7 +5252,7 @@ async function writePeriodAttendanceToFirestore(
   sub: PeriodAttendanceSubmission,
   options?: { isDeleted?: boolean; deletedAtMs?: number },
 ): Promise<void> {
-  if (typeof window === 'undefined' || !sub || !sub.key) return
+  if (typeof window === 'undefined' || isTestCloudSyncDisabled() || !sub || !sub.key) return
   const docId = sanitizeFirestoreDocId(sub.key)
   const isDeleted = Boolean(options?.isDeleted)
   const updatedAtMs = Math.max(
@@ -6038,6 +6044,7 @@ export function saveStudentLeaveRecordsLocalAndSync(
     new CustomEvent(LEAVE_RECORDS_UPDATED_EVENT, { detail: { studentId: safeId } }),
   )
 
+  if (isTestCloudSyncDisabled()) return
   try {
     const cleanEntries = JSON.parse(JSON.stringify(list))
     const payload = {
@@ -6374,6 +6381,7 @@ export function saveUsthadLeaveRecordsLocalAndSync(
     new CustomEvent(USTHAD_LEAVE_RECORDS_UPDATED_EVENT, { detail: { usthadId: canonical } }),
   )
 
+  if (isTestCloudSyncDisabled()) return
   try {
     const cleanEntries = JSON.parse(JSON.stringify(sorted))
     const payload = {

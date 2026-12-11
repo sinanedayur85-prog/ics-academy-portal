@@ -90,6 +90,9 @@ jobs:
           done
           exit 1
 
+      - name: Run Automated Tests (Attendance, Leave Sync & 5 PM Alarm Suppression)
+        run: npm test
+
       - name: Build Web Application
         run: |
           rm -rf public/assets/aistudio

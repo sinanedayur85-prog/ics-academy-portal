@@ -10,7 +10,10 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx scripts/verify-core-logic.ts",
+    "test": "tsx scripts/run-tests.ts",
+    "test:attendance": "tsx scripts/tests/attendance-recording.test.ts",
+    "test:leave": "tsx scripts/tests/leave-register-sync.test.ts",
+    "test:alarms": "tsx scripts/tests/five-pm-alarm-suppression.test.ts",
     "cap:add:android": "npx cap add android",
     "cap:sync": "npm run build && npx cap sync android"
   },
