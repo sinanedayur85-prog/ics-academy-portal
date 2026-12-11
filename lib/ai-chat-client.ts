@@ -652,7 +652,7 @@ export async function parseJamiaSyllabusFile(payload: {
   startYear: number
 }): Promise<JamiaSyllabusClientExtractResponse> {
   const urls = getCandidateApiUrls('/api/ai/parse-jamia-syllabus')
-  let lastErrorMsg = 'Unable to extract syllabus from the uploaded file.'
+  let lastErrorMsg = 'Unable to extract syllabus from the uploaded file. Please try again.'
 
   for (const url of urls) {
     const controller = new AbortController()
@@ -675,11 +675,25 @@ export async function parseJamiaSyllabusFile(payload: {
         }
       }
 
+      if (res.status === 413) {
+        throw new Error('File is too large for upload. Please crop the photo or upload a smaller PDF.')
+      }
+
       if (contentType.includes('application/json')) {
         const errBody = (await res.json().catch(() => ({}))) as { error?: string }
         if (errBody?.error) {
-          lastErrorMsg = formatClientAiErrorMessage(errBody.error)
-          if (res.status >= 400 && res.status < 500 && res.status !== 404 && res.status !== 408 && res.status !== 429) {
+          const formatted = formatClientAiErrorMessage(errBody.error)
+          lastErrorMsg = formatted.replace(
+            'AI mentor is temporarily unavailable. Please tap Retry.',
+            'Syllabus AI extractor is temporarily unavailable. Please tap Extract Syllabus again.',
+          )
+          if (
+            res.status >= 400 &&
+            res.status < 500 &&
+            res.status !== 404 &&
+            res.status !== 408 &&
+            res.status !== 429
+          ) {
             throw new Error(lastErrorMsg)
           }
         }
@@ -691,7 +705,11 @@ export async function parseJamiaSyllabusFile(payload: {
           throw err
         }
       }
-      lastErrorMsg = formatClientAiErrorMessage(err)
+      const formatted = formatClientAiErrorMessage(err)
+      lastErrorMsg = formatted.replace(
+        'AI mentor is temporarily unavailable. Please tap Retry.',
+        'Syllabus AI extractor is temporarily unavailable. Please tap Extract Syllabus again.',
+      )
     }
   }
 

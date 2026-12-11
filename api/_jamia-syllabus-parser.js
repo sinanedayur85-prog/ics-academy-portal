@@ -261,7 +261,12 @@ export async function parseJamiaSyllabusDocument({
     'Return ONLY valid JSON matching the schema.',
   ].join('\n')
 
-  const modelCandidates = ['gemini-4-hydrogen', 'gemini-2.5-flash']
+  const modelCandidates = [
+    'gemini-3.5-flash-lite',
+    'gemini-4-hydrogen',
+    'gemini-3.1-flash-lite',
+    'gemini-2.5-flash',
+  ]
   let lastError = null
 
   for (const apiKey of apiKeys) {
@@ -272,6 +277,7 @@ export async function parseJamiaSyllabusDocument({
         const isGemini4 = modelName.startsWith('gemini-4')
         const config = {
           temperature: 0.1,
+          maxOutputTokens: 8192,
           responseMimeType: 'application/json',
           responseSchema: JAMIA_SYLLABUS_SCHEMA,
           ...(isGemini4
@@ -298,11 +304,15 @@ export async function parseJamiaSyllabusDocument({
             ],
             config,
           }),
-          52000,
+          45000,
           `jamia-parse:${modelName}`,
         )
 
-        const rawJson = (response.text || '').trim()
+        const rawJson = String(response.text || '')
+          .trim()
+          .replace(/^```(?:json)?\s*/i, '')
+          .replace(/\s*```$/i, '')
+          .trim()
         if (!rawJson) {
           throw new Error(`Empty response from ${modelName}`)
         }

@@ -51,17 +51,67 @@ interface PrincipalJamiaSyllabusImporterProps {
   }) => void
 }
 
-function readFileAsBase64(file: File): Promise<{ base64: string; dataUrl: string }> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => {
-      const dataUrl = String(reader.result || '')
-      const commaIdx = dataUrl.indexOf(',')
-      const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl
-      resolve({ base64, dataUrl })
+function readFileAsBase64(file: File): Promise<{ base64: string; mimeType: string }> {
+  const fallbackMime =
+    file.type || (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg')
+
+  const rawRead = () =>
+    new Promise<{ base64: string; mimeType: string }>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => {
+        const dataUrl = String(reader.result || '')
+        const commaIdx = dataUrl.indexOf(',')
+        const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl
+        resolve({ base64, mimeType: fallbackMime })
+      }
+      reader.onerror = () => reject(new Error('Could not read the selected file.'))
+      reader.readAsDataURL(file)
+    })
+
+  // Keep PDFs and small images untouched; optimize oversized photos (> 1.2 MB) so Vercel/mobile uploads stay fast & crisp
+  if (!fallbackMime.startsWith('image/') || file.size <= 1.2 * 1024 * 1024) {
+    return rawRead()
+  }
+
+  return new Promise<{ base64: string; mimeType: string }>((resolve) => {
+    const objectUrl = URL.createObjectURL(file)
+    const img = new Image()
+    img.onload = () => {
+      URL.revokeObjectURL(objectUrl)
+      try {
+        const maxDim = 2000
+        let { width, height } = img
+        if (width > maxDim || height > maxDim) {
+          const ratio = Math.min(maxDim / width, maxDim / height)
+          width = Math.max(1, Math.round(width * ratio))
+          height = Math.max(1, Math.round(height * ratio))
+        }
+        const canvas = document.createElement('canvas')
+        canvas.width = width
+        canvas.height = height
+        const ctx = canvas.getContext('2d')
+        if (!ctx) {
+          void rawRead().then(resolve)
+          return
+        }
+        ctx.fillStyle = '#ffffff'
+        ctx.fillRect(0, 0, width, height)
+        ctx.drawImage(img, 0, 0, width, height)
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.88)
+        const commaIdx = dataUrl.indexOf(',')
+        resolve({
+          base64: commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl,
+          mimeType: 'image/jpeg',
+        })
+      } catch {
+        void rawRead().then(resolve)
+      }
     }
-    reader.onerror = () => reject(new Error('Could not read the selected file.'))
-    reader.readAsDataURL(file)
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl)
+      void rawRead().then(resolve)
+    }
+    img.src = objectUrl
   })
 }
 
@@ -153,10 +203,7 @@ export function PrincipalJamiaSyllabusImporter({
     setSuccessMsg(null)
 
     try {
-      const { base64 } = await readFileAsBase64(selectedFile)
-      const mimeType =
-        selectedFile.type ||
-        (selectedFile.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg')
+      const { base64, mimeType } = await readFileAsBase64(selectedFile)
 
       const result = await parseJamiaSyllabusFile({
         fileBase64: base64,
