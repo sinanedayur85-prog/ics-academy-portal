@@ -17,6 +17,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ClipboardCheck,
+  ClipboardList,
   Clock,
   Crown,
   Download,
@@ -248,12 +249,13 @@ import {
   PrincipalLibraryHub,
   type PrincipalLibrarySubTab,
 } from '@/components/dashboard/principal-library-hub'
+import { PrincipalLeaveHub } from '@/components/dashboard/principal-leave-hub'
 
 function saveStudentLeaveEntriesToStorage(studentId: string, entries: SavedLeaveEntry[]) {
   saveStudentLeaveEntriesShared(studentId, entries, 50)
 }
 
-type ExecutiveTab = 'monitor' | 'people' | 'chat' | 'notices' | 'library'
+type ExecutiveTab = 'monitor' | 'people' | 'leave' | 'chat' | 'notices' | 'library'
 type PeopleSubTab = 'usthads' | 'leaders' | 'students' | 'timetable'
 
 export function PrincipalDashboard() {
@@ -276,12 +278,12 @@ export function PrincipalDashboard() {
         setActiveTab('chat')
       } else if (hash === 'notices' || hash === 'usthad-notices') {
         setActiveTab('notices')
+      } else if (hash === 'leave' || hash === 'usthad-leave' || hash === 'principal-leave') {
+        setActiveTab('leave')
       } else if (
         hash === 'attendance' ||
         hash === 'class-attendance' ||
         hash === 'usthad-attendance' ||
-        hash === 'leave' ||
-        hash === 'usthad-leave' ||
         hash === 'academic-hub'
       ) {
         setActiveTab('monitor')
@@ -1611,6 +1613,26 @@ export function PrincipalDashboard() {
     setStudentToolPanel(null)
   }
 
+  async function handleDeletePrincipalLeaveLog(entry: SavedLeaveEntry) {
+    const existing = loadStudentLeaveEntriesFromStorage(entry.studentId)
+    const updated = existing.filter((item) => item.id !== entry.id)
+    saveStudentLeaveEntriesToStorage(entry.studentId, updated)
+    refreshAllCampusData()
+
+    if (entry.syncedToCloud) {
+      const path = `leaveRecords/${entry.id}`
+      try {
+        await deleteDoc(doc(db, 'leaveRecords', entry.id))
+      } catch (error) {
+        try {
+          handleFirestoreError(error, OperationType.DELETE, path)
+        } catch {
+          // Handled
+        }
+      }
+    }
+  }
+
   function getResolvedTargetClasses(): string[] | undefined {
     if (noticeTargetScope === 'all') return undefined
     if (noticeTargetScope === 'high-school') return [...HIGH_SCHOOL_CLASS_NAMES]
@@ -1867,7 +1889,7 @@ export function PrincipalDashboard() {
   }
 
   const principalNavItems: {
-    id: 'monitor' | 'people' | 'chat' | 'notices' | 'library'
+    id: ExecutiveTab
     label: string
     shortLabel: string
     icon: typeof Building2
@@ -1883,6 +1905,12 @@ export function PrincipalDashboard() {
       label: 'Directory',
       shortLabel: 'Directory',
       icon: Users,
+    },
+    {
+      id: 'leave',
+      label: 'Leave',
+      shortLabel: 'Leave',
+      icon: ClipboardList,
     },
     {
       id: 'chat',
@@ -1954,6 +1982,11 @@ export function PrincipalDashboard() {
                 {item.id === 'monitor' && campusMetrics.periodsNotHeld > 0 && (
                   <span className="rounded-full bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-red-500">
                     {campusMetrics.periodsNotHeld}
+                  </span>
+                )}
+                {item.id === 'leave' && campusMetrics.onLeaveNow > 0 && (
+                  <span className="rounded-full bg-red-600 px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-white">
+                    {campusMetrics.onLeaveNow}
                   </span>
                 )}
               </button>
@@ -2052,6 +2085,18 @@ export function PrincipalDashboard() {
                       )}
                     >
                       {campusMetrics.periodsNotHeld} Not Held
+                    </span>
+                  )}
+                  {item.id === 'leave' && campusMetrics.onLeaveNow > 0 && (
+                    <span
+                      className={cn(
+                        'rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums',
+                        activeTab === 'leave'
+                          ? 'bg-white text-[#0095F6]'
+                          : 'bg-red-600 text-white',
+                      )}
+                    >
+                      {campusMetrics.onLeaveNow}
                     </span>
                   )}
                 </button>
@@ -5577,6 +5622,41 @@ export function PrincipalDashboard() {
           </div>
         )}
 
+        {/* ==================== TAB 2.5: DEDICATED CAMPUS LEAVE HUB ==================== */}
+        {activeTab === 'leave' && (
+          <PrincipalLeaveHub
+            principal={principal}
+            enrichedCampusStudents={enrichedCampusStudents}
+            campusLeaveMap={campusLeaveMap}
+            customNotices={customNotices}
+            configVersion={configVersion}
+            leaveStudentId={leaveStudentId}
+            leaveActionType={leaveActionType}
+            leaveReason={leaveReason}
+            leaveDetails={leaveDetails}
+            leaveDate={leaveDate}
+            leaveTime={leaveTime}
+            isManualLeaveDateTime={isManualLeaveDateTime}
+            leaveSavedToast={leaveSavedToast}
+            isPrincipalLeaveActionDuplicate={isPrincipalLeaveActionDuplicate}
+            onLeaveStudentIdChange={setLeaveStudentId}
+            onLeaveActionTypeChange={setLeaveActionType}
+            onLeaveReasonChange={setLeaveReason}
+            onLeaveDetailsChange={setLeaveDetails}
+            onLeaveDateChange={(nextDate) => {
+              setIsManualLeaveDateTime(true)
+              setLeaveDate(nextDate)
+            }}
+            onLeaveTimeChange={(nextTime) => {
+              setIsManualLeaveDateTime(true)
+              setLeaveTime(nextTime)
+            }}
+            onResetLeaveDateTimeToLive={resetPrincipalLeaveDateTimeToLive}
+            onSubmitLeaveForm={handleSubmitLeaveForm}
+            onDeleteLeaveLog={(entry) => void handleDeletePrincipalLeaveLog(entry)}
+          />
+        )}
+
         {/* ==================== TAB 3: OFFICIAL HOLIDAYS & NOTICES ==================== */}
         {activeTab === 'notices' && (
           <div className="flex flex-col gap-6">
@@ -6114,7 +6194,7 @@ export function PrincipalDashboard() {
         aria-label="Principal Mobile & Tablet Bottom Navigation"
         className="z-50 shrink-0 border-t border-border/50 bg-background/95 pb-[var(--safe-bottom)] backdrop-blur-xl lg:hidden"
       >
-        <div className="mx-auto grid h-[60px] max-w-xl grid-cols-5 items-center px-1.5">
+        <div className="mx-auto grid h-[60px] max-w-xl grid-cols-6 items-center px-1">
           {(
             [
               {
@@ -6124,6 +6204,12 @@ export function PrincipalDashboard() {
                 badge: campusMetrics.periodsNotHeld,
               },
               { id: 'people', label: 'Directory', icon: Users, badge: 0 },
+              {
+                id: 'leave',
+                label: 'Leave',
+                icon: ClipboardList,
+                badge: campusMetrics.onLeaveNow,
+              },
               { id: 'chat', label: 'Chat', icon: MessageCircle, badge: 0 },
               { id: 'notices', label: 'Notices', icon: Megaphone, badge: 0 },
               { id: 'library', label: 'Library', icon: Library, badge: 0 },
@@ -6147,7 +6233,7 @@ export function PrincipalDashboard() {
               >
                 <span
                   className={cn(
-                    'relative flex h-8 w-12 items-center justify-center rounded-full transition-all duration-150',
+                    'relative flex h-8 w-11 items-center justify-center rounded-full transition-all duration-150',
                     active && 'bg-foreground/10 dark:bg-white/12',
                   )}
                 >
@@ -6157,14 +6243,14 @@ export function PrincipalDashboard() {
                     aria-hidden="true"
                   />
                   {tab.badge > 0 ? (
-                    <span className="absolute -top-0.5 right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 font-mono text-[9.5px] font-bold text-white tabular-nums">
+                    <span className="absolute -top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 font-mono text-[9.5px] font-bold text-white tabular-nums">
                       {tab.badge}
                     </span>
                   ) : null}
                 </span>
                 <span
                   className={cn(
-                    'text-[10.5px] leading-none',
+                    'text-[10px] leading-none',
                     active ? 'font-bold text-foreground' : 'font-medium',
                   )}
                 >
