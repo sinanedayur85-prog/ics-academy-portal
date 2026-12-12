@@ -329,7 +329,7 @@ export async function exportUnitTestQuestionPaperPdf(params: {
   drawPageFrame()
 
   // Top Institutional Banner
-  const bannerH = 23
+  const bannerH = 24.5
   pdf.setFillColor(11, 31, 38)
   pdf.roundedRect(xLeft, y, contentWidth, bannerH, 2.2, 2.2, 'F')
 
@@ -337,12 +337,21 @@ export async function exportUnitTestQuestionPaperPdf(params: {
   pdf.setFillColor(0, 149, 246)
   pdf.rect(xLeft + 2.2, y, contentWidth - 4.4, 1.1, 'F')
 
-  // Crest logo
+  // Crest logo (exact native 762x1024 aspect ratio matching all other official ICS PDFs)
   if (assets.logoDataUrl) {
     try {
+      const LOGO_ASPECT_RATIO = 762 / 1024
+      const boxW = 14.0
+      const boxH = bannerH - 5.2
+      const boxX = xLeft + 3.6
+      const boxY = y + (bannerH - boxH) / 2
       pdf.setFillColor(255, 255, 255)
-      pdf.roundedRect(xLeft + 3.5, y + 3.8, 15.2, 15.2, 2.2, 2.2, 'F')
-      pdf.addImage(assets.logoDataUrl, 'PNG', xLeft + 4.7, y + 5, 12.8, 12.8)
+      pdf.roundedRect(boxX, boxY, boxW, boxH, 2.2, 2.2, 'F')
+      const markH = boxH - 2.6
+      const markW = markH * LOGO_ASPECT_RATIO
+      const markX = boxX + (boxW - markW) / 2
+      const markY = boxY + (boxH - markH) / 2
+      pdf.addImage(assets.logoDataUrl, 'PNG', markX, markY, markW, markH)
     } catch {
       // Proceed cleanly without logo if image embed fails
     }
@@ -353,17 +362,17 @@ export async function exportUnitTestQuestionPaperPdf(params: {
   pdf.setFont('ElMessiri', 'bold')
   pdf.setFontSize(14.5)
   pdf.setTextColor(255, 255, 255)
-  pdf.text('ICS ACADEMY MANHAPPATTA', brandCenterX, y + 10.6, { align: 'center' })
+  pdf.text('ICS ACADEMY MANHAPPATTA', brandCenterX, y + 9.8, { align: 'center' })
 
   pdf.setFont('Poppins', 'semibold')
-  pdf.setFontSize(7.6)
+  pdf.setFontSize(7.5)
   pdf.setTextColor(186, 230, 253)
-  pdf.text('MONTHLY / UNIT TEST QUESTION PAPER', brandCenterX, y + 16.2, { align: 'center' })
+  pdf.text('MONTHLY / UNIT TEST QUESTION PAPER', brandCenterX, y + 15.0, { align: 'center' })
 
   if (isDocumentRtl) {
     const arSub = buildParagraphLayout(session, 'ورقة أسئلة الاختبار', {
       widthMm: 60,
-      fontSizePt: 9.5,
+      fontSizePt: 9.2,
       baseWeight: 'bold',
       isRtl: true,
       forceBold: true,
@@ -372,7 +381,7 @@ export async function exportUnitTestQuestionPaperPdf(params: {
       drawVectorBlock(session, arSub, {
         xLeftMm: brandCenterX - 30,
         xRightMm: brandCenterX + 30,
-        topYMm: y + 16.5,
+        topYMm: y + 16.3,
         align: 'center',
         normalRgb: [224, 242, 254],
         boldRgb: [224, 242, 254],
@@ -382,21 +391,23 @@ export async function exportUnitTestQuestionPaperPdf(params: {
 
   // Right Max Marks + Time box inside banner
   const badgeW = 34
+  const badgeH = 16.0
   const badgeX = xRight - badgeW - 3.2
+  const badgeY = y + (bannerH - badgeH) / 2
   pdf.setFillColor(18, 49, 60)
   pdf.setDrawColor(56, 189, 248)
   pdf.setLineWidth(0.28)
-  pdf.roundedRect(badgeX, y + 3.8, badgeW, 15.4, 1.8, 1.8, 'FD')
+  pdf.roundedRect(badgeX, badgeY, badgeW, badgeH, 1.8, 1.8, 'FD')
 
   pdf.setFont('Sora', 'bold')
   pdf.setFontSize(9.2)
   pdf.setTextColor(255, 255, 255)
-  pdf.text(`${totalMarks} MARKS`, badgeX + badgeW / 2, y + 10.4, { align: 'center' })
+  pdf.text(`${totalMarks} MARKS`, badgeX + badgeW / 2, badgeY + 6.9, { align: 'center' })
 
   pdf.setFont('Poppins', 'semibold')
   pdf.setFontSize(6.8)
   pdf.setTextColor(186, 230, 253)
-  pdf.text(durationLabel.slice(0, 18), badgeX + badgeW / 2, y + 15.8, { align: 'center' })
+  pdf.text(durationLabel.slice(0, 18), badgeX + badgeW / 2, badgeY + 12.4, { align: 'center' })
 
   y += bannerH + 4
 
@@ -721,12 +732,13 @@ export async function exportUnitTestQuestionPaperPdf(params: {
         forceBold: true,
       })
       if (markLayout && markLayout.lines[0]) {
+        const markLine = markLayout.lines[0]
         session.drawLine({
-          line: markLayout.lines[0],
+          line: markLine,
           xLeftMm: xLeft,
-          xRightMm: xLeft + markBadgeWidthMm - 1,
+          xRightMm: xLeft + markLine.widthMm,
           baselineYMm: firstBaselineY,
-          isRtl: false,
+          isRtl: true,
           normalRgb: [71, 85, 105],
           boldRgb: [71, 85, 105],
         })
