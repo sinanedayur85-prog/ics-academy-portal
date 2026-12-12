@@ -82,6 +82,7 @@ export type UnitTestQuestion = {
   correctOptionIndex?: number
   expectedAnswer?: string
   marks: number
+  answerLines?: number
 }
 
 export type CampusAcademicRecord = {
@@ -216,6 +217,11 @@ function buildInitialSeededAcademicRecords(): CampusAcademicRecord[] {
       actorName: usthad.name,
       dateString: '14 Nov 2026',
       totalMarks: 20,
+      acknowledged: true,
+      answers: {
+        duration: '45 Minutes',
+        paperDirection: 'auto',
+      },
       questions,
       isDeleted: false,
       updatedAtMs: baseTs + seq++,
@@ -606,6 +612,9 @@ function sanitizeRecordForFirestore(record: CampusAcademicRecord): Record<string
       if (typeof q.expectedAnswer === 'string') {
         qObj.expectedAnswer = q.expectedAnswer.slice(0, 1000)
       }
+      if (typeof q.answerLines === 'number' && Number.isFinite(q.answerLines)) {
+        qObj.answerLines = Math.max(1, Math.min(24, Math.round(q.answerLines)))
+      }
       return qObj
     })
   }
@@ -962,13 +971,21 @@ export function calculateClassStarOfTheMonth(
   const notices = loadCustomNotices()
   const periodSubs = loadPeriodAttendanceSubmissions()
 
-  // Graded test submissions for this class & month
+  // Exclude submissions belonging to soft-deleted Unit Tests
+  const deletedTestIds = new Set(
+    allRecords
+      .filter((r) => r.recordKind === 'unit_test' && r.isDeleted)
+      .map((r) => r.id),
+  )
+
+  // Graded test submissions / Usthad-entered marks for this class & month
   const gradedSubmissions = allRecords.filter(
     (r) =>
       r.recordKind === 'test_submission' &&
       !r.isDeleted &&
       r.status === 'graded' &&
       normalizeClassName(r.className) === normClass &&
+      (!r.subjectOrCategory || !deletedTestIds.has(r.subjectOrCategory)) &&
       (!r.month || r.month === monthId),
   )
 

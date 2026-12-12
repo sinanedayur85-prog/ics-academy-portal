@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   Award,
   BookOpen,
   Calendar,
@@ -12,6 +14,8 @@ import {
   ClipboardCheck,
   Crown,
   Download,
+  Eye,
+  EyeOff,
   FileCheck2,
   FileSpreadsheet,
   FileText,
@@ -19,15 +23,16 @@ import {
   HeartHandshake,
   Image as ImageIcon,
   Lock,
+  Minus,
   Pencil,
   Plus,
   Printer,
+  Search,
   Send,
   ShieldAlert,
   Sparkles,
   Star,
   Trophy,
-  Unlock,
   Upload,
   UserCheck,
   X,
@@ -47,6 +52,13 @@ import {
   type UnitTestQuestion,
   type UnitTestQuestionType,
 } from '@/components/dashboard/academic-hub-data'
+import {
+  estimateQuestionPaperPageCount,
+  exportUnitTestQuestionPaperPdf,
+  getRecommendedAnswerLinesForMarks,
+  resolveQuestionAnswerLines,
+  type PaperDirectionMode,
+} from '@/components/dashboard/unit-test-paper-pdf'
 import {
   CLASS_USTHADS,
   OFFICIAL_CLASS_USTHADS,
@@ -1068,10 +1080,8 @@ export function StudentAcademicHub({
   const [timetableSyncVersion, setTimetableSyncVersion] = useState(0)
   const [statusBanner, setStatusBanner] = useState<string | null>(null)
 
-  // Active Test Runner State
-  const [selectedTestId, setSelectedTestId] = useState<string>('')
-  const [draftAnswers, setDraftAnswers] = useState<Record<string, string>>({})
-  const [isSubmittingTest, setIsSubmittingTest] = useState(false)
+  // Post-exam Question Paper PDF Download State
+  const [downloadingPaperTestId, setDownloadingPaperTestId] = useState<string | null>(null)
 
   // Jamiathul Hind Monthly Syllabus Draft Edits (for Class Leader)
   const [syllabusEdits, setSyllabusEdits] = useState<
@@ -1328,12 +1338,14 @@ export function StudentAcademicHub({
 
   const classUnitTests = useMemo(
     () =>
-      records.filter(
-        (r) =>
-          r.recordKind === 'unit_test' &&
-          !r.isDeleted &&
-          normalizeClassName(r.className) === normClass,
-      ),
+      records
+        .filter(
+          (r) =>
+            r.recordKind === 'unit_test' &&
+            !r.isDeleted &&
+            normalizeClassName(r.className) === normClass,
+        )
+        .sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0)),
     [records, normClass],
   )
 
@@ -1352,27 +1364,28 @@ export function StudentAcademicHub({
     return map
   }, [records, student.id])
 
-  useEffect(() => {
-    if (classUnitTests.length > 0 && !selectedTestId) {
-      setSelectedTestId(classUnitTests[0].id)
+  const studentTestPerformanceSummary = useMemo(() => {
+    let gradedCount = 0
+    let totalObtained = 0
+    let totalMax = 0
+    for (const test of classUnitTests) {
+      const sub = mySubmissionsByTestId.get(test.id)
+      if (sub && sub.status === 'graded') {
+        gradedCount += 1
+        totalObtained += Number(sub.obtainedMarks ?? 0)
+        totalMax += Number(sub.totalMarks ?? test.totalMarks ?? 20)
+      }
     }
-  }, [classUnitTests, selectedTestId])
-
-  const currentTest = useMemo(
-    () => classUnitTests.find((t) => t.id === selectedTestId) || classUnitTests[0] || null,
-    [classUnitTests, selectedTestId],
-  )
-
-  const currentSubmission = currentTest ? mySubmissionsByTestId.get(currentTest.id) : undefined
-  const isSubmissionLocked = Boolean(currentSubmission && !currentSubmission.acknowledged)
-
-  useEffect(() => {
-    if (currentSubmission?.answers) {
-      setDraftAnswers(currentSubmission.answers)
-    } else {
-      setDraftAnswers({})
+    const averagePercentage =
+      totalMax > 0 ? Math.round((totalObtained / totalMax) * 1000) / 10 : 0
+    return {
+      totalTests: classUnitTests.length,
+      gradedCount,
+      totalObtained,
+      totalMax,
+      averagePercentage,
     }
-  }, [currentTest?.id, currentSubmission])
+  }, [classUnitTests, mySubmissionsByTestId])
 
   // Student's Holiday / SSF Da'wa / Ziyarat logs
   const myHolidayLogs = useMemo(
@@ -1435,87 +1448,16 @@ export function StudentAcademicHub({
     }
   }, [myZadulKhairSummary, selectedMonth, student])
 
-  async function handleSubmitUnitTest() {
-    if (!currentTest) return
-    if (isSubmissionLocked) {
-      setStatusBanner(
-        `Re-submission is locked. Please request permission from ${currentTest.actorName || 'your Subject Usthad'} to re-submit.`,
-      )
-      return
-    }
-    const questions = currentTest.questions || []
-    if (questions.length === 0) return
-
-    setIsSubmittingTest(true)
+  async function handleDownloadStudentQuestionPaper(test: CampusAcademicRecord) {
+    if (!test.questions || test.questions.length === 0) return
+    setDownloadingPaperTestId(test.id)
     try {
-      // Auto-score MCQ questions right away; Objective questions get initial 0 until Usthad grades or if exact match
-      const autoQuestionMarks: Record<string, number> = {}
-      let autoObtained = 0
-      let hasObjective = false
-
-      for (const q of questions) {
-        const rawAns = (draftAnswers[q.id] ?? '').trim()
-        if (q.type === 'mcq') {
-          const chosenIdx = Number(rawAns)
-          const isCorrect =
-            rawAns !== '' &&
-            Number.isFinite(chosenIdx) &&
-            chosenIdx === (q.correctOptionIndex ?? 0)
-          const pts = isCorrect ? q.marks : 0
-          autoQuestionMarks[q.id] = pts
-          autoObtained += pts
-        } else {
-          hasObjective = true
-          autoQuestionMarks[q.id] = currentSubmission?.questionMarks?.[q.id] ?? 0
-          autoObtained += autoQuestionMarks[q.id]
-        }
-      }
-
-      const submissionRecord: CampusAcademicRecord = {
-        id: `sub_${currentTest.id}_${student.id}`,
-        campusId: 'ics-academy',
-        recordKind: 'test_submission',
-        className: student.className,
-        studentId: student.id,
-        studentName: student.name,
-        admissionNo: student.admissionNo,
-        month: currentTest.month || selectedMonth,
-        title: currentTest.title || 'Monthly Unit Test',
-        subjectOrCategory: currentTest.id,
-        description: currentTest.subjectOrCategory || 'Monthly Evaluation',
-        status: hasObjective ? 'submitted' : 'graded',
-        actorId: student.id,
-        actorName: student.name,
-        dateString: formatTodayDateDisplay(),
-        totalMarks: currentTest.totalMarks || 20,
-        obtainedMarks: autoObtained,
-        answers: draftAnswers,
-        questionMarks: autoQuestionMarks,
-        acknowledged: false,
-        isDeleted: false,
-        updatedAtMs: Date.now(),
-      }
-
-      await upsertCampusAcademicRecord(submissionRecord)
-
-      publishCampusNotification({
-        type: 'notice',
-        title: `Test Submitted: ${student.name}`,
-        message: `${student.name} (${student.admissionNo}) submitted answers for "${currentTest.title}".`,
-        targetClass: student.className,
-        targetStaffOnly: true,
-        actorId: student.id,
-        actorName: student.name,
-        href: '#academic-hub',
-      })
-
-      setStatusBanner(
-        hasObjective
-          ? 'Your answers have been submitted! MCQs are auto-scored and your Class Usthad will review and grade your typed Objective answers.'
-          : 'Your test has been submitted and graded!',
-      )
+      await exportUnitTestQuestionPaperPdf({ test, mode: 'download' })
+      setStatusBanner(`Downloaded Vector A4 Question Paper PDF for "${test.title}".`)
+    } catch {
+      setStatusBanner('Could not generate the Question Paper PDF. Please try again.')
     } finally {
-      setIsSubmittingTest(false)
+      setDownloadingPaperTestId(null)
     }
   }
 
@@ -2359,383 +2301,198 @@ export function StudentAcademicHub({
           </div>
         )}
 
-        {/* TAB 1: MONTHLY / UNIT TESTS RUNNER */}
+        {/* TAB 1: STUDENT UNIT TEST MARKS & POST-EXAM QUESTION PAPER PDFs */}
         {activeTab === 'tests' && (
           <div className="mt-5 space-y-5">
             {classUnitTests.length === 0 ? (
               <div className="rounded-2xl bg-muted/40 p-6 text-center text-sm text-muted-foreground">
-                No Monthly or Unit Tests have been published for Class {student.className} yet.
+                No Monthly or Unit Tests have been recorded for Class {student.className} yet.
               </div>
             ) : (
               <>
-                <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                {/* Summary Strip */}
+                <div className="flex flex-col justify-between gap-4 rounded-2xl bg-muted/40 p-4 sm:flex-row sm:items-center sm:p-5">
                   <div>
-                    <p className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-                      Select Class Test
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      Answer Multiple-Choice (MCQ) and typed Objective questions and submit to your Class Usthad.
+                    <h4 className="font-display text-base font-bold text-foreground">
+                      My Unit Test Marks &amp; Question Papers
+                    </h4>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      View your marks published by Usthads and download completed A4 question paper PDFs.
                     </p>
                   </div>
-                  <div className="w-full sm:w-80">
-                    <ThemeSelect
-                      value={currentTest?.id || ''}
-                      onChange={(e) => setSelectedTestId(e.target.value)}
-                      aria-label="Select Monthly or Unit Test"
-                    >
-                      {classUnitTests.map((t) => {
-                        const sub = mySubmissionsByTestId.get(t.id)
-                        const tag =
-                          sub?.status === 'graded'
-                            ? `Graded (${sub.obtainedMarks}/${sub.totalMarks})`
-                            : sub
-                              ? 'Submitted'
-                              : 'Open'
-                        return (
-                          <option key={t.id} value={t.id}>
-                            {t.title} · {tag}
-                          </option>
-                        )
-                      })}
-                    </ThemeSelect>
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-border/40 pt-3 text-xs sm:border-t-0 sm:pt-0">
+                    <div>
+                      <span className="text-muted-foreground">Tests Graded: </span>
+                      <strong className="font-mono font-bold text-foreground tabular-nums">
+                        {studentTestPerformanceSummary.gradedCount}/{studentTestPerformanceSummary.totalTests}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground">Total Marks: </span>
+                      <strong className="font-mono font-bold text-foreground tabular-nums">
+                        {studentTestPerformanceSummary.totalObtained}/{studentTestPerformanceSummary.totalMax || 0}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground">Average: </span>
+                      <strong className="font-mono font-bold text-emerald-600 tabular-nums dark:text-emerald-400">
+                        {studentTestPerformanceSummary.averagePercentage}%
+                      </strong>
+                    </div>
                   </div>
                 </div>
 
-                {currentTest && (
-                  <div className="rounded-2xl bg-muted/40 p-4 sm:p-6">
-                    {(() => {
-                      const titleLang = getMultilingualTextProps(currentTest.title)
-                      const descLang = getMultilingualTextProps(
-                        currentTest.description,
-                        currentTest.title,
-                      )
-                      const remarksLang = getMultilingualTextProps(currentSubmission?.remarks)
-                      return (
-                        <>
-                          <div className="flex flex-col justify-between gap-3 border-b border-border/40 pb-4 sm:flex-row sm:items-center">
-                            <div className="min-w-0 flex-1">
-                              <p className="text-xs font-medium text-muted-foreground tabular-nums">
-                                <span
-                                  dir={
-                                    getMultilingualTextProps(currentTest.subjectOrCategory).dir
-                                  }
-                                  className={
-                                    getMultilingualTextProps(currentTest.subjectOrCategory)
-                                      .fontClass
-                                  }
-                                >
-                                  {renderMultilingualInline(
-                                    currentTest.subjectOrCategory,
-                                    getMultilingualTextProps(currentTest.subjectOrCategory).isRtl,
-                                  )}
-                                </span>{' '}
-                                · {currentTest.dateString} · Conducted by {currentTest.actorName}
-                              </p>
-                              <h4
-                                dir={titleLang.dir}
-                                lang={titleLang.lang}
-                                className={cn(
-                                  'mt-1 text-lg font-bold text-foreground sm:text-xl',
-                                  titleLang.isRtl ? titleLang.fontClass : 'font-display',
-                                  titleLang.alignClass,
-                                )}
+                {/* Test Results List */}
+                <div className="space-y-3">
+                  {classUnitTests.map((test) => {
+                    const sub = mySubmissionsByTestId.get(test.id)
+                    const isGraded = sub?.status === 'graded'
+                    const isAbsent = sub?.answers?.attendanceStatus === 'absent'
+                    const maxMarks = Number(sub?.totalMarks ?? test.totalMarks ?? 20)
+                    const obtained = Number(sub?.obtainedMarks ?? 0)
+                    const pct =
+                      maxMarks > 0 ? Math.round((obtained / maxMarks) * 1000) / 10 : 0
+                    const isPaperAvailable = Boolean(test.acknowledged || isGraded)
+                    const hasQuestions = (test.questions?.length || 0) > 0
+                    const titleLang = getMultilingualTextProps(test.title)
+                    const subjectLang = getMultilingualTextProps(test.subjectOrCategory, test.title)
+                    const remarksLang = getMultilingualTextProps(sub?.remarks)
+                    const duration = test.answers?.duration?.trim()
+
+                    return (
+                      <div
+                        key={test.id}
+                        className="rounded-2xl bg-muted/40 p-4 transition-colors sm:p-5"
+                      >
+                        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+                              <span
+                                dir={subjectLang.dir}
+                                className={cn('font-medium text-foreground/80', subjectLang.fontClass)}
                               >
-                                {renderMultilingualInline(currentTest.title, titleLang.isRtl)}
-                              </h4>
-                              {currentTest.description && (
-                                <p
-                                  dir={descLang.dir}
-                                  lang={descLang.lang}
-                                  className={cn(
-                                    'mt-1 text-xs text-muted-foreground',
-                                    descLang.fontClass,
-                                    descLang.alignClass,
-                                  )}
-                                >
-                                  {renderMultilingualInline(
-                                    currentTest.description,
-                                    descLang.isRtl,
-                                  )}
-                                </p>
+                                {renderMultilingualInline(
+                                  test.subjectOrCategory || 'Unit Test',
+                                  subjectLang.isRtl,
+                                )}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span className="tabular-nums">{test.dateString || test.month}</span>
+                              <span aria-hidden="true">·</span>
+                              <span>{test.actorName}</span>
+                              {duration && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="tabular-nums">{duration}</span>
+                                </>
                               )}
                             </div>
 
-                            <div className="shrink-0 text-left sm:text-right">
-                              <p className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-                                Maximum Marks
-                              </p>
-                              <p className="font-display text-2xl font-bold text-foreground tabular-nums">
-                                {currentSubmission ? (
+                            <h5
+                              dir={titleLang.dir}
+                              lang={titleLang.lang}
+                              className={cn(
+                                'text-base font-bold text-foreground sm:text-lg',
+                                titleLang.isRtl ? titleLang.fontClass : 'font-display',
+                                titleLang.alignClass,
+                              )}
+                            >
+                              {renderMultilingualInline(test.title, titleLang.isRtl)}
+                            </h5>
+
+                            <p className="text-xs text-muted-foreground tabular-nums">
+                              {test.questions?.length || 0} Questions · Maximum {maxMarks} Marks
+                            </p>
+                          </div>
+
+                          <div className="flex shrink-0 flex-row items-center justify-between gap-3 border-t border-border/40 pt-3 sm:flex-col sm:items-end sm:border-t-0 sm:pt-0">
+                            <div className="text-left sm:text-right">
+                              {isGraded ? (
+                                isAbsent ? (
                                   <>
-                                    <span className="text-emerald-600 dark:text-emerald-400">
-                                      {currentSubmission.obtainedMarks ?? 0}
-                                    </span>
-                                    <span className="text-muted-foreground">
-                                      /{currentTest.totalMarks || 20}
-                                    </span>
+                                    <p className="font-mono text-lg font-bold text-amber-600 tabular-nums dark:text-amber-400">
+                                      Absent
+                                    </p>
+                                    <p className="text-[11px] font-medium text-muted-foreground">
+                                      Marked Absent · 0/{maxMarks}
+                                    </p>
                                   </>
                                 ) : (
-                                  <span>{currentTest.totalMarks || 20} Marks</span>
-                                )}
-                              </p>
-                              <p className="text-xs font-medium text-muted-foreground">
-                                {currentSubmission?.status === 'graded'
-                                  ? 'Graded & Verified by Usthad'
-                                  : currentSubmission
-                                    ? 'Submitted · Awaiting Objective Grading'
-                                    : 'Not Submitted Yet'}
-                              </p>
-                            </div>
-                          </div>
-
-                          {currentSubmission?.acknowledged && (
-                            <div className="mt-4 flex items-center gap-2 rounded-2xl bg-emerald-500/12 px-3.5 py-2.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                              <Unlock className="size-4 shrink-0" aria-hidden="true" />
-                              <span>
-                                Re-submission approved by {currentTest.actorName || 'Subject Usthad'}. You may update and submit your answers once.
-                              </span>
-                            </div>
-                          )}
-
-                          {currentSubmission?.remarks && (
-                            <div className="mt-4 rounded-2xl bg-[#0095F6]/10 p-3.5 text-xs">
-                              <p className="font-bold text-foreground">
-                                Usthad Evaluation Remarks:
-                              </p>
-                              <p
-                                dir={remarksLang.dir}
-                                lang={remarksLang.lang}
-                                className={cn(
-                                  'mt-1 text-muted-foreground',
-                                  remarksLang.fontClass,
-                                  remarksLang.alignClass,
-                                )}
-                              >
-                                {renderMultilingualInline(
-                                  currentSubmission.remarks,
-                                  remarksLang.isRtl,
-                                )}
-                              </p>
-                            </div>
-                          )}
-
-                          {/* Questions List */}
-                          <div className="mt-5 space-y-4">
-                            {(currentTest.questions || []).map((q, qIndex) => {
-                              const studentAns = draftAnswers[q.id] ?? ''
-                              const awardedMarks = currentSubmission?.questionMarks?.[q.id]
-                              const promptLang = getMultilingualTextProps(
-                                q.prompt,
-                                currentTest.title,
-                              )
-                              const ansLang = getMultilingualTextProps(studentAns, q.prompt)
-                              const keyLang = getMultilingualTextProps(
-                                q.expectedAnswer,
-                                q.prompt,
-                              )
-
-                              return (
-                                <div
-                                  key={q.id}
-                                  className="rounded-2xl bg-card p-4"
-                                >
-                                  <div
-                                    className={cn(
-                                      'flex items-start justify-between gap-3',
-                                      promptLang.isRtl && 'flex-row-reverse',
-                                    )}
-                                  >
-                                    <p
-                                      dir={promptLang.dir}
-                                      lang={promptLang.lang}
-                                      className={cn(
-                                        'min-w-0 flex-1 text-sm font-semibold text-foreground',
-                                        promptLang.fontClass,
-                                        promptLang.alignClass,
-                                      )}
-                                    >
-                                      <span
-                                        dir="ltr"
-                                        className={cn(
-                                          'inline-block font-mono text-xs font-bold text-[#0077CC] tabular-nums dark:text-[#0095F6]',
-                                          promptLang.isRtl ? 'ml-2' : 'mr-2',
-                                        )}
-                                      >
-                                        Q{qIndex + 1}.
+                                  <>
+                                    <p className="font-display text-2xl font-bold text-foreground tabular-nums">
+                                      <span className="text-emerald-600 dark:text-emerald-400">
+                                        {obtained}
                                       </span>
-                                      {renderMultilingualInline(q.prompt, promptLang.isRtl)}
+                                      <span className="text-muted-foreground">/{maxMarks}</span>
                                     </p>
-                                    <span className="shrink-0 font-mono text-xs font-semibold text-muted-foreground tabular-nums">
-                                      {typeof awardedMarks === 'number'
-                                        ? `${awardedMarks}/${q.marks} Marks`
-                                        : `${q.marks} Marks`}
-                                    </span>
-                                  </div>
-
-                                  {q.type === 'mcq' && Array.isArray(q.options) ? (
-                                    <div
-                                      dir={promptLang.dir}
-                                      className="mt-3 grid gap-2 sm:grid-cols-2"
-                                    >
-                                      {q.options.map((optText, optIdx) => {
-                                        const isSelected = studentAns === String(optIdx)
-                                        const showCorrect =
-                                          currentSubmission?.status === 'graded' &&
-                                          q.correctOptionIndex === optIdx
-                                        const optLang = getMultilingualTextProps(
-                                          optText,
-                                          q.prompt,
-                                        )
-                                        return (
-                                          <button
-                                            key={`${q.id}_opt_${optIdx}`}
-                                            type="button"
-                                            disabled={isSubmissionLocked}
-                                            dir={optLang.dir}
-                                            lang={optLang.lang}
-                                            onClick={() => {
-                                              if (isSubmissionLocked) return
-                                              setDraftAnswers((prev) => ({
-                                                ...prev,
-                                                [q.id]: String(optIdx),
-                                              }))
-                                            }}
-                                            className={cn(
-                                              'flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-xs transition-all',
-                                              !isSubmissionLocked && 'active:scale-[0.98]',
-                                              isSubmissionLocked && 'cursor-not-allowed opacity-85',
-                                              optLang.alignClass,
-                                              optLang.fontClass,
-                                              showCorrect
-                                                ? 'bg-emerald-500/15 font-semibold text-foreground'
-                                                : isSelected
-                                                  ? 'bg-[#0095F6]/15 font-semibold text-foreground'
-                                                  : 'bg-muted/50 text-muted-foreground hover:bg-muted hover:text-foreground',
-                                            )}
-                                          >
-                                            <span className="min-w-0 flex-1">
-                                              <strong
-                                                dir="ltr"
-                                                className={cn(
-                                                  'inline-block font-mono',
-                                                  optLang.isRtl ? 'ml-2' : 'mr-2',
-                                                )}
-                                              >
-                                                {String.fromCharCode(65 + optIdx)}.
-                                              </strong>
-                                              {renderMultilingualInline(optText, optLang.isRtl)}
-                                            </span>
-                                            {isSelected && (
-                                              <CheckCircle2
-                                                className="size-4 shrink-0 text-[#0077CC] dark:text-[#0095F6]"
-                                                aria-hidden="true"
-                                              />
-                                            )}
-                                          </button>
-                                        )
-                                      })}
-                                    </div>
-                                  ) : (
-                                    <div className="mt-3 space-y-2">
-                                      <Label
-                                        htmlFor={`ans_${q.id}`}
-                                        className="text-xs text-muted-foreground"
-                                      >
-                                        Type Your Answer (Arabic, Urdu, Malayalam, English, Español, Deutsch):
-                                      </Label>
-                                      <textarea
-                                        id={`ans_${q.id}`}
-                                        rows={3}
-                                        disabled={isSubmissionLocked}
-                                        readOnly={isSubmissionLocked}
-                                        dir={ansLang.dir}
-                                        lang={ansLang.lang}
-                                        value={studentAns}
-                                        onChange={(e) => {
-                                          if (isSubmissionLocked) return
-                                          setDraftAnswers((prev) => ({
-                                            ...prev,
-                                            [q.id]: e.target.value,
-                                          }))
-                                        }}
-                                        placeholder={
-                                          promptLang.isRtl
-                                            ? 'اكتب إجابتك هنا...'
-                                            : 'Type your clear answer here...'
-                                        }
-                                        className={cn(
-                                          'w-full rounded-2xl border-0 bg-popover px-3.5 py-2.5 text-xs text-foreground outline-none disabled:cursor-not-allowed disabled:opacity-80',
-                                          ansLang.fontClass,
-                                          ansLang.alignClass,
-                                        )}
-                                      />
-                                      {currentSubmission?.status === 'graded' &&
-                                        q.expectedAnswer && (
-                                          <p
-                                            dir={keyLang.dir}
-                                            lang={keyLang.lang}
-                                            className={cn(
-                                              'text-[11px] text-muted-foreground',
-                                              keyLang.fontClass,
-                                              keyLang.alignClass,
-                                            )}
-                                          >
-                                            <strong className="text-foreground">Model Key:</strong>{' '}
-                                            {renderMultilingualInline(
-                                              q.expectedAnswer,
-                                              keyLang.isRtl,
-                                            )}
-                                          </p>
-                                        )}
-                                    </div>
-                                  )}
-                                </div>
-                              )
-                            })}
+                                    <p className="text-xs font-semibold text-emerald-700 tabular-nums dark:text-emerald-400">
+                                      Graded · {pct}%
+                                    </p>
+                                  </>
+                                )
+                              ) : (
+                                <>
+                                  <p className="font-mono text-base font-bold text-muted-foreground tabular-nums">
+                                    — / {maxMarks}
+                                  </p>
+                                  <p className="text-xs font-medium text-amber-600 dark:text-amber-400">
+                                    Marks Pending
+                                  </p>
+                                </>
+                              )}
+                            </div>
                           </div>
-                        </>
-                      )
-                    })()}
+                        </div>
 
-                    <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-border/40 pt-4">
-                      {isSubmissionLocked ? (
-                        <>
-                          <p className="flex items-center gap-2 text-xs text-muted-foreground">
-                            <Lock className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
-                            <span>
-                              Submitted on {currentSubmission?.dateString}. Re-submission is locked and requires {currentTest.actorName || 'Subject Usthad'}&apos;s approval.
+                        {sub?.remarks && (
+                          <div className="mt-3 border-t border-border/40 pt-3 text-xs">
+                            <span className="font-semibold text-foreground">Usthad Remarks: </span>
+                            <span
+                              dir={remarksLang.dir}
+                              lang={remarksLang.lang}
+                              className={cn(
+                                'text-muted-foreground',
+                                remarksLang.fontClass,
+                                remarksLang.alignClass,
+                              )}
+                            >
+                              {renderMultilingualInline(sub.remarks, remarksLang.isRtl)}
                             </span>
-                          </p>
-                          <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-3.5 py-2 text-xs font-semibold text-muted-foreground">
-                            <Lock className="size-3.5" aria-hidden="true" />
-                            Answers Locked
-                          </span>
-                        </>
-                      ) : (
-                        <>
-                          <p className="text-xs text-muted-foreground">
-                            {currentSubmission?.acknowledged
-                              ? `Re-submission approved by ${currentTest.actorName || 'Subject Usthad'}. Submit your updated answers once ready.`
-                              : 'Verify all MCQ selections and typed answers before submitting. Answers lock after submission.'}
-                          </p>
-                          <Button
-                            type="button"
-                            disabled={isSubmittingTest}
-                            onClick={handleSubmitUnitTest}
-                            className="rounded-full bg-[#0095F6] font-semibold text-white hover:bg-[#0077CC]"
-                          >
-                            <Send className="mr-2 size-4" aria-hidden="true" />
-                            {isSubmittingTest
-                              ? 'Submitting...'
-                              : currentSubmission?.acknowledged
-                                ? 'Submit Updated Answers'
-                                : 'Submit Test Answers'}
-                          </Button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                )}
+                          </div>
+                        )}
+
+                        <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3 border-t border-border/40 pt-3">
+                          {isPaperAvailable && hasQuestions ? (
+                            <>
+                              <p className="text-xs text-muted-foreground">
+                                Exam completed · Vector A4 question paper is available for revision.
+                              </p>
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={downloadingPaperTestId === test.id}
+                                onClick={() => void handleDownloadStudentQuestionPaper(test)}
+                                className="min-h-[40px] shrink-0 whitespace-nowrap rounded-full bg-[#0095F6] px-4 text-xs font-semibold text-white hover:bg-[#0077CC]"
+                              >
+                                <Download className="mr-1.5 size-3.5" aria-hidden="true" />
+                                {downloadingPaperTestId === test.id
+                                  ? 'Preparing PDF...'
+                                  : 'Download Question Paper PDF'}
+                              </Button>
+                            </>
+                          ) : (
+                            <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                              <Lock className="size-3.5 shrink-0" aria-hidden="true" />
+                              <span>
+                                Question Paper PDF will be available after the exam is completed.
+                              </span>
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
               </>
             )}
           </div>
@@ -3396,48 +3153,56 @@ export function UsthadAcademicHub({
     }
   }
 
-  // --- 1. Monthly / Unit Test Builder & Grader State ---
+  // --- 1. Monthly / Unit Test Vector A4 Question Paper Builder & Direct Class Mark Sheet ---
   const [showCreateTestForm, setShowCreateTestForm] = useState(false)
+  const [editingTestId, setEditingTestId] = useState<string | null>(null)
   const [newTestTitle, setNewTestTitle] = useState('')
   const [newTestSubject, setNewTestSubject] = useState('')
+  const [newTestDuration, setNewTestDuration] = useState('45 Minutes')
+  const [newTestDirection, setNewTestDirection] = useState<PaperDirectionMode>('auto')
   const [newTestDescription, setNewTestDescription] = useState('')
   const [newTestQuestions, setNewTestQuestions] = useState<UnitTestQuestion[]>([
     {
       id: 'q1',
-      type: 'mcq',
+      type: 'objective',
       prompt: '',
-      options: ['', '', '', ''],
-      correctOptionIndex: 0,
-      marks: 5,
+      marks: 2,
     },
     {
       id: 'q2',
       type: 'objective',
       prompt: '',
-      expectedAnswer: '',
-      marks: 10,
+      marks: 5,
     },
   ])
   const [selectedTestIdForGrading, setSelectedTestIdForGrading] = useState<string>('')
-  const [gradingMarksDraft, setGradingMarksDraft] = useState<
-    Record<string, Record<string, number>>
+  const [showPaperPreview, setShowPaperPreview] = useState(false)
+  const [exportingPaperMode, setExportingPaperMode] = useState<'download' | 'print' | null>(null)
+  const [markSheetSearch, setMarkSheetSearch] = useState('')
+  const [directMarksDraft, setDirectMarksDraft] = useState<
+    Record<string, { marksStr: string; remarks: string; absent: boolean }>
   >({})
-  const [gradingRemarksDraft, setGradingRemarksDraft] = useState<Record<string, string>>({})
+  const [savingStudentMarkId, setSavingStudentMarkId] = useState<string | null>(null)
+  const [isBulkSavingMarks, setIsBulkSavingMarks] = useState(false)
 
   const classTests = useMemo(
     () =>
-      records.filter(
-        (r) =>
-          r.recordKind === 'unit_test' &&
-          !r.isDeleted &&
-          normalizeClassName(r.className) === normClass,
-      ),
+      records
+        .filter(
+          (r) =>
+            r.recordKind === 'unit_test' &&
+            !r.isDeleted &&
+            normalizeClassName(r.className) === normClass,
+        )
+        .sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0)),
     [records, normClass],
   )
 
   useEffect(() => {
-    if (classTests.length > 0 && ! classTests.some((t) => t.id === selectedTestIdForGrading)) {
+    if (classTests.length > 0 && !classTests.some((t) => t.id === selectedTestIdForGrading)) {
       setSelectedTestIdForGrading(classTests[0].id)
+    } else if (classTests.length === 0 && selectedTestIdForGrading) {
+      setSelectedTestIdForGrading('')
     }
   }, [classTests, selectedTestIdForGrading])
 
@@ -3446,35 +3211,80 @@ export function UsthadAcademicHub({
     [classTests, selectedTestIdForGrading],
   )
 
-  const submissionsForActiveTest = useMemo(
-    () =>
-      activeGradingTest
-        ? records.filter(
-            (r) =>
-              r.recordKind === 'test_submission' &&
-              !r.isDeleted &&
-              r.subjectOrCategory === activeGradingTest.id,
-          )
-        : [],
-    [records, activeGradingTest],
+  const submissionsByStudentForActiveTest = useMemo(() => {
+    const map = new Map<string, CampusAcademicRecord>()
+    if (!activeGradingTest) return map
+    for (const r of records) {
+      if (
+        r.recordKind === 'test_submission' &&
+        !r.isDeleted &&
+        r.subjectOrCategory === activeGradingTest.id &&
+        r.studentId
+      ) {
+        map.set(r.studentId, r)
+      }
+    }
+    return map
+  }, [records, activeGradingTest])
+
+  // Clear local mark drafts whenever the selected test or class switches
+  useEffect(() => {
+    setDirectMarksDraft({})
+    setMarkSheetSearch('')
+  }, [activeGradingTest?.id, normClass])
+
+  const filteredClassStudentsForMarks = useMemo(() => {
+    const q = markSheetSearch.trim().toLowerCase()
+    if (!q) return classStudents
+    return classStudents.filter(
+      (s) =>
+        s.name.toLowerCase().includes(q) ||
+        s.admissionNo.toLowerCase().includes(q),
+    )
+  }, [classStudents, markSheetSearch])
+
+  const activeTestMarkSummary = useMemo(() => {
+    if (!activeGradingTest) {
+      return { gradedCount: 0, averagePercentage: 0, topScorer: null as { name: string; marks: number } | null }
+    }
+    const maxMarks = activeGradingTest.totalMarks || 20
+    let gradedCount = 0
+    let sumMarks = 0
+    let topScorer: { name: string; marks: number } | null = null
+
+    for (const stu of classStudents) {
+      const sub = submissionsByStudentForActiveTest.get(stu.id)
+      if (sub && sub.status === 'graded') {
+        gradedCount += 1
+        const m = Number(sub.obtainedMarks ?? 0)
+        sumMarks += m
+        if (!topScorer || m > topScorer.marks) {
+          topScorer = { name: stu.name, marks: m }
+        }
+      }
+    }
+
+    const averagePercentage =
+      gradedCount > 0 && maxMarks > 0
+        ? Math.round((sumMarks / (gradedCount * maxMarks)) * 1000) / 10
+        : 0
+
+    return { gradedCount, averagePercentage, topScorer }
+  }, [activeGradingTest, classStudents, submissionsByStudentForActiveTest])
+
+  const liveBuilderTotalMarks = useMemo(
+    () => newTestQuestions.reduce((acc, q) => acc + Math.max(1, Number(q.marks) || 1), 0),
+    [newTestQuestions],
   )
 
-  const canManageActiveTestResubmit = useMemo(() => {
-    if (!activeGradingTest) return false
-    if (role === 'principal') return true
-    if (activeGradingTest.actorId === actorId) return true
-    if (
-      activeGradingTest.actorName &&
-      actorName &&
-      activeGradingTest.actorName.trim().toLowerCase() === actorName.trim().toLowerCase()
-    ) {
-      return true
-    }
-    if (resolvedUsthad && activeGradingTest.actorName) {
-      return doesUsthadMatchTeacherName(resolvedUsthad, activeGradingTest.actorName)
-    }
-    return false
-  }, [activeGradingTest, role, actorId, actorName, resolvedUsthad])
+  const liveBuilderEstimatedPages = useMemo(
+    () =>
+      estimateQuestionPaperPageCount(
+        newTestQuestions,
+        newTestDescription.trim().length > 0,
+      ),
+    [newTestQuestions, newTestDescription],
+  )
 
   // --- 2. Holiday & SSF Da'wa Verification State ---
   const classHolidayLogs = useMemo(
@@ -3517,6 +3327,47 @@ export function UsthadAcademicHub({
 
   // --- 4. Zadul Khair handled by shared voluntary ClassZadulKhairManager ---
 
+  function resetQuestionPaperBuilder() {
+    setEditingTestId(null)
+    setNewTestTitle('')
+    setNewTestSubject('')
+    setNewTestDuration('45 Minutes')
+    setNewTestDirection('auto')
+    setNewTestDescription('')
+    setNewTestQuestions([
+      {
+        id: `q1_${Date.now().toString().slice(-3)}`,
+        type: 'objective',
+        prompt: '',
+        marks: 2,
+      },
+      {
+        id: `q2_${Date.now().toString().slice(-3)}`,
+        type: 'objective',
+        prompt: '',
+        marks: 5,
+      },
+    ])
+  }
+
+  function openEditQuestionPaper(test: CampusAcademicRecord) {
+    setEditingTestId(test.id)
+    setNewTestTitle(test.title || '')
+    setNewTestSubject(test.subjectOrCategory || '')
+    setNewTestDuration(test.answers?.duration || '45 Minutes')
+    setNewTestDirection((test.answers?.paperDirection as PaperDirectionMode | undefined) || 'auto')
+    setNewTestDescription(test.description || '')
+    setNewTestQuestions(
+      test.questions && test.questions.length > 0
+        ? test.questions.map((q) => ({
+            ...q,
+            options: q.type === 'mcq' ? [...(q.options || ['', '', '', ''])] : undefined,
+          }))
+        : [{ id: 'q1', type: 'objective', prompt: '', marks: 5 }],
+    )
+    setShowCreateTestForm(true)
+  }
+
   function addQuestionRow(type: UnitTestQuestionType) {
     setNewTestQuestions((prev) => [
       ...prev,
@@ -3526,36 +3377,71 @@ export function UsthadAcademicHub({
         prompt: '',
         options: type === 'mcq' ? ['', '', '', ''] : undefined,
         correctOptionIndex: type === 'mcq' ? 0 : undefined,
-        expectedAnswer: type === 'objective' ? '' : undefined,
-        marks: type === 'mcq' ? 5 : 10,
+        marks: type === 'mcq' ? 1 : 5,
       },
     ])
+  }
+
+  function moveQuestionRow(index: number, delta: -1 | 1) {
+    setNewTestQuestions((prev) => {
+      const target = index + delta
+      if (target < 0 || target >= prev.length) return prev
+      const next = [...prev]
+      const [moved] = next.splice(index, 1)
+      next.splice(target, 0, moved)
+      return next
+    })
   }
 
   async function handlePublishNewUnitTest(e: React.FormEvent) {
     e.preventDefault()
     if (!newTestTitle.trim() || newTestQuestions.length === 0) return
 
-    const validQuestions = newTestQuestions.filter((q) => q.prompt.trim().length > 0)
+    const validQuestions: UnitTestQuestion[] = newTestQuestions
+      .filter((q) => q.prompt.trim().length > 0)
+      .map((q) => ({
+        ...q,
+        prompt: q.prompt.trim(),
+        marks: Math.max(1, Math.min(100, Math.round(Number(q.marks) || 1))),
+        options:
+          q.type === 'mcq'
+            ? (q.options || ['', '', '', '']).map((o) => o.trim())
+            : undefined,
+        answerLines:
+          q.type === 'objective' && typeof q.answerLines === 'number'
+            ? Math.max(1, Math.min(24, Math.round(q.answerLines)))
+            : undefined,
+      }))
+
     if (validQuestions.length === 0) return
 
-    const totalMarks = validQuestions.reduce((acc, q) => acc + (Number(q.marks) || 5), 0)
-    const testId = `test_${normClass.replace(/\s+/g, '_').toLowerCase()}_${Date.now()}`
+    const totalMarks = validQuestions.reduce((acc, q) => acc + q.marks, 0)
+    const existingTest = editingTestId
+      ? classTests.find((t) => t.id === editingTestId) || null
+      : null
+    const testId =
+      existingTest?.id || `test_${normClass.replace(/\s+/g, '_').toLowerCase()}_${Date.now()}`
 
     const record: CampusAcademicRecord = {
       id: testId,
       campusId: 'ics-academy',
       recordKind: 'unit_test',
       className: normClass,
-      month: selectedMonth,
+      month: existingTest?.month || selectedMonth,
       title: newTestTitle.trim(),
       subjectOrCategory: newTestSubject.trim() || 'Monthly Kitab Evaluation',
-      description: newTestDescription.trim() || 'Answer all MCQ and Objective questions.',
+      description: newTestDescription.trim(),
       status: 'active',
       actorId,
       actorName,
-      dateString: formatTodayDateDisplay(),
+      dateString: existingTest?.dateString || formatTodayDateDisplay(),
       totalMarks,
+      acknowledged: existingTest?.acknowledged ?? false,
+      answers: {
+        ...(existingTest?.answers || {}),
+        duration: newTestDuration.trim() || '45 Minutes',
+        paperDirection: newTestDirection,
+      },
       questions: validQuestions,
       isDeleted: false,
       updatedAtMs: Date.now(),
@@ -3563,101 +3449,193 @@ export function UsthadAcademicHub({
 
     await upsertCampusAcademicRecord(record)
 
-    publishCampusNotification({
-      type: 'notice',
-      title: `New Monthly/Unit Test: ${record.title}`,
-      message: `${actorName} published "${record.title}" (${totalMarks} marks) for Class ${normClass}.`,
-      targetClass: normClass,
-      actorId,
-      actorName,
-      href: '#academic-hub',
-    })
-
     setShowCreateTestForm(false)
+    setEditingTestId(null)
     setSelectedTestIdForGrading(testId)
-    setNewTestTitle('')
-    setNewTestSubject('')
-    setNewTestDescription('')
-    setToastMessage(`Published "${record.title}" for Class ${normClass}.`)
+    resetQuestionPaperBuilder()
+    setToastMessage(
+      existingTest
+        ? `Updated question paper "${record.title}" (${totalMarks} marks). Ready to download Vector A4 PDF.`
+        : `Saved question paper "${record.title}" (${totalMarks} marks). Download or print the Vector A4 PDF below.`,
+    )
   }
 
-  async function handleSaveStudentGrade(sub: CampusAcademicRecord) {
-    if (!activeGradingTest) return
-    const questions = activeGradingTest.questions || []
-    const draftMap = gradingMarksDraft[sub.id] || sub.questionMarks || {}
-    const updatedQuestionMarks: Record<string, number> = {}
-    let totalObtained = 0
-
-    for (const q of questions) {
-      const val = Number(draftMap[q.id] ?? sub.questionMarks?.[q.id] ?? 0)
-      const clamped = Math.max(0, Math.min(q.marks, Number.isFinite(val) ? val : 0))
-      updatedQuestionMarks[q.id] = clamped
-      totalObtained += clamped
+  async function handleExportQuestionPaper(
+    test: CampusAcademicRecord,
+    mode: 'download' | 'print',
+  ) {
+    if (!test.questions || test.questions.length === 0) {
+      setToastMessage('Add at least one question before exporting the A4 PDF.')
+      return
     }
+    setExportingPaperMode(mode)
+    try {
+      await exportUnitTestQuestionPaperPdf({ test, mode })
+      setToastMessage(
+        mode === 'print'
+          ? `Opened Vector A4 print dialog for "${test.title}".`
+          : `Downloaded Vector A4 Question Paper PDF for "${test.title}".`,
+      )
+    } catch {
+      setToastMessage('Could not generate the Vector A4 PDF. Please try again.')
+    } finally {
+      setExportingPaperMode(null)
+    }
+  }
 
-    const remarks = (gradingRemarksDraft[sub.id] ?? sub.remarks ?? '').trim()
-
-    const updatedSub: CampusAcademicRecord = {
-      ...sub,
-      status: 'graded',
-      obtainedMarks: totalObtained,
-      totalMarks: activeGradingTest.totalMarks || 20,
-      questionMarks: updatedQuestionMarks,
-      remarks: remarks || 'Evaluated by Class Usthad.',
-      acknowledged: false,
-      actorId,
+  async function handleTogglePaperReleaseToStudents(test: CampusAcademicRecord) {
+    const nextReleased = !Boolean(test.acknowledged)
+    await upsertCampusAcademicRecord({
+      ...test,
+      acknowledged: nextReleased,
       updatedAtMs: Date.now(),
+    })
+
+    if (nextReleased) {
+      publishCampusNotification({
+        type: 'notice',
+        title: `Question Paper PDF Available: ${test.title}`,
+        message: `${actorName} shared the completed "${test.title}" question paper PDF for Class ${normClass}.`,
+        targetClass: normClass,
+        actorId,
+        actorName,
+        href: '#academic-hub',
+      })
     }
 
-    await upsertCampusAcademicRecord(updatedSub)
+    setToastMessage(
+      nextReleased
+        ? `Released "${test.title}" question paper PDF to Class ${normClass} students.`
+        : `Hidden "${test.title}" question paper PDF from students (confidential before exam).`,
+    )
+  }
 
-    if (sub.studentId) {
+  async function handleDeleteUnitTest(test: CampusAcademicRecord) {
+    await upsertCampusAcademicRecord({
+      ...test,
+      isDeleted: true,
+      status: 'deleted',
+      updatedAtMs: Date.now(),
+    })
+    setToastMessage(`Deleted "${test.title}" from Class ${normClass}.`)
+  }
+
+  async function handleSaveDirectStudentMark(
+    stu: Student,
+    options?: { silentToast?: boolean },
+  ): Promise<boolean> {
+    if (!activeGradingTest) return false
+    const maxMarks = activeGradingTest.totalMarks || 20
+    const existingSub = submissionsByStudentForActiveTest.get(stu.id)
+    const draft = directMarksDraft[stu.id]
+
+    const isAbsent = draft ? draft.absent : existingSub?.answers?.attendanceStatus === 'absent'
+    const rawMarksStr =
+      draft !== undefined
+        ? draft.marksStr
+        : existingSub?.status === 'graded'
+          ? String(existingSub.obtainedMarks ?? '')
+          : ''
+
+    if (!isAbsent && rawMarksStr.trim() === '') {
+      if (!options?.silentToast) {
+        setToastMessage(`Enter marks (0–${maxMarks}) or mark Absent for ${stu.name}.`)
+      }
+      return false
+    }
+
+    const parsed = isAbsent ? 0 : Number(rawMarksStr)
+    const clampedMarks = Number.isFinite(parsed)
+      ? Math.max(0, Math.min(maxMarks, Math.round(parsed)))
+      : 0
+    const remarksText = (draft?.remarks ?? existingSub?.remarks ?? '').trim()
+
+    setSavingStudentMarkId(stu.id)
+    try {
+      const record: CampusAcademicRecord = {
+        id: existingSub?.id || `sub_${activeGradingTest.id}_${stu.id}`,
+        campusId: 'ics-academy',
+        recordKind: 'test_submission',
+        className: normClass,
+        studentId: stu.id,
+        studentName: stu.name,
+        admissionNo: stu.admissionNo,
+        month: activeGradingTest.month || selectedMonth,
+        title: activeGradingTest.title || 'Monthly Unit Test',
+        subjectOrCategory: activeGradingTest.id,
+        description: activeGradingTest.subjectOrCategory || 'Monthly Evaluation',
+        remarks: remarksText || (isAbsent ? 'Absent for test.' : ''),
+        status: 'graded',
+        actorId,
+        actorName,
+        dateString: formatTodayDateDisplay(),
+        totalMarks: maxMarks,
+        obtainedMarks: clampedMarks,
+        answers: {
+          ...(existingSub?.answers || {}),
+          attendanceStatus: isAbsent ? 'absent' : 'present',
+        },
+        acknowledged: false,
+        isDeleted: false,
+        updatedAtMs: Date.now(),
+      }
+
+      await upsertCampusAcademicRecord(record)
+
       publishCampusNotification({
         type: 'notice',
         title: `Test Marks Published: ${activeGradingTest.title}`,
-        message: `You scored ${totalObtained}/${activeGradingTest.totalMarks || 20} in ${activeGradingTest.title}.`,
+        message: isAbsent
+          ? `You were marked Absent for "${activeGradingTest.title}".`
+          : `You scored ${clampedMarks}/${maxMarks} in "${activeGradingTest.title}".`,
         targetClass: normClass,
-        targetStudentId: sub.studentId,
+        targetStudentId: stu.id,
         actorId,
         actorName,
         href: '#academic-hub',
       })
-    }
 
-    setToastMessage(
-      `Saved marks (${totalObtained}/${activeGradingTest.totalMarks || 20}) for ${sub.studentName}. Star of the Month updated!`,
-    )
+      setDirectMarksDraft((prev) => {
+        const next = { ...prev }
+        delete next[stu.id]
+        return next
+      })
+
+      if (!options?.silentToast) {
+        setToastMessage(
+          isAbsent
+            ? `Marked ${stu.name} as Absent. Star of the Month updated.`
+            : `Saved ${clampedMarks}/${maxMarks} for ${stu.name}. Star of the Month updated!`,
+        )
+      }
+      return true
+    } finally {
+      setSavingStudentMarkId(null)
+    }
   }
 
-  async function handleToggleStudentResubmitApproval(sub: CampusAcademicRecord) {
-    if (!activeGradingTest || !canManageActiveTestResubmit) return
-    const nextAllowed = !Boolean(sub.acknowledged)
+  async function handleSaveAllUnsavedMarks() {
+    if (!activeGradingTest) return
+    const dirtyStudentIds = Object.keys(directMarksDraft)
+    if (dirtyStudentIds.length === 0) return
 
-    await upsertCampusAcademicRecord({
-      ...sub,
-      acknowledged: nextAllowed,
-      actorId,
-      updatedAtMs: Date.now(),
-    })
-
-    if (nextAllowed && sub.studentId) {
-      publishCampusNotification({
-        type: 'notice',
-        title: `Re-submission Approved: ${activeGradingTest.title}`,
-        message: `${actorName} allowed you to edit and re-submit your answers for "${activeGradingTest.title}".`,
-        targetClass: normClass,
-        targetStudentId: sub.studentId,
-        actorId,
-        actorName,
-        href: '#academic-hub',
-      })
+    setIsBulkSavingMarks(true)
+    let savedCount = 0
+    try {
+      for (const stuId of dirtyStudentIds) {
+        const stu = classStudents.find((s) => s.id === stuId)
+        if (!stu) continue
+        const ok = await handleSaveDirectStudentMark(stu, { silentToast: true })
+        if (ok) savedCount += 1
+      }
+      if (savedCount > 0) {
+        setToastMessage(
+          `Saved marks for ${savedCount} student${savedCount === 1 ? '' : 's'} to Firebase. Star of the Month updated!`,
+        )
+      }
+    } finally {
+      setIsBulkSavingMarks(false)
     }
-
-    setToastMessage(
-      nextAllowed
-        ? `Allowed ${sub.studentName} to re-submit "${activeGradingTest.title}".`
-        : `Locked re-submission for ${sub.studentName} on "${activeGradingTest.title}".`,
-    )
   }
 
   async function handleVerifyHolidayLog(log: CampusAcademicRecord) {
@@ -4262,47 +4240,80 @@ export function UsthadAcademicHub({
           </div>
         )}
 
-        {/* USTHAD TAB 1: MONTHLY / UNIT TEST CREATION & STUDENT SUBMISSION GRADING */}
+        {/* USTHAD TAB 1: VECTOR A4 QUESTION PAPER BUILDER & DIRECT CLASS MARK SHEET */}
         {activeTab === 'tests' && (
           <div className="mt-5 space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h4 className="font-display text-base font-bold text-foreground">
-                  Class {normClass} Monthly / Unit Tests (MCQ & Objective)
+                  Class {normClass} Unit Tests — Question Papers &amp; Marks
                 </h4>
                 <p className="text-xs text-muted-foreground">
-                  Type Multiple-Choice and Objective questions for students, evaluate their submitted answers, and assign marks.
+                  Type questions in Arabic, Malayalam, or English to generate Vector A4 PDF papers with mark-scaled answer lines, and enter class marks to update Star of the Month.
                 </p>
               </div>
               <Button
                 type="button"
                 size="sm"
-                onClick={() => setShowCreateTestForm((v) => !v)}
-                className="rounded-full bg-[#0095F6] text-xs font-semibold text-white hover:bg-[#0077CC]"
+                onClick={() => {
+                  if (showCreateTestForm) {
+                    setShowCreateTestForm(false)
+                    setEditingTestId(null)
+                  } else {
+                    resetQuestionPaperBuilder()
+                    setShowCreateTestForm(true)
+                  }
+                }}
+                className="min-h-[40px] shrink-0 whitespace-nowrap rounded-full bg-[#0095F6] px-4 text-xs font-semibold text-white hover:bg-[#0077CC]"
               >
                 <Plus className="mr-1.5 size-4" aria-hidden="true" />
-                {showCreateTestForm ? 'Hide Test Builder' : 'Create New Monthly / Unit Test'}
+                {showCreateTestForm ? 'Close Paper Builder' : 'Create Question Paper'}
               </Button>
             </div>
 
             {showCreateTestForm && (
               <form
                 onSubmit={handlePublishNewUnitTest}
-                className="space-y-4 rounded-2xl bg-muted/45 p-4 sm:p-6"
+                className="space-y-5 rounded-2xl bg-muted/45 p-4 sm:p-6"
               >
-                <h5 className="font-display text-base font-bold text-foreground">
-                  Create New Monthly / Unit Test for Class {normClass}
-                </h5>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/40 pb-3">
+                  <div>
+                    <h5 className="font-display text-base font-bold text-foreground">
+                      {editingTestId
+                        ? `Edit Question Paper · Class ${normClass}`
+                        : `New Vector A4 Question Paper · Class ${normClass}`}
+                    </h5>
+                    <p className="text-xs text-muted-foreground tabular-nums">
+                      {newTestQuestions.length} Question{newTestQuestions.length === 1 ? '' : 's'} ·{' '}
+                      {liveBuilderTotalMarks} Total Marks · Est. ~{liveBuilderEstimatedPages} A4 Page
+                      {liveBuilderEstimatedPages === 1 ? '' : 's'}
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setShowCreateTestForm(false)
+                      setEditingTestId(null)
+                    }}
+                    className="h-8 rounded-full px-3 text-xs text-muted-foreground"
+                  >
+                    <X className="mr-1 size-3.5" aria-hidden="true" />
+                    Cancel
+                  </Button>
+                </div>
 
-                <div className="grid gap-4 sm:grid-cols-3">
-                  <div className="space-y-1.5">
-                    <Label className="text-xs">Test Title</Label>
+                {/* Paper Metadata */}
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="space-y-1.5 sm:col-span-2">
+                    <Label className="text-xs">Exam / Unit Test Title</Label>
                     <Input
                       dir={getMultilingualTextProps(newTestTitle).dir}
                       lang={getMultilingualTextProps(newTestTitle).lang}
                       value={newTestTitle}
                       onChange={(e) => setNewTestTitle(e.target.value)}
-                      placeholder="e.g., الاختبار الشهري / November Monthly Test"
+                      placeholder="e.g., الاختبار الشهري / Unit Test — I"
                       required
                       className={cn(
                         getMultilingualTextProps(newTestTitle).fontClass,
@@ -4311,7 +4322,7 @@ export function UsthadAcademicHub({
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <Label className="text-xs">Subject / Kitab Name</Label>
+                    <Label className="text-xs">Subject / Kitab</Label>
                     <Input
                       dir={getMultilingualTextProps(newTestSubject, newTestTitle).dir}
                       lang={getMultilingualTextProps(newTestSubject, newTestTitle).lang}
@@ -4326,13 +4337,37 @@ export function UsthadAcademicHub({
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <Label className="text-xs">Instructions</Label>
+                    <Label className="text-xs">Time Allowed</Label>
+                    <Input
+                      value={newTestDuration}
+                      onChange={(e) => setNewTestDuration(e.target.value)}
+                      placeholder="e.g., 45 Minutes"
+                      className="text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-3">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">PDF Language &amp; Alignment</Label>
+                    <ThemeSelect
+                      value={newTestDirection}
+                      onChange={(e) => setNewTestDirection(e.target.value as PaperDirectionMode)}
+                      aria-label="Select question paper language direction"
+                    >
+                      <option value="auto">Auto (Mixed Arabic / ML / EN)</option>
+                      <option value="rtl">Arabic (RTL Right-to-Left)</option>
+                      <option value="ltr">English / Malayalam (LTR)</option>
+                    </ThemeSelect>
+                  </div>
+                  <div className="space-y-1.5 sm:col-span-2">
+                    <Label className="text-xs">General Instructions (Optional)</Label>
                     <Input
                       dir={getMultilingualTextProps(newTestDescription, newTestTitle).dir}
                       lang={getMultilingualTextProps(newTestDescription, newTestTitle).lang}
                       value={newTestDescription}
                       onChange={(e) => setNewTestDescription(e.target.value)}
-                      placeholder="Short instructions for students..."
+                      placeholder="e.g., Answer all questions neatly in the space provided below each question."
                       className={cn(
                         getMultilingualTextProps(newTestDescription, newTestTitle).fontClass,
                         getMultilingualTextProps(newTestDescription, newTestTitle).alignClass,
@@ -4341,41 +4376,73 @@ export function UsthadAcademicHub({
                   </div>
                 </div>
 
-                <div className="space-y-4">
+                {/* Question Rows */}
+                <div className="space-y-3.5">
                   {newTestQuestions.map((q, idx) => {
                     const qPromptLang = getMultilingualTextProps(q.prompt, newTestTitle)
-                    const qExpectedLang = getMultilingualTextProps(
-                      q.expectedAnswer,
-                      q.prompt || newTestTitle,
-                    )
+                    const recommendedLines = getRecommendedAnswerLinesForMarks(q.marks)
+                    const effectiveLines = resolveQuestionAnswerLines(q)
+                    const isCustomLines =
+                      q.type === 'objective' &&
+                      typeof q.answerLines === 'number' &&
+                      q.answerLines !== recommendedLines
+
                     return (
                       <div
                         key={q.id}
                         className="space-y-3 rounded-2xl bg-card p-4"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-mono text-xs font-bold text-[#0077CC] dark:text-[#0095F6]">
-                            Question #{idx + 1} (
-                            {q.type === 'mcq' ? 'Multiple Choice' : 'Objective / Typed'})
-                          </span>
-                          <div className="flex items-center gap-2">
-                            <Label className="text-xs">Marks:</Label>
+                          <div className="flex items-center gap-2 text-xs">
+                            <span className="font-mono font-bold text-[#0077CC] tabular-nums dark:text-[#0095F6]">
+                              Q{idx + 1}
+                            </span>
+                            <span aria-hidden="true" className="text-muted-foreground">·</span>
+                            <span className="font-medium text-muted-foreground">
+                              {q.type === 'mcq' ? 'Multiple Choice (MCQ)' : 'Written (Answer Lines)'}
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              disabled={idx === 0}
+                              onClick={() => moveQuestionRow(idx, -1)}
+                              className="size-8 p-0 text-muted-foreground"
+                              aria-label={`Move question ${idx + 1} up`}
+                            >
+                              <ArrowUp className="size-3.5" aria-hidden="true" />
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              disabled={idx === newTestQuestions.length - 1}
+                              onClick={() => moveQuestionRow(idx, 1)}
+                              className="size-8 p-0 text-muted-foreground"
+                              aria-label={`Move question ${idx + 1} down`}
+                            >
+                              <ArrowDown className="size-3.5" aria-hidden="true" />
+                            </Button>
+                            <Label className="ml-1 text-xs text-muted-foreground">Marks:</Label>
                             <Input
                               type="number"
                               min={1}
                               max={100}
                               value={q.marks}
                               onChange={(e) => {
-                                const val = Number(e.target.value) || 5
+                                const val = Math.max(1, Math.min(100, Number(e.target.value) || 1))
                                 setNewTestQuestions((prev) =>
                                   prev.map((item, i) => (i === idx ? { ...item, marks: val } : item)),
                                 )
                               }}
-                              className="h-8 w-20 text-xs tabular-nums"
+                              className="h-8 w-16 font-mono text-xs font-bold tabular-nums"
                             />
                             {newTestQuestions.length > 1 && (
                               <DeleteActionMenu
-                                ariaLabel={`Options for Question #${idx + 1}`}
+                                ariaLabel={`Options for Question ${idx + 1}`}
                                 onConfirmDelete={() =>
                                   setNewTestQuestions((prev) => prev.filter((_, i) => i !== idx))
                                 }
@@ -4384,7 +4451,8 @@ export function UsthadAcademicHub({
                           </div>
                         </div>
 
-                        <Input
+                        <textarea
+                          rows={2}
                           dir={qPromptLang.dir}
                           lang={qPromptLang.lang}
                           value={q.prompt}
@@ -4394,354 +4462,622 @@ export function UsthadAcademicHub({
                               prev.map((item, i) => (i === idx ? { ...item, prompt: val } : item)),
                             )
                           }}
-                          placeholder="اكتب السؤال هنا / Type the question text here..."
+                          placeholder="اكتب السؤال هنا / ചോദ്യം ഇവിടെ ടൈപ്പ് ചെയ്യുക / Type the question here..."
                           required
-                          className={cn(qPromptLang.fontClass, qPromptLang.alignClass)}
+                          className={cn(
+                            'w-full rounded-xl border border-border/60 bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-[#0095F6]',
+                            qPromptLang.fontClass,
+                            qPromptLang.alignClass,
+                          )}
                         />
 
                         {q.type === 'mcq' && Array.isArray(q.options) ? (
-                          <div
-                            dir={qPromptLang.dir}
-                            className="grid gap-2.5 sm:grid-cols-2"
-                          >
-                            {q.options.map((opt, optIdx) => {
-                              const optLang = getMultilingualTextProps(
-                                opt,
-                                q.prompt || newTestTitle,
-                              )
-                              return (
-                                <div
-                                  key={optIdx}
-                                  dir={optLang.dir}
-                                  className="flex items-center gap-2"
+                          <div className="space-y-2">
+                            <p className="text-[11px] text-muted-foreground">
+                              Options printed with tick bubbles on A4 PDF (selected radio is teacher key only, never shown to students).
+                            </p>
+                            <div
+                              dir={qPromptLang.dir}
+                              className="grid gap-2.5 sm:grid-cols-2"
+                            >
+                              {q.options.map((opt, optIdx) => {
+                                const optLang = getMultilingualTextProps(
+                                  opt,
+                                  q.prompt || newTestTitle,
+                                )
+                                return (
+                                  <div
+                                    key={optIdx}
+                                    dir={optLang.dir}
+                                    className="flex items-center gap-2"
+                                  >
+                                    <input
+                                      type="radio"
+                                      name={`correct_${q.id}`}
+                                      checked={(q.correctOptionIndex ?? 0) === optIdx}
+                                      onChange={() =>
+                                        setNewTestQuestions((prev) =>
+                                          prev.map((item, i) =>
+                                            i === idx
+                                              ? { ...item, correctOptionIndex: optIdx }
+                                              : item,
+                                          ),
+                                        )
+                                      }
+                                      title="Reference answer key (Usthad only)"
+                                    />
+                                    <Input
+                                      dir={optLang.dir}
+                                      lang={optLang.lang}
+                                      value={opt}
+                                      onChange={(e) => {
+                                        const val = e.target.value
+                                        setNewTestQuestions((prev) =>
+                                          prev.map((item, i) => {
+                                            if (i !== idx) return item
+                                            const nextOpts = [...(item.options || ['', '', '', ''])]
+                                            nextOpts[optIdx] = val
+                                            return { ...item, options: nextOpts }
+                                          }),
+                                        )
+                                      }}
+                                      placeholder={`Option ${String.fromCharCode(65 + optIdx)}`}
+                                      required
+                                      className={cn(
+                                        'h-9 text-xs',
+                                        optLang.fontClass,
+                                        optLang.alignClass,
+                                      )}
+                                    />
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="space-y-2 rounded-xl bg-muted/45 px-3 py-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <span className="text-muted-foreground tabular-nums">
+                                Answer Space on A4 Paper:{' '}
+                                <strong className="font-mono text-foreground">
+                                  {effectiveLines} {effectiveLines === 1 ? 'line' : 'lines'}
+                                </strong>{' '}
+                                {!isCustomLines && (
+                                  <span className="text-[11px] text-muted-foreground">
+                                    (Auto for {q.marks}M)
+                                  </span>
+                                )}
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() =>
+                                    setNewTestQuestions((prev) =>
+                                      prev.map((item, i) =>
+                                        i === idx
+                                          ? {
+                                              ...item,
+                                              answerLines: Math.max(1, effectiveLines - 1),
+                                            }
+                                          : item,
+                                      ),
+                                    )
+                                  }
+                                  className="size-7 rounded-lg p-0"
+                                  aria-label="Decrease answer lines"
                                 >
-                                  <input
-                                    type="radio"
-                                    name={`correct_${q.id}`}
-                                    checked={(q.correctOptionIndex ?? 0) === optIdx}
-                                    onChange={() =>
+                                  <Minus className="size-3" aria-hidden="true" />
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() =>
+                                    setNewTestQuestions((prev) =>
+                                      prev.map((item, i) =>
+                                        i === idx
+                                          ? {
+                                              ...item,
+                                              answerLines: Math.min(24, effectiveLines + 1),
+                                            }
+                                          : item,
+                                      ),
+                                    )
+                                  }
+                                  className="size-7 rounded-lg p-0"
+                                  aria-label="Increase answer lines"
+                                >
+                                  <Plus className="size-3" aria-hidden="true" />
+                                </Button>
+                                {isCustomLines && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
                                       setNewTestQuestions((prev) =>
                                         prev.map((item, i) =>
-                                          i === idx ? { ...item, correctOptionIndex: optIdx } : item,
+                                          i === idx ? { ...item, answerLines: undefined } : item,
                                         ),
                                       )
                                     }
-                                    title="Mark as correct option"
-                                  />
-                                  <Input
-                                    dir={optLang.dir}
-                                    lang={optLang.lang}
-                                    value={opt}
-                                    onChange={(e) => {
-                                      const val = e.target.value
-                                      setNewTestQuestions((prev) =>
-                                        prev.map((item, i) => {
-                                          if (i !== idx) return item
-                                          const nextOpts = [...(item.options || ['', '', '', ''])]
-                                          nextOpts[optIdx] = val
-                                          return { ...item, options: nextOpts }
-                                        }),
-                                      )
-                                    }}
-                                    placeholder={`Option ${String.fromCharCode(65 + optIdx)}`}
-                                    required
-                                    className={cn(
-                                      'h-9 text-xs',
-                                      optLang.fontClass,
-                                      optLang.alignClass,
-                                    )}
-                                  />
-                                </div>
-                              )
-                            })}
+                                    className="ml-1 text-[11px] font-semibold text-[#0077CC] hover:underline dark:text-[#0095F6]"
+                                  >
+                                    Auto ({recommendedLines})
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            {/* Compact visual hairline preview of ruled answer lines */}
+                            <div className="space-y-2 pt-1" aria-hidden="true">
+                              {Array.from({ length: Math.min(4, effectiveLines) }).map((_, lIdx) => (
+                                <div
+                                  key={lIdx}
+                                  className="h-px w-full bg-border/80"
+                                />
+                              ))}
+                              {effectiveLines > 4 && (
+                                <p className="text-[10px] text-muted-foreground tabular-nums">
+                                  + {effectiveLines - 4} more ruled lines on printed A4 sheet
+                                </p>
+                              )}
+                            </div>
                           </div>
-                        ) : (
-                          <Input
-                            dir={qExpectedLang.dir}
-                            lang={qExpectedLang.lang}
-                            value={q.expectedAnswer || ''}
-                            onChange={(e) => {
-                              const val = e.target.value
-                              setNewTestQuestions((prev) =>
-                                prev.map((item, i) =>
-                                  i === idx ? { ...item, expectedAnswer: val } : item,
-                                ),
-                              )
-                            }}
-                            placeholder="Optional model answer / key for reference during grading..."
-                            className={cn(
-                              'text-xs',
-                              qExpectedLang.fontClass,
-                              qExpectedLang.alignClass,
-                            )}
-                          />
                         )}
                       </div>
                     )
                   })}
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <Button
                       type="button"
                       size="sm"
                       variant="outline"
-                      onClick={() => addQuestionRow('mcq')}
-                      className="rounded-full text-xs"
+                      onClick={() => addQuestionRow('objective')}
+                      className="min-h-[38px] whitespace-nowrap rounded-full text-xs"
                     >
                       <Plus className="mr-1.5 size-3.5" aria-hidden="true" />
-                      Add Multiple-Choice (MCQ)
+                      Add Written Question
                     </Button>
                     <Button
                       type="button"
                       size="sm"
                       variant="outline"
-                      onClick={() => addQuestionRow('objective')}
-                      className="rounded-full text-xs"
+                      onClick={() => addQuestionRow('mcq')}
+                      className="min-h-[38px] whitespace-nowrap rounded-full text-xs"
                     >
                       <Plus className="mr-1.5 size-3.5" aria-hidden="true" />
-                      Add Objective (Typed Answer)
+                      Add Optional MCQ
                     </Button>
                   </div>
 
                   <Button
                     type="submit"
-                    className="rounded-full bg-[#0095F6] font-semibold text-white hover:bg-[#0077CC]"
+                    className="min-h-[40px] whitespace-nowrap rounded-full bg-[#0095F6] px-5 font-semibold text-white hover:bg-[#0077CC]"
                   >
-                    Publish Test to Class {normClass}
+                    <FileText className="mr-1.5 size-4" aria-hidden="true" />
+                    {editingTestId ? 'Update Question Paper' : 'Save Question Paper'}
                   </Button>
                 </div>
               </form>
             )}
 
-            {/* Grading Section */}
-            {activeGradingTest && (
-              <div className="space-y-4 rounded-2xl bg-muted/40 p-4 sm:p-5">
+            {/* Selected Unit Test Workspace: Vector A4 PDF Actions + Direct Class Mark Sheet */}
+            {classTests.length === 0 && !showCreateTestForm ? (
+              <div className="rounded-2xl bg-muted/40 p-6 text-center text-sm text-muted-foreground">
+                No Unit Tests created for Class {normClass} yet. Click{' '}
+                <strong className="text-foreground">Create Question Paper</strong> above to type questions and export a Vector A4 PDF.
+              </div>
+            ) : activeGradingTest ? (
+              <div className="space-y-5 rounded-2xl bg-muted/40 p-4 sm:p-5">
+                {/* Test Selector & Metadata */}
                 <div className="flex flex-col justify-between gap-3 border-b border-border/40 pb-4 sm:flex-row sm:items-center">
                   <div className="min-w-0 flex-1">
-                    <p className="text-xs font-semibold text-muted-foreground uppercase">
-                      Evaluate Student Submissions
+                    <p className="text-xs font-medium text-muted-foreground tabular-nums">
+                      {activeGradingTest.subjectOrCategory} · {activeGradingTest.dateString} ·{' '}
+                      {activeGradingTest.answers?.duration || '45 Minutes'} ·{' '}
+                      {activeGradingTest.questions?.length || 0} Questions ·{' '}
+                      {activeGradingTest.totalMarks || 20} Marks
                     </p>
                     <h5
                       dir={getMultilingualTextProps(activeGradingTest.title).dir}
                       className={cn(
-                        'text-lg font-bold text-foreground',
+                        'mt-0.5 text-lg font-bold text-foreground',
                         getMultilingualTextProps(activeGradingTest.title).isRtl
                           ? getMultilingualTextProps(activeGradingTest.title).fontClass
                           : 'font-display',
                       )}
                     >
-                      {activeGradingTest.title} · {activeGradingTest.subjectOrCategory} (
-                      {activeGradingTest.totalMarks} Marks)
+                      {activeGradingTest.title}
                     </h5>
                   </div>
-                  <div className="w-full sm:w-72">
-                    <ThemeSelect
-                      value={activeGradingTest.id}
-                      onChange={(e) => setSelectedTestIdForGrading(e.target.value)}
-                      aria-label="Select test to grade"
-                    >
-                      {classTests.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.title} ({t.totalMarks}M)
-                        </option>
-                      ))}
-                    </ThemeSelect>
+                  <div className="flex w-full items-center gap-2 sm:w-80">
+                    <div className="min-w-0 flex-1">
+                      <ThemeSelect
+                        value={activeGradingTest.id}
+                        onChange={(e) => setSelectedTestIdForGrading(e.target.value)}
+                        aria-label="Select unit test"
+                      >
+                        {classTests.map((t) => {
+                          const gradedInTest = records.filter(
+                            (r) =>
+                              r.recordKind === 'test_submission' &&
+                              !r.isDeleted &&
+                              r.status === 'graded' &&
+                              r.subjectOrCategory === t.id,
+                          ).length
+                          return (
+                            <option key={t.id} value={t.id}>
+                              {t.title} ({t.totalMarks || 20}M · {gradedInTest}/{classStudents.length})
+                            </option>
+                          )
+                        })}
+                      </ThemeSelect>
+                    </div>
+                    <DeleteActionMenu
+                      ariaLabel={`Delete ${activeGradingTest.title}`}
+                      onConfirmDelete={() => void handleDeleteUnitTest(activeGradingTest)}
+                    />
                   </div>
                 </div>
 
-                {submissionsForActiveTest.length === 0 ? (
-                  <p className="py-4 text-center text-xs text-muted-foreground">
-                    No student submissions received for this test yet.
-                  </p>
-                ) : (
-                  <div className="space-y-4">
-                    {submissionsForActiveTest.map((sub) => {
-                      const questions = activeGradingTest.questions || []
-                      const draftQMarks = gradingMarksDraft[sub.id] || sub.questionMarks || {}
-                      const liveSum = questions.reduce(
-                        (acc, q) => acc + Number(draftQMarks[q.id] ?? 0),
-                        0,
-                      )
-                      const remarksVal = gradingRemarksDraft[sub.id] ?? sub.remarks ?? ''
-                      const remarksLang = getMultilingualTextProps(
-                        remarksVal,
-                        activeGradingTest.title,
-                      )
+                {/* Vector A4 PDF Export & Paper Controls */}
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={exportingPaperMode !== null}
+                      onClick={() => void handleExportQuestionPaper(activeGradingTest, 'download')}
+                      className="min-h-[40px] whitespace-nowrap rounded-full bg-[#0095F6] px-4 text-xs font-semibold text-white hover:bg-[#0077CC]"
+                    >
+                      <Download className="mr-1.5 size-3.5" aria-hidden="true" />
+                      {exportingPaperMode === 'download' ? 'Generating A4 PDF...' : 'Download A4 PDF'}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={exportingPaperMode !== null}
+                      onClick={() => void handleExportQuestionPaper(activeGradingTest, 'print')}
+                      className="min-h-[40px] whitespace-nowrap rounded-full px-3.5 text-xs font-semibold"
+                    >
+                      <Printer className="mr-1.5 size-3.5" aria-hidden="true" />
+                      {exportingPaperMode === 'print' ? 'Preparing...' : 'Print A4'}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => openEditQuestionPaper(activeGradingTest)}
+                      className="min-h-[40px] whitespace-nowrap rounded-full px-3.5 text-xs font-semibold"
+                    >
+                      <Pencil className="mr-1.5 size-3.5" aria-hidden="true" />
+                      Edit Paper
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setShowPaperPreview((v) => !v)}
+                      className="min-h-[40px] whitespace-nowrap rounded-full px-3.5 text-xs font-semibold"
+                    >
+                      <FileText className="mr-1.5 size-3.5" aria-hidden="true" />
+                      {showPaperPreview ? 'Hide Questions' : `Questions (${activeGradingTest.questions?.length || 0})`}
+                    </Button>
+                  </div>
 
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void handleTogglePaperReleaseToStudents(activeGradingTest)}
+                    className={cn(
+                      'min-h-[40px] whitespace-nowrap rounded-full px-3.5 text-xs font-semibold',
+                      activeGradingTest.acknowledged
+                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-400'
+                        : 'border-amber-500/40 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300',
+                    )}
+                  >
+                    {activeGradingTest.acknowledged ? (
+                      <>
+                        <Eye className="mr-1.5 size-3.5" aria-hidden="true" />
+                        Paper PDF Released to Students
+                      </>
+                    ) : (
+                      <>
+                        <EyeOff className="mr-1.5 size-3.5" aria-hidden="true" />
+                        Release Paper PDF to Students
+                      </>
+                    )}
+                  </Button>
+                </div>
+
+                {/* Collapsible Question Paper Preview */}
+                {showPaperPreview && (
+                  <div className="space-y-2.5 rounded-2xl bg-card p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/40 pb-2 text-xs text-muted-foreground">
+                      <span className="font-semibold text-foreground">
+                        Question Paper Outline (Vector A4 Layout)
+                      </span>
+                      <span className="tabular-nums">
+                        Est. ~
+                        {estimateQuestionPaperPageCount(
+                          activeGradingTest.questions || [],
+                          Boolean(activeGradingTest.description?.trim()),
+                        )}{' '}
+                        A4 Page(s)
+                      </span>
+                    </div>
+                    {(activeGradingTest.questions || []).map((q, qIdx) => {
+                      const qLang = getMultilingualTextProps(q.prompt, activeGradingTest.title)
+                      const lines = resolveQuestionAnswerLines(q)
                       return (
                         <div
-                          key={sub.id}
-                          className="rounded-2xl bg-card p-4"
+                          key={q.id}
+                          className="border-b border-border/30 py-2 last:border-b-0"
                         >
-                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/40 pb-3">
-                            <div>
-                              <h6 className="font-display text-sm font-bold text-foreground">
-                                {sub.studentName}{' '}
-                                <span className="font-mono text-xs font-normal text-muted-foreground">
-                                  ({sub.admissionNo})
-                                </span>
-                              </h6>
-                              <p className="text-[11px] text-muted-foreground tabular-nums">
-                                Submitted on {sub.dateString} · Status:{' '}
-                                <strong className="uppercase">{sub.status}</strong>
-                              </p>
-                            </div>
-                            <div className="text-right font-mono text-sm font-bold tabular-nums">
-                              Total:{' '}
-                              <span className="text-emerald-600 dark:text-emerald-400">{liveSum}</span>/
-                              {activeGradingTest.totalMarks || 20}
-                            </div>
-                          </div>
-
-                          <div className="mt-3 space-y-2.5">
-                            {questions.map((q, qIdx) => {
-                              const rawAns = sub.answers?.[q.id] ?? ''
-                              const formattedAns =
-                                q.type === 'mcq' && Array.isArray(q.options)
-                                  ? q.options[Number(rawAns)]
-                                    ? `${String.fromCharCode(65 + Number(rawAns))}. ${q.options[Number(rawAns)]}`
-                                    : 'No option selected'
-                                  : rawAns || 'No answer typed'
-                              const currentMark = Number(draftQMarks[q.id] ?? 0)
-                              const qLang = getMultilingualTextProps(
-                                q.prompt,
-                                activeGradingTest.title,
-                              )
-                              const ansLang = getMultilingualTextProps(formattedAns, q.prompt)
-
-                              return (
-                                <div
-                                  key={q.id}
-                                  className="flex flex-col justify-between gap-2 rounded-xl bg-muted/45 p-3 text-xs sm:flex-row sm:items-center"
-                                >
-                                  <div className="min-w-0 flex-1 space-y-1">
-                                    <p
-                                      dir={qLang.dir}
-                                      lang={qLang.lang}
-                                      className={cn(
-                                        'font-semibold text-foreground',
-                                        qLang.fontClass,
-                                        qLang.alignClass,
-                                      )}
-                                    >
-                                      <span dir="ltr" className="font-mono text-xs">
-                                        Q{qIdx + 1} ({q.type.toUpperCase()} · Max {q.marks}M):{' '}
-                                      </span>
-                                      {renderMultilingualInline(q.prompt, qLang.isRtl)}
-                                    </p>
-                                    <p
-                                      dir={ansLang.dir}
-                                      lang={ansLang.lang}
-                                      className={cn(
-                                        'text-muted-foreground',
-                                        ansLang.fontClass,
-                                        ansLang.alignClass,
-                                      )}
-                                    >
-                                      <strong dir="ltr" className="font-poppins text-foreground">
-                                        Student Answer:{' '}
-                                      </strong>
-                                      {renderMultilingualInline(formattedAns, ansLang.isRtl)}
-                                    </p>
-                                  </div>
-
-                                  <div className="flex shrink-0 items-center gap-2">
-                                    <Label className="text-[11px] text-muted-foreground">
-                                      Marks (/{q.marks}):
-                                    </Label>
-                                    <Input
-                                      type="number"
-                                      min={0}
-                                      max={q.marks}
-                                      value={currentMark}
-                                      onChange={(e) => {
-                                        const val = Number(e.target.value)
-                                        setGradingMarksDraft((prev) => ({
-                                          ...prev,
-                                          [sub.id]: {
-                                            ...(prev[sub.id] || sub.questionMarks || {}),
-                                            [q.id]: val,
-                                          },
-                                        }))
-                                      }}
-                                      className="h-8 w-20 text-xs font-bold tabular-nums"
-                                    />
-                                  </div>
-                                </div>
-                              )
-                            })}
-                          </div>
-
-                          <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
-                            <Input
-                              dir={remarksLang.dir}
-                              lang={remarksLang.lang}
-                              value={remarksVal}
-                              onChange={(e) =>
-                                setGradingRemarksDraft((prev) => ({
-                                  ...prev,
-                                  [sub.id]: e.target.value,
-                                }))
-                              }
-                              placeholder="Add Usthad evaluation remarks for this student..."
+                          <div
+                            className={cn(
+                              'flex items-start justify-between gap-3 text-xs',
+                              qLang.isRtl && 'flex-row-reverse',
+                            )}
+                          >
+                            <p
+                              dir={qLang.dir}
+                              lang={qLang.lang}
                               className={cn(
-                                'h-9 flex-1 text-xs',
-                                remarksLang.fontClass,
-                                remarksLang.alignClass,
+                                'min-w-0 flex-1 font-semibold text-foreground',
+                                qLang.fontClass,
+                                qLang.alignClass,
                               )}
-                            />
-                            <div className="flex flex-wrap items-center gap-2">
-                              {canManageActiveTestResubmit ? (
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="outline"
-                                  onClick={() => void handleToggleStudentResubmitApproval(sub)}
-                                  className={cn(
-                                    'rounded-full text-xs font-semibold',
-                                    sub.acknowledged
-                                      ? 'border-amber-500/40 bg-amber-500/12 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300'
-                                      : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300',
-                                  )}
-                                >
-                                  {sub.acknowledged ? (
-                                    <>
-                                      <Lock className="mr-1.5 size-3.5" aria-hidden="true" />
-                                      Lock Re-submit
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Unlock className="mr-1.5 size-3.5" aria-hidden="true" />
-                                      Allow Re-submit
-                                    </>
-                                  )}
-                                </Button>
-                              ) : null}
-                              <Button
-                                type="button"
-                                size="sm"
-                                onClick={() => handleSaveStudentGrade(sub)}
-                                className="rounded-full bg-[#0095F6] text-xs font-semibold text-white hover:bg-[#0077CC]"
-                              >
-                                <Check className="mr-1.5 size-3.5" aria-hidden="true" />
-                                Save &amp; Publish Marks
-                              </Button>
-                            </div>
-                          </div>
-                          {!canManageActiveTestResubmit && (
-                            <p className="mt-2 text-[11px] text-muted-foreground">
-                              Re-submission approval is restricted to {activeGradingTest.actorName || 'Subject Usthad'} or Principal.
+                            >
+                              <span dir="ltr" className="mr-1.5 font-mono text-[#0077CC] dark:text-[#0095F6]">
+                                Q{qIdx + 1}.
+                              </span>
+                              {renderMultilingualInline(q.prompt, qLang.isRtl)}
                             </p>
+                            <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
+                              {q.marks}M · {q.type === 'mcq' ? 'MCQ' : `${lines} lines`}
+                            </span>
+                          </div>
+                          {q.type === 'mcq' && Array.isArray(q.options) && (
+                            <div
+                              dir={qLang.dir}
+                              className="mt-1.5 grid gap-1 pl-4 text-[11px] text-muted-foreground sm:grid-cols-2"
+                            >
+                              {q.options.map((opt, optIdx) => (
+                                <span key={optIdx}>
+                                  {String.fromCharCode(65 + optIdx)}) {opt}
+                                </span>
+                              ))}
+                            </div>
                           )}
                         </div>
                       )
                     })}
                   </div>
                 )}
+
+                {/* Direct Class Mark Sheet — Feeds Star of the Month Live */}
+                <div className="space-y-3 border-t border-border/40 pt-4">
+                  <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                    <div>
+                      <h6 className="font-display text-sm font-bold text-foreground">
+                        Class {normClass} Mark Entry Sheet
+                      </h6>
+                      <p className="text-xs text-muted-foreground tabular-nums">
+                        {activeTestMarkSummary.gradedCount}/{classStudents.length} Graded · Class Avg:{' '}
+                        <strong className="text-foreground">
+                          {activeTestMarkSummary.averagePercentage}%
+                        </strong>
+                        {activeTestMarkSummary.topScorer && (
+                          <>
+                            {' '}· Highest:{' '}
+                            <strong className="text-emerald-600 dark:text-emerald-400">
+                              {activeTestMarkSummary.topScorer.name} ({activeTestMarkSummary.topScorer.marks}/{activeGradingTest.totalMarks || 20})
+                            </strong>
+                          </>
+                        )}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="relative w-full sm:w-52">
+                        <Search
+                          className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground"
+                          aria-hidden="true"
+                        />
+                        <Input
+                          value={markSheetSearch}
+                          onChange={(e) => setMarkSheetSearch(e.target.value)}
+                          placeholder="Search student..."
+                          className="h-9 rounded-full pl-8 text-xs"
+                        />
+                      </div>
+
+                      {Object.keys(directMarksDraft).length > 0 && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={isBulkSavingMarks}
+                          onClick={() => void handleSaveAllUnsavedMarks()}
+                          className="min-h-[38px] whitespace-nowrap rounded-full bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-700"
+                        >
+                          <Check className="mr-1.5 size-3.5" aria-hidden="true" />
+                          {isBulkSavingMarks
+                            ? 'Saving All...'
+                            : `Save All (${Object.keys(directMarksDraft).length})`}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="divide-y divide-border/40 rounded-2xl bg-card">
+                    {filteredClassStudentsForMarks.map((stu, stuIdx) => {
+                      const existingSub = submissionsByStudentForActiveTest.get(stu.id)
+                      const draft = directMarksDraft[stu.id]
+                      const isDirty = Boolean(draft)
+                      const maxMarks = activeGradingTest.totalMarks || 20
+                      const isAbsent = draft
+                        ? draft.absent
+                        : existingSub?.answers?.attendanceStatus === 'absent'
+                      const marksStr =
+                        draft !== undefined
+                          ? draft.marksStr
+                          : existingSub?.status === 'graded'
+                            ? String(existingSub.obtainedMarks ?? '')
+                            : ''
+                      const remarksVal = draft?.remarks ?? existingSub?.remarks ?? ''
+                      const numericMark = Number(marksStr)
+                      const pct =
+                        !isAbsent && marksStr.trim() !== '' && Number.isFinite(numericMark) && maxMarks > 0
+                          ? Math.round((Math.max(0, Math.min(maxMarks, numericMark)) / maxMarks) * 1000) / 10
+                          : null
+
+                      return (
+                        <div
+                          key={stu.id}
+                          className="flex flex-col gap-3 p-3.5 lg:flex-row lg:items-center lg:justify-between"
+                        >
+                          <div className="flex min-w-0 items-center gap-3 lg:w-64">
+                            <span className="w-5 shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
+                              {String(stuIdx + 1).padStart(2, '0')}
+                            </span>
+                            <ProfileInitialsAvatar
+                              name={stu.name}
+                              avatarUrl={stu.avatarUrl}
+                              className="size-9 shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-semibold text-foreground">
+                                {stu.name}
+                              </p>
+                              <p className="text-[11px] text-muted-foreground tabular-nums">
+                                <span className="font-mono">{stu.admissionNo}</span>
+                                {' · '}
+                                {isDirty ? (
+                                  <span className="font-semibold text-[#0077CC] dark:text-[#0095F6]">
+                                    Unsaved
+                                  </span>
+                                ) : existingSub?.status === 'graded' ? (
+                                  isAbsent ? (
+                                    <span className="font-semibold text-amber-600 dark:text-amber-400">
+                                      Absent
+                                    </span>
+                                  ) : (
+                                    <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                                      Graded{pct !== null ? ` (${pct}%)` : ''}
+                                    </span>
+                                  )
+                                ) : (
+                                  <span>Pending</span>
+                                )}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-1 flex-wrap items-center gap-2 lg:justify-end">
+                            <div className="flex items-center gap-1.5">
+                              <Input
+                                type="number"
+                                inputMode="numeric"
+                                min={0}
+                                max={maxMarks}
+                                disabled={isAbsent}
+                                value={isAbsent ? '0' : marksStr}
+                                placeholder="—"
+                                onChange={(e) => {
+                                  const raw = e.target.value
+                                  setDirectMarksDraft((prev) => ({
+                                    ...prev,
+                                    [stu.id]: {
+                                      marksStr: raw,
+                                      remarks: prev[stu.id]?.remarks ?? existingSub?.remarks ?? '',
+                                      absent: false,
+                                    },
+                                  }))
+                                }}
+                                aria-label={`Marks for ${stu.name}`}
+                                className="h-9 w-20 font-mono text-xs font-bold tabular-nums"
+                              />
+                              <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                                /{maxMarks}
+                              </span>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDirectMarksDraft((prev) => ({
+                                  ...prev,
+                                  [stu.id]: {
+                                    marksStr: !isAbsent ? '0' : (existingSub?.obtainedMarks !== undefined ? String(existingSub.obtainedMarks) : ''),
+                                    remarks: prev[stu.id]?.remarks ?? existingSub?.remarks ?? '',
+                                    absent: !isAbsent,
+                                  },
+                                }))
+                              }
+                              className={cn(
+                                'h-9 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition-colors',
+                                isAbsent
+                                  ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                  : 'bg-muted/60 text-muted-foreground hover:text-foreground',
+                              )}
+                            >
+                              Absent
+                            </button>
+
+                            <Input
+                              value={remarksVal}
+                              onChange={(e) => {
+                                const val = e.target.value
+                                setDirectMarksDraft((prev) => ({
+                                  ...prev,
+                                  [stu.id]: {
+                                    marksStr:
+                                      prev[stu.id]?.marksStr ??
+                                      (existingSub?.status === 'graded'
+                                        ? String(existingSub.obtainedMarks ?? '')
+                                        : ''),
+                                    remarks: val,
+                                    absent: isAbsent,
+                                  },
+                                }))
+                              }}
+                              placeholder="Optional remark..."
+                              aria-label={`Remarks for ${stu.name}`}
+                              className="h-9 min-w-[140px] flex-1 text-xs lg:max-w-[220px]"
+                            />
+
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={savingStudentMarkId === stu.id}
+                              onClick={() => void handleSaveDirectStudentMark(stu)}
+                              className={cn(
+                                'h-9 shrink-0 whitespace-nowrap rounded-full px-3.5 text-xs font-semibold',
+                                isDirty
+                                  ? 'bg-[#0095F6] text-white hover:bg-[#0077CC]'
+                                  : 'bg-muted text-foreground hover:bg-muted/80',
+                              )}
+                            >
+                              {savingStudentMarkId === stu.id
+                                ? 'Saving...'
+                                : existingSub?.status === 'graded' && !isDirty
+                                  ? 'Update'
+                                  : 'Save'}
+                            </Button>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
               </div>
-            )}
+            ) : null}
           </div>
         )}
 
