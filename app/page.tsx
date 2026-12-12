@@ -97,6 +97,7 @@ export default function Page() {
   const [hasMounted, setHasMounted] = useState(false)
   const [isLoggedIn, setIsLoggedIn] = useState(false)
   const [authRole, setAuthRole] = useState<PortalAuthRole>('student')
+  const [splashRunId, setSplashRunId] = useState(0)
   const [splashAnimDone, setSplashAnimDone] = useState(false)
   const [portalReady, setPortalReady] = useState(false)
   const [showEnglishPortal, setShowEnglishPortal] = useState(false)
@@ -115,10 +116,6 @@ export default function Page() {
               ? 'class-leader'
               : 'student'
 
-    if (!authenticated) {
-      setPortalReady(true)
-    }
-
     setIsLoggedIn(authenticated)
     setAuthRole(resolvedRole)
     setHasMounted(true)
@@ -133,9 +130,11 @@ export default function Page() {
       window.localStorage.removeItem('loggedInUsthadId')
       window.localStorage.removeItem('loggedInManagerId')
       clearPortalSessionToken()
+      setSplashAnimDone(false)
+      setPortalReady(false)
+      setSplashRunId((n) => n + 1)
       setIsLoggedIn(false)
       setAuthRole('student')
-      setPortalReady(true)
       window.dispatchEvent(new CustomEvent('ics-auth-updated'))
       window.scrollTo({ top: 0 })
     }
@@ -150,12 +149,13 @@ export default function Page() {
       if (custom.detail?.usthadId) {
         window.localStorage.setItem('loggedInUsthadId', custom.detail.usthadId)
       }
-      preloadDashboardForRole(nextRole)
       window.localStorage.setItem(AUTH_STORAGE_KEY, 'true')
       window.localStorage.setItem(AUTH_ROLE_STORAGE_KEY, nextRole)
+      setSplashAnimDone(false)
+      setPortalReady(false)
+      setSplashRunId((n) => n + 1)
       setAuthRole(nextRole)
       setIsLoggedIn(true)
-      syncServerSessionForCurrentIdentity(nextRole)
       window.scrollTo({ top: 0 })
     }
 
@@ -168,7 +168,7 @@ export default function Page() {
   }, [])
 
   // Start heavy dashboard preload & Firebase sync ONLY after the Model 4 splash animation
-  // finishes cleanly so the phone main thread is 100% free during the animation (zero hang!)
+  // finishes cleanly so the phone main thread is 100% free during startup, login, and logout!
   useEffect(() => {
     if (!hasMounted || !splashAnimDone) return
 
@@ -191,13 +191,13 @@ export default function Page() {
   }, [hasMounted, splashAnimDone, isLoggedIn, authRole])
 
   function completeRoleLogin(role: PortalAuthRole) {
-    preloadDashboardForRole(role)
     window.localStorage.setItem(AUTH_STORAGE_KEY, 'true')
     window.localStorage.setItem(AUTH_ROLE_STORAGE_KEY, role)
+    setSplashAnimDone(false)
+    setPortalReady(false)
+    setSplashRunId((n) => n + 1)
     setAuthRole(role)
     setIsLoggedIn(true)
-    setSplashAnimDone(true)
-    syncServerSessionForCurrentIdentity(role)
     window.dispatchEvent(new CustomEvent('ics-auth-updated'))
     window.scrollTo({ top: 0 })
   }
@@ -227,7 +227,9 @@ export default function Page() {
     return (
       <>
         <SplashIntro
+          key={splashRunId}
           ready={false}
+          isTransition={splashRunId > 0}
           onAnimationComplete={() => setSplashAnimDone(true)}
         />
         <div className="min-h-svh bg-background" aria-hidden="true" />
@@ -239,7 +241,9 @@ export default function Page() {
     return (
       <>
         <SplashIntro
+          key={splashRunId}
           ready={portalReady}
+          isTransition={splashRunId > 0}
           onAnimationComplete={() => setSplashAnimDone(true)}
         />
         {splashAnimDone ? (
@@ -271,30 +275,35 @@ export default function Page() {
   return (
     <>
       <SplashIntro
+        key={splashRunId}
         ready={portalReady}
+        isTransition={splashRunId > 0}
         onAnimationComplete={() => setSplashAnimDone(true)}
       />
-      <AppUpdateBanner />
-      <CampusNotificationBar />
-      <UsthadClassAlarmManager />
-      <SiteHeader />
-      <main>
-        <Hero />
-        <CampusMarqueeRibbon />
-        <LoginPortal
-          id="portal"
-          eyebrow="Da'wa College"
-          description="Select your role below and sign in with your academy ID."
-          roles={dawaCollegeRoles}
-          portalScope="dawa-college"
-          gridClassName="sm:grid-cols-2 lg:grid-cols-5"
-          className="border-t-0 bg-background"
-          onStudentLogin={handleStudentLogin}
-          onClassLeaderLogin={handleClassLeaderLogin}
-          onUsthadLogin={handleUsthadLogin}
-          onPrincipalLogin={handlePrincipalLogin}
-          onInstitutionLogin={handleInstitutionLogin}
-        />
+      {splashAnimDone ? (
+        <>
+          <PortalReadySignal onReady={() => setPortalReady(true)} />
+          <AppUpdateBanner />
+          <CampusNotificationBar />
+          <UsthadClassAlarmManager />
+          <SiteHeader />
+          <main>
+            <Hero />
+            <CampusMarqueeRibbon />
+            <LoginPortal
+              id="portal"
+              eyebrow="Da'wa College"
+              description="Select your role below and sign in with your academy ID."
+              roles={dawaCollegeRoles}
+              portalScope="dawa-college"
+              gridClassName="sm:grid-cols-2 lg:grid-cols-5"
+              className="border-t-0 bg-background"
+              onStudentLogin={handleStudentLogin}
+              onClassLeaderLogin={handleClassLeaderLogin}
+              onUsthadLogin={handleUsthadLogin}
+              onPrincipalLogin={handlePrincipalLogin}
+              onInstitutionLogin={handleInstitutionLogin}
+            />
 
         {/* Toggle Divider Section between Da'wa College Portal and ICS English School Portal */}
         <div className="relative bg-background py-10 md:py-14">
@@ -351,6 +360,10 @@ export default function Page() {
         </div>
       </main>
       <SiteFooter />
+        </>
+      ) : (
+        <SilentPortalFallback />
+      )}
     </>
   )
 }

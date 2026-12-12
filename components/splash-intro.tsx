@@ -49,12 +49,19 @@ const LOGO_PATHS = [
 interface SplashIntroProps {
   /** Signals that the underlying portal/dashboard has finished rendering and is ready to reveal */
   ready?: boolean
+  /** True when replaying on explicit login / logout / role-switch transitions */
+  isTransition?: boolean
   /** Fired once the visual Model 4 animation completes (or user skips) so heavy dashboard mounting never blocks the animation */
   onAnimationComplete?: () => void
 }
 
-export function SplashIntro({ ready = true, onAnimationComplete }: SplashIntroProps) {
+export function SplashIntro({
+  ready = true,
+  isTransition = false,
+  onAnimationComplete,
+}: SplashIntroProps) {
   const [mounted, setMounted] = useState<boolean>(() => {
+    if (isTransition) return true
     if (typeof window === 'undefined') return true
     const loggedIn = window.localStorage.getItem('isAuthenticated') === 'true'
     if (loggedIn && peekPendingNotificationHref()) {
