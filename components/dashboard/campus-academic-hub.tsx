@@ -59,10 +59,12 @@ import {
   getUsthadScheduledPeriodsAcrossClasses,
   isNonTeachingTimetableSlot,
   isUsthadAssignedClassUsthadOfBatch,
+  normalizeArabicTimetableText,
   normalizeClassName,
   parseMonthId,
   publishCampusNotification,
   students,
+  toMonthId,
   type ClassUsthad,
   type Student,
 } from '@/components/dashboard/data'
@@ -88,6 +90,11 @@ function formatTodayDateDisplay(): string {
     month: 'short',
     year: 'numeric',
   })
+}
+
+function getDefaultActiveAcademicMonthId(): string {
+  const now = new Date()
+  return toMonthId(now.getFullYear(), now.getMonth() + 1)
 }
 
 const ARABIC_SCRIPT_RE = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/
@@ -446,6 +453,13 @@ export function formatSyllabusChapterRange(fromChapter: string, toChapter: strin
   return (f || t || 'Not recorded').slice(0, 120)
 }
 
+function normalizeSyllabusSubjectKey(raw: string | undefined): string {
+  return normalizeArabicTimetableText(String(raw || ''))
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
 export function buildClassSyllabusRows(
   className: string,
   monthId: string,
@@ -460,62 +474,67 @@ export function buildClassSyllabusRows(
       r.recordKind === 'monthly_syllabus' &&
       !r.isDeleted &&
       normalizeClassName(r.className) === normClass &&
-      (r.month || '2026-11') === monthId,
+      (r.month || '2026-12') === monthId,
   )
 
   const byId = new Map<string, CampusAcademicRecord>()
-  for (const rec of existingForMonth) {
-    byId.set(rec.id, rec)
-  }
+  const claimedExistingIds = new Set<string>()
 
-  // Ensure every teaching timetable period has a syllabus tracker row for this month
+  // Always drive syllabus subjects & assigned Usthad strictly from the live active Timetable
   const effectiveSemester = getSemesterForMonthId(monthId, getActiveSemester())
   const activeSlots =
     effectiveSemester === 1 ? semTimetable.semester1 : semTimetable.semester2
+
   activeSlots.forEach((slot, pIdx) => {
     if (isNonTeachingTimetableSlot(slot)) return
     const periodNumber = pIdx + 1
     const periodLabel = semTimetable.periods[pIdx]?.label || `Period ${periodNumber}`
     const deterministicId = `syl_${monthId}_${cleanBatchSlug}_p${periodNumber}`
-    const matchByPeriod = existingForMonth.find(
-      (r) => r.id === deterministicId || r.admissionNo === periodLabel,
+    const assignedTeacher = findUsthadForTeacherName(slot.teacher)
+    const slotSubjectKey = normalizeSyllabusSubjectKey(slot.subject)
+
+    // 1. Prefer an existing saved record on this exact period whose subject still matches the live timetable
+    let matchedSaved = existingForMonth.find(
+      (r) =>
+        !claimedExistingIds.has(r.id) &&
+        (r.id === deterministicId || r.admissionNo === periodLabel) &&
+        normalizeSyllabusSubjectKey(r.title) === slotSubjectKey,
     )
-    if (matchByPeriod) {
-      const assignedTeacher = findUsthadForTeacherName(slot.teacher)
-      const isJamiaImported = matchByPeriod.answers?.jamiaImported === 'true'
-      const preserveCustomTeacher =
-        isJamiaImported && matchByPeriod.answers?.jamiaCustomTeacher === 'true'
-      byId.set(matchByPeriod.id, {
-        ...matchByPeriod,
-        title: isJamiaImported && matchByPeriod.title ? matchByPeriod.title : slot.subject,
-        studentName:
-          preserveCustomTeacher && matchByPeriod.studentName
-            ? matchByPeriod.studentName
-            : slot.teacher,
-        studentId:
-          preserveCustomTeacher && matchByPeriod.studentId
-            ? matchByPeriod.studentId
-            : assignedTeacher?.id || matchByPeriod.studentId,
+
+    // 2. If Principal moved this subject to a different period, preserve the Class Leader's saved progress for it
+    if (!matchedSaved) {
+      matchedSaved = existingForMonth.find(
+        (r) =>
+          !claimedExistingIds.has(r.id) &&
+          !r.id.includes('_extra_') &&
+          normalizeSyllabusSubjectKey(r.title) === slotSubjectKey,
+      )
+    }
+
+    if (matchedSaved) {
+      claimedExistingIds.add(matchedSaved.id)
+      byId.set(deterministicId, {
+        ...matchedSaved,
+        id: deterministicId,
+        className: normClass,
+        admissionNo: periodLabel,
+        month: monthId,
+        title: slot.subject,
+        studentName: slot.teacher,
+        studentId: assignedTeacher?.id || matchedSaved.studentId || 'usthad-bs3',
       })
       return
     }
 
-    // Fallback to previous month template if switching months
-    const novFallback = allRecords.find(
+    // 3. Fallback template from an earlier month ONLY if the subject name matches
+    const priorSameSubject = allRecords.find(
       (r) =>
         r.recordKind === 'monthly_syllabus' &&
         !r.isDeleted &&
         normalizeClassName(r.className) === normClass &&
-        r.admissionNo === periodLabel,
+        normalizeSyllabusSubjectKey(r.title) === slotSubjectKey &&
+        Number(r.updatedAtMs || 0) > 0,
     )
-    const assignedTeacher = findUsthadForTeacherName(slot.teacher)
-    const fallbackRange = novFallback
-      ? extractSyllabusChapterRange(novFallback)
-      : {
-          fromChapter: '',
-          toChapter: '',
-          formattedRange: 'Not recorded',
-        }
 
     byId.set(deterministicId, {
       id: deterministicId,
@@ -527,23 +546,30 @@ export function buildClassSyllabusRows(
       admissionNo: periodLabel,
       month: monthId,
       title: slot.subject,
-      subjectOrCategory: fallbackRange.formattedRange,
+      subjectOrCategory: 'Not recorded',
       answers: {
-        fromChapter: fallbackRange.fromChapter,
-        toChapter: fallbackRange.toChapter,
+        fromChapter: '',
+        toChapter: '',
       },
-      description: `Jamiathul Hind Monthly Syllabus target for Class ${normClass} (${slot.subject}).`,
-      remarks: 'Monthly syllabus tracking active.',
+      description: `Monthly syllabus tracker for Class ${normClass} (${slot.subject}).`,
+      remarks: 'Ready for Class Leader monthly update.',
       status: 'active',
       actorId: assignedTeacher?.id || 'usthad-bs3',
       actorName: slot.teacher,
-      dateString: formatTodayDateDisplay(),
-      totalMarks: novFallback?.totalMarks ?? 25,
+      dateString: '',
+      totalMarks: priorSameSubject?.totalMarks ?? 25,
       obtainedMarks: 0,
       isDeleted: false,
       updatedAtMs: 0,
     })
   })
+
+  // Keep any extra Kitab explicitly added by the Class Leader (never stale old-timetable or old PDF rows)
+  for (const rec of existingForMonth) {
+    if (rec.id.includes('_extra_') && !byId.has(rec.id)) {
+      byId.set(rec.id, rec)
+    }
+  }
 
   return Array.from(byId.values()).sort((a, b) =>
     (a.admissionNo || '').localeCompare(b.admissionNo || '', undefined, { numeric: true }),
@@ -561,27 +587,25 @@ export function buildUsthadTeachingSyllabusRows(
 
   for (const slot of scheduledSlots) {
     const classRows = buildClassSyllabusRows(slot.className, monthId, allRecords)
-    const matched = classRows.find(
-      (r) => r.admissionNo === slot.periodLabel || r.title === slot.subject,
-    )
+    const matched =
+      classRows.find((r) => r.admissionNo === slot.periodLabel) ??
+      classRows.find(
+        (r) =>
+          normalizeSyllabusSubjectKey(r.title) === normalizeSyllabusSubjectKey(slot.subject) &&
+          (r.studentId === usthad.id || doesUsthadMatchTeacherName(usthad, r.studentName || '')),
+      )
     if (matched) {
-      // Only include if still taught by this Usthad (respecting Principal Jamia custom teacher reassignment)
-      const isReassignedAway =
-        matched.answers?.jamiaCustomTeacher === 'true' &&
-        matched.studentId !== usthad.id &&
-        !doesUsthadMatchTeacherName(usthad, matched.studentName || '')
-      if (!isReassignedAway) {
-        resultMap.set(matched.id, matched)
-      }
+      resultMap.set(matched.id, matched)
     }
   }
 
-  // Also include any custom or Jamia-imported syllabus rows assigned to this Usthad
+  // Also include Class Leader-added Extra Kitabs explicitly assigned to this Usthad
   for (const r of allRecords) {
     if (
       r.recordKind === 'monthly_syllabus' &&
       !r.isDeleted &&
-      (r.month || '2026-11') === monthId &&
+      r.id.includes('_extra_') &&
+      (r.month || '2026-12') === monthId &&
       (r.studentId === usthad.id || doesUsthadMatchTeacherName(usthad, r.studentName || ''))
     ) {
       resultMap.set(r.id, r)
@@ -1040,7 +1064,8 @@ export function StudentAcademicHub({
 }) {
   const [records, setRecords] = useState<CampusAcademicRecord[]>([])
   const [activeTab, setActiveTab] = useState<StudentHubTab>(isClassLeader ? 'syllabus' : 'tests')
-  const [selectedMonth, setSelectedMonth] = useState<string>('2026-11')
+  const [selectedMonth, setSelectedMonth] = useState<string>(getDefaultActiveAcademicMonthId)
+  const [timetableSyncVersion, setTimetableSyncVersion] = useState(0)
   const [statusBanner, setStatusBanner] = useState<string | null>(null)
 
   // Active Test Runner State
@@ -1093,15 +1118,24 @@ export function StudentAcademicHub({
     const unsub = subscribeCampusAcademicRecords((updated) => {
       setRecords(updated)
     })
-    return unsub
+    const handleTimetableOrConfigUpdate = () => {
+      setTimetableSyncVersion((v) => v + 1)
+    }
+    window.addEventListener('ics-academy-config-updated', handleTimetableOrConfigUpdate)
+    window.addEventListener('storage', handleTimetableOrConfigUpdate)
+    return () => {
+      unsub()
+      window.removeEventListener('ics-academy-config-updated', handleTimetableOrConfigUpdate)
+      window.removeEventListener('storage', handleTimetableOrConfigUpdate)
+    }
   }, [])
 
   const normClass = normalizeClassName(student.className)
 
-  const classSyllabusRows = useMemo(
-    () => buildClassSyllabusRows(normClass, selectedMonth, records),
-    [normClass, selectedMonth, records],
-  )
+  const classSyllabusRows = useMemo(() => {
+    void timetableSyncVersion
+    return buildClassSyllabusRows(normClass, selectedMonth, records)
+  }, [normClass, selectedMonth, records, timetableSyncVersion])
 
   const classSyllabusTotals = useMemo(() => {
     let totalTarget = 0
@@ -3228,30 +3262,41 @@ export function UsthadAcademicHub({
 }) {
   const [records, setRecords] = useState<CampusAcademicRecord[]>([])
   const [activeTab, setActiveTab] = useState<UsthadHubTab>('syllabus')
-  const [selectedMonth, setSelectedMonth] = useState<string>('2026-11')
+  const [selectedMonth, setSelectedMonth] = useState<string>(getDefaultActiveAcademicMonthId)
+  const [timetableSyncVersion, setTimetableSyncVersion] = useState(0)
   const [toastMessage, setToastMessage] = useState<string | null>(null)
 
   const resolvedUsthad = useMemo<ClassUsthad | undefined>(() => {
+    void timetableSyncVersion
     if (usthad) return usthad
     return (
       OFFICIAL_CLASS_USTHADS.find((u) => u.id === actorId || u.name === actorName) ??
       CLASS_USTHADS.find((u) => u.id === actorId || u.name === actorName) ??
       OFFICIAL_CLASS_USTHADS.find((u) => doesUsthadMatchTeacherName(u, actorName))
     )
-  }, [usthad, actorId, actorName])
+  }, [usthad, actorId, actorName, timetableSyncVersion])
 
   const normClass = normalizeClassName(activeClassName || 'BS 3')
-  const classStudents = useMemo(
-    () => students.filter((s) => normalizeClassName(s.className) === normClass),
-    [normClass],
-  )
+  const classStudents = useMemo(() => {
+    void timetableSyncVersion
+    return students.filter((s) => normalizeClassName(s.className) === normClass)
+  }, [normClass, timetableSyncVersion])
 
   useEffect(() => {
     setRecords(loadCampusAcademicRecords())
     const unsub = subscribeCampusAcademicRecords((updated) => {
       setRecords(updated)
     })
-    return unsub
+    const handleTimetableOrConfigUpdate = () => {
+      setTimetableSyncVersion((v) => v + 1)
+    }
+    window.addEventListener('ics-academy-config-updated', handleTimetableOrConfigUpdate)
+    window.addEventListener('storage', handleTimetableOrConfigUpdate)
+    return () => {
+      unsub()
+      window.removeEventListener('ics-academy-config-updated', handleTimetableOrConfigUpdate)
+      window.removeEventListener('storage', handleTimetableOrConfigUpdate)
+    }
   }, [])
 
   // --- 0. Jamiathul Hind Monthly Syllabus & Kitab Page Tracker State ---
@@ -3268,18 +3313,17 @@ export function UsthadAcademicHub({
   >({})
   const [savingSyllabusId, setSavingSyllabusId] = useState<string | null>(null)
 
-  const myTeachingSyllabusRows = useMemo(
-    () =>
-      resolvedUsthad
-        ? buildUsthadTeachingSyllabusRows(resolvedUsthad, selectedMonth, records)
-        : [],
-    [resolvedUsthad, selectedMonth, records],
-  )
+  const myTeachingSyllabusRows = useMemo(() => {
+    void timetableSyncVersion
+    return resolvedUsthad
+      ? buildUsthadTeachingSyllabusRows(resolvedUsthad, selectedMonth, records)
+      : []
+  }, [resolvedUsthad, selectedMonth, records, timetableSyncVersion])
 
-  const activeClassSyllabusRows = useMemo(
-    () => buildClassSyllabusRows(normClass, selectedMonth, records),
-    [normClass, selectedMonth, records],
-  )
+  const activeClassSyllabusRows = useMemo(() => {
+    void timetableSyncVersion
+    return buildClassSyllabusRows(normClass, selectedMonth, records)
+  }, [normClass, selectedMonth, records, timetableSyncVersion])
 
   const canViewFullClassSyllabus = useMemo(
     () => canUsthadViewFullClassSyllabus({ role, usthad: resolvedUsthad, normClass }),

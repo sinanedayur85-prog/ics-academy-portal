@@ -220,11 +220,6 @@ const ParentReportModal = lazy(() =>
     default: m.ParentReportModal,
   })),
 )
-const PrincipalJamiaSyllabusImporter = lazy(() =>
-  import('@/components/dashboard/principal-jamia-syllabus-importer').then((m) => ({
-    default: m.PrincipalJamiaSyllabusImporter,
-  })),
-)
 import { Timetable } from '@/components/dashboard/timetable'
 import {
   exportAllClassesMasterTimetablePdf,
@@ -2160,6 +2155,11 @@ export function PrincipalDashboard() {
                   <span className="text-[11px] font-medium text-muted-foreground tabular-nums">
                     {principal.assignedClassesLabel}
                   </span>
+                  {activeOnLeaveUsthads[getCanonicalUsthadId(principal.usthadId)] ? (
+                    <span className="inline-flex items-center rounded-full bg-red-600 px-2.5 py-0.5 text-[10px] font-bold tracking-wider text-white uppercase">
+                      On Leave
+                    </span>
+                  ) : null}
                 </div>
                 <h1 className="mt-0.5 truncate font-display text-lg font-bold tracking-tight text-foreground sm:text-2xl">
                   {principal.name}
@@ -6280,13 +6280,6 @@ export function PrincipalDashboard() {
         {/* MONTHLY TESTS, STAR OF THE MONTH, HOLIDAY & SSF DA'WA LOGS, PRIVATE CONDUCT & ZADUL KHAIR PDF HUB (PRINCIPAL VIEW) */}
         {activeTab === 'monitor' && (
           <div className="flex flex-col gap-6">
-            <Suspense fallback={null}>
-              <PrincipalJamiaSyllabusImporter
-                actorId={`principal-${principal.usthadId || 'principal'}`}
-                actorName={principal.name}
-                defaultClassName={selectedClassName}
-              />
-            </Suspense>
             <Suspense fallback={null}>
               <UsthadAcademicHub
                 actorId={`principal-${principal.usthadId || 'principal'}`}

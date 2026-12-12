@@ -23,6 +23,7 @@ import {
   getClassSemesterTimetableByClassName,
   getEffectiveStudentAttendance,
   getYearMonthsMeta,
+  isNonTeachingTimetableSlot,
   loadAttendanceOverrides,
   loadCustomNotices,
   loadPeriodAttendanceSubmissions,
@@ -115,7 +116,7 @@ export type CampusAcademicRecord = {
 }
 
 const STORAGE_KEY = 'ics_campus_academic_records_v1'
-const SEEDED_VERSION_KEY = 'ics_campus_academic_records_seeded_v5_voluntary_zadul_khair'
+const SEEDED_VERSION_KEY = 'ics_campus_academic_records_seeded_v6_sem2_live_timetable'
 
 export const HOLIDAY_ACTIVITY_CATEGORIES = [
   'Academic Study (Kitab / Revision)',
@@ -373,77 +374,43 @@ function buildInitialSeededAcademicRecords(): CampusAcademicRecord[] {
       })
     })
 
-    // 5. Seed Jamiathul Hind Monthly Syllabus & Kitab Page Tracker records for each timetable period
+    // 5. Timetable-driven Monthly Syllabus rows are built dynamically from live CLASS_SEMESTER_SCHEDULES
+    // in buildClassSyllabusRows() so every class always reflects the official Semester 2 timetable
+    // and automatically updates whenever the Principal edits any period or teacher.
     const semTimetable = getClassSemesterTimetableByClassName(className)
-    const sampleChapterRanges = [
-      {
-        fromChapter: 'Ch. 1: Shurut al-Salah',
-        toChapter: 'Ch. 4: Salat al-Jama’ah',
-      },
-      {
-        fromChapter: 'Ch. 1: Al-I’rab wa al-Bina',
-        toChapter: 'Ch. 3: Al-Ma’rifah wa al-Nakirah',
-      },
-      {
-        fromChapter: 'Kitab al-Ilm: Hadith 1',
-        toChapter: 'Bab Fadl al-Ilm: Hadith 35',
-      },
-      {
-        fromChapter: 'Surah Yasin: Ayah 1',
-        toChapter: 'Surah Yasin: Ayah 40',
-      },
-      {
-        fromChapter: 'Ch. 1: Al-Ahkam al-Taklifiyyah',
-        toChapter: 'Ch. 3: Al-Amm wa al-Khass',
-      },
-    ]
-    const samplePageTargets = [
-      { total: 30, completed: 22 },
-      { total: 24, completed: 18 },
-      { total: 28, completed: 28 },
-      { total: 20, completed: 12 },
-      { total: 26, completed: 19 },
-    ]
-    const classLeaderStu = classStudents[0]
     const activeSemSlots =
       getActiveSemester() === 1 ? semTimetable.semester1 : semTimetable.semester2
+    const cleanBatchSlug = className.replace(/\s+/g, '_').toLowerCase()
     activeSemSlots.forEach((slot, pIdx) => {
+      if (isNonTeachingTimetableSlot(slot)) return
       const periodMeta = semTimetable.periods[pIdx]
       const periodLabel = periodMeta?.label || `Period ${pIdx + 1}`
       const assignedTeacher = findUsthadForTeacherName(slot.teacher)
-      const pages = samplePageTargets[pIdx % samplePageTargets.length]
-      const chapterRange = sampleChapterRanges[pIdx % sampleChapterRanges.length]
-      const formattedChapterRange =
-        `${chapterRange.fromChapter} to ${chapterRange.toChapter}`.slice(0, 120)
-      const isComplete = pages.completed >= pages.total && pages.total > 0
-      const cleanBatchSlug = className.replace(/\s+/g, '_').toLowerCase()
       records.push({
-        id: `syl_2026-11_${cleanBatchSlug}_p${pIdx + 1}`,
+        id: `syl_2026-12_${cleanBatchSlug}_p${pIdx + 1}`,
         campusId: 'ics-academy',
         recordKind: 'monthly_syllabus',
         className,
         studentId: assignedTeacher?.id || usthad.id,
         studentName: slot.teacher,
         admissionNo: periodLabel,
-        month: '2026-11',
+        month: '2026-12',
         title: slot.subject,
-        subjectOrCategory: formattedChapterRange,
+        subjectOrCategory: 'Not recorded',
         answers: {
-          fromChapter: chapterRange.fromChapter,
-          toChapter: chapterRange.toChapter,
+          fromChapter: '',
+          toChapter: '',
         },
-        description: `Jamiathul Hind Monthly Syllabus target for Class ${className} (${slot.subject}).`,
-        remarks: isComplete
-          ? 'Monthly Jamiathul Hind target pages completed on schedule.'
-          : 'Monthly Kitab pages in progress as per Jamiathul Hind circular.',
-        status: isComplete ? 'verified' : 'active',
-        actorId: classLeaderStu?.id || usthad.id,
-        actorName: classLeaderStu ? `${classLeaderStu.name} (Class Leader)` : usthad.name,
-        dateString: '16 Nov 2026',
-        totalMarks: pages.total,
-        obtainedMarks: pages.completed,
+        description: `Monthly syllabus tracker for Class ${className} (${slot.subject}).`,
+        remarks: 'Ready for Class Leader monthly update.',
+        status: 'active',
+        actorId: assignedTeacher?.id || usthad.id,
+        actorName: slot.teacher,
+        dateString: '',
+        totalMarks: 25,
+        obtainedMarks: 0,
         isDeleted: false,
-        updatedAtMs: baseTs + seq++,
+        updatedAtMs: 0,
       })
     })
   }
@@ -693,13 +660,14 @@ export async function upsertCampusAcademicRecord(record: CampusAcademicRecord): 
     updatedAtMs: stamped.updatedAtMs,
     json: JSON.stringify(stamped),
   }
-  void rtdbSet(rtdbRef(rtdb, rtdbPath), rtdbEnvelope).catch(() =>
+  void Promise.allSettled([
+    rtdbSet(rtdbRef(rtdb, rtdbPath), rtdbEnvelope),
     fetch(`${RTDB_DATABASE_URL}/${rtdbPath}.json`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(rtdbEnvelope),
-    }).catch(() => {}),
-  )
+    }),
+  ])
 
   // 3. Sync to Firestore `/campusAcademicRecords/{id}`
   // Try updateDoc first so `createdAt` immutability rule is preserved on existing records; fallback to setDoc with createdAt: serverTimestamp()

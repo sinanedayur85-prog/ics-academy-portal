@@ -2121,6 +2121,42 @@ export function UsthadDashboard() {
           </div>
         </div>
 
+        {/* Live Usthad On Leave Banner — visible across all tabs with direct Self-Return action */}
+        {myActiveUsthadLeaveToday && !myActiveUsthadLeaveToday.isHolidayAuto && (
+          <div className="flex flex-col justify-between gap-3 rounded-2xl border border-red-500/35 bg-red-500/10 p-4 sm:flex-row sm:items-center">
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center rounded-full bg-red-600 px-2.5 py-0.5 text-[10px] font-bold tracking-wider text-white uppercase">
+                  On Leave
+                </span>
+                <p className="text-sm font-bold text-foreground">
+                  You are currently marked On Leave
+                </p>
+              </div>
+              <p className="break-words text-xs text-muted-foreground">
+                Reason: <strong className="text-foreground">{myActiveUsthadLeaveToday.reason}</strong> · Since{' '}
+                {myActiveUsthadLeaveToday.sinceDate} at {myActiveUsthadLeaveToday.sinceTime}.
+                {myActiveUsthadLeaveToday.details ? ` (${myActiveUsthadLeaveToday.details})` : ''} Tap below once you return to the academy.
+              </p>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              disabled={myReturnCooldown.blocked}
+              onClick={() => {
+                setMobileTab('leave')
+                openSafeUsthadReturnForm(liveBaseUsthad.id)
+              }}
+              className="h-9 w-full shrink-0 rounded-full bg-emerald-600 px-4 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 sm:w-auto"
+            >
+              <LogIn className="mr-1.5 size-3.5" aria-hidden="true" />
+              {myReturnCooldown.blocked
+                ? `Return Unlocks in ${myReturnCooldown.remainingMinutes} min`
+                : 'Mark Returned to Academy'}
+            </Button>
+          </div>
+        )}
+
         {/* 4-Column Class KPI Strip — Clickable Filters for Roster & Attendance */}
         <div
           className={cn(

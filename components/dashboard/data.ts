@@ -7420,14 +7420,14 @@ export function saveStudentLeaveRecordsLocalAndSync(
       entries: cleanEntries,
     }
     const rtdbKey = sanitizeRtdbKey(safeId)
-    void rtdbSet(rtdbRef(rtdb, `${RTDB_STUDENT_LEAVES_PATH}/${rtdbKey}`), payload).catch(() => {
-      // Fallback to HTTPS REST PUT if WebSocket RTDB client is temporarily disconnected
-      void fetch(`${RTDB_DATABASE_URL}/${RTDB_STUDENT_LEAVES_PATH}/${encodeURIComponent(rtdbKey)}.json`, {
+    void Promise.allSettled([
+      rtdbSet(rtdbRef(rtdb, `${RTDB_STUDENT_LEAVES_PATH}/${rtdbKey}`), payload),
+      fetch(`${RTDB_DATABASE_URL}/${RTDB_STUDENT_LEAVES_PATH}/${encodeURIComponent(rtdbKey)}.json`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
-      }).catch(() => {})
-    })
+      }),
+    ])
   } catch {
     // Ignore RTDB write errors when offline
   }
@@ -7757,13 +7757,14 @@ export function saveUsthadLeaveRecordsLocalAndSync(
       entries: cleanEntries,
     }
     const rtdbKey = sanitizeRtdbKey(safeKey)
-    void rtdbSet(rtdbRef(rtdb, `${RTDB_USTHAD_LEAVES_PATH}/${rtdbKey}`), payload).catch(() => {
-      void fetch(`${RTDB_DATABASE_URL}/${RTDB_USTHAD_LEAVES_PATH}/${encodeURIComponent(rtdbKey)}.json`, {
+    void Promise.allSettled([
+      rtdbSet(rtdbRef(rtdb, `${RTDB_USTHAD_LEAVES_PATH}/${rtdbKey}`), payload),
+      fetch(`${RTDB_DATABASE_URL}/${RTDB_USTHAD_LEAVES_PATH}/${encodeURIComponent(rtdbKey)}.json`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
-      }).catch(() => {})
-    })
+      }),
+    ])
   } catch {
     // Ignore RTDB write errors when offline
   }
