@@ -40,6 +40,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Upload,
   UserCheck,
   UserCog,
@@ -66,7 +67,10 @@ import {
 } from 'firebase/storage'
 import { AppUpdateButton } from '@/components/app-update-manager'
 import { BrandLogoMark, BrandWordmark } from '@/components/brand-wordmark'
-import { ConfirmActionDialog } from '@/components/ui/confirm-action-dialog'
+import {
+  ConfirmActionDialog,
+  type ConfirmActionDialogDetail,
+} from '@/components/ui/confirm-action-dialog'
 import { DeleteActionMenu } from '@/components/ui/delete-action-menu'
 import { MonthYearSelect } from '@/components/ui/month-year-select'
 import { ThemeSelect } from '@/components/ui/theme-select'
@@ -107,6 +111,7 @@ import {
   addStudentByPrincipal,
   assignClassLeadersByPrincipal,
   assignClassUsthadByPrincipal,
+  awaitLatestCampusConfigFirebaseSync,
   compareAcademyClassOrder,
   computeUsthadTimeStats,
   ensureCleanLaunchStorage,
@@ -684,11 +689,15 @@ export function PrincipalDashboard() {
   const [showLeaderEditor, setShowLeaderEditor] = useState(false)
   const [studentToolPanel, setStudentToolPanel] = useState<null | 'add' | 'monthly' | 'leave'>(null)
   const [confirmRestoreDialog, setConfirmRestoreDialog] = useState<{
+    variant?: 'delete' | 'restore' | 'confirm'
     title: string
     description: string
     confirmLabel?: string
-    onConfirm: () => void
+    busyLabel?: string
+    details?: ConfirmActionDialogDetail[]
+    onConfirm: () => void | Promise<void>
   } | null>(null)
+  const [confirmDialogBusy, setConfirmDialogBusy] = useState(false)
 
   const availablePdfYears = useMemo(
     () => getAvailableYears([pdfExportYear, new Date().getFullYear()]),
@@ -4285,31 +4294,96 @@ export function PrincipalDashboard() {
                       onSubmit={(e) => {
                         e.preventDefault()
                         if (!isStudentFormValidAndChanged) return
+                        const cleanName = studentFormName.trim()
+                        const cleanAdm = studentFormAdmissionNo.trim().toUpperCase()
+                        const targetCls = studentFormClass
                         if (editingStudentId) {
-                          updateStudentByPrincipal(editingStudentId, {
-                            name: studentFormName,
-                            admissionNo: studentFormAdmissionNo,
-                            className: studentFormClass,
+                          const targetId = editingStudentId
+                          const existingSt = students.find((s) => s.id === targetId)
+                          const details: ConfirmActionDialogDetail[] = [
+                            {
+                              label: 'Student Name',
+                              value:
+                                existingSt && existingSt.name !== cleanName
+                                  ? `${existingSt.name} → ${cleanName}`
+                                  : cleanName,
+                            },
+                            {
+                              label: 'Admission ID',
+                              value:
+                                existingSt && existingSt.admissionNo.toUpperCase() !== cleanAdm
+                                  ? `${existingSt.admissionNo} → ${cleanAdm}`
+                                  : cleanAdm,
+                            },
+                            {
+                              label: 'Class',
+                              value:
+                                existingSt && existingSt.className !== targetCls
+                                  ? `${existingSt.className} → ${targetCls}`
+                                  : targetCls,
+                            },
+                          ]
+                          setConfirmRestoreDialog({
+                            variant: 'confirm',
+                            title: 'Confirm Student Update?',
+                            description:
+                              'Please confirm these updated student details. Changes will be saved directly to Firebase and updated across all dashboards.',
+                            confirmLabel: 'Confirm & Update',
+                            busyLabel: 'Updating Firebase...',
+                            details,
+                            onConfirm: async () => {
+                              updateStudentByPrincipal(targetId, {
+                                name: cleanName,
+                                admissionNo: cleanAdm,
+                                className: targetCls,
+                              })
+                              const syncRes = await awaitLatestCampusConfigFirebaseSync()
+                              refreshAllCampusData()
+                              setEditingStudentId(null)
+                              setStudentFormName('')
+                              setStudentFormAdmissionNo(getNextSuggestedAdmissionNo(targetCls))
+                              setStudentToolPanel(null)
+                              setStudentAdminToast(
+                                syncRes.synced
+                                  ? `Updated ${cleanName} (${cleanAdm} • Class ${targetCls}) & synced to Firebase!`
+                                  : `Updated ${cleanName} (${cleanAdm} • Class ${targetCls}). Will auto-sync to Firebase once online.`,
+                              )
+                              setTimeout(() => setStudentAdminToast(null), 4500)
+                            },
                           })
-                          setStudentAdminToast(
-                            `Updated ${studentFormName.trim()} (${studentFormAdmissionNo.trim()} • Class ${studentFormClass})!`,
-                          )
-                          setEditingStudentId(null)
                         } else {
-                          const created = addStudentByPrincipal({
-                            name: studentFormName,
-                            admissionNo: studentFormAdmissionNo,
-                            className: studentFormClass,
+                          setConfirmRestoreDialog({
+                            variant: 'confirm',
+                            title: 'Confirm New Student?',
+                            description:
+                              'Please confirm adding this student to the academy roster. This record will be saved directly to Firebase and shown across all dashboards.',
+                            confirmLabel: 'Confirm & Add',
+                            busyLabel: 'Saving to Firebase...',
+                            details: [
+                              { label: 'Student Name', value: cleanName },
+                              { label: 'Admission ID', value: cleanAdm },
+                              { label: 'Class', value: targetCls },
+                            ],
+                            onConfirm: async () => {
+                              const created = addStudentByPrincipal({
+                                name: cleanName,
+                                admissionNo: cleanAdm,
+                                className: targetCls,
+                              })
+                              const syncRes = await awaitLatestCampusConfigFirebaseSync()
+                              refreshAllCampusData()
+                              setStudentFormName('')
+                              setStudentFormAdmissionNo(getNextSuggestedAdmissionNo(targetCls))
+                              setStudentToolPanel(null)
+                              setStudentAdminToast(
+                                syncRes.synced
+                                  ? `Added ${created.name} (${created.admissionNo}) to Class ${created.className} & synced to Firebase!`
+                                  : `Added ${created.name} (${created.admissionNo}) to Class ${created.className}. Will auto-sync to Firebase once online.`,
+                              )
+                              setTimeout(() => setStudentAdminToast(null), 4500)
+                            },
                           })
-                          setStudentAdminToast(
-                            `Added ${created.name} (${created.admissionNo}) to Class ${created.className}!`,
-                          )
                         }
-                        refreshAllCampusData()
-                        setStudentFormName('')
-                        setStudentFormAdmissionNo(getNextSuggestedAdmissionNo(studentFormClass))
-                        setStudentToolPanel(null)
-                        setTimeout(() => setStudentAdminToast(null), 4000)
                       }}
                       className="flex flex-col gap-3.5"
                     >
@@ -4860,15 +4934,22 @@ export function PrincipalDashboard() {
                         onClick={() => {
                           const removedCount = loadAcademyAdminConfig().removedStudentIds?.length ?? 0
                           setConfirmRestoreDialog({
+                            variant: 'restore',
                             title: `Restore ${removedCount} Removed Student${removedCount === 1 ? '' : 's'}?`,
                             description:
-                              'All previously removed students will be restored back into their original classes.',
-                            confirmLabel: 'Restore',
-                            onConfirm: () => {
+                              'All previously removed students will be restored back into their classes, IDs (01, 02...) will be re-sequenced cleanly, and Firebase will be updated.',
+                            confirmLabel: 'Confirm Restore',
+                            busyLabel: 'Syncing to Firebase...',
+                            onConfirm: async () => {
                               restoreAllRemovedStudentsByPrincipal()
+                              const syncRes = await awaitLatestCampusConfigFirebaseSync()
                               refreshAllCampusData()
-                              setStudentAdminToast('Restored removed students!')
-                              setTimeout(() => setStudentAdminToast(null), 4000)
+                              setStudentAdminToast(
+                                syncRes.synced
+                                  ? 'Restored removed students & synced to Firebase!'
+                                  : 'Restored removed students. Will auto-sync to Firebase once online.',
+                              )
+                              setTimeout(() => setStudentAdminToast(null), 4500)
                             },
                           })
                         }}
@@ -5016,17 +5097,43 @@ export function PrincipalDashboard() {
                               <FileText className="size-3.5" aria-hidden="true" />
                               PDF
                             </button>
-                            <DeleteActionMenu
-                              ariaLabel={`Options for ${item.student.name}`}
-                              onConfirmDelete={() => {
-                                removeStudentByPrincipal(item.student.id)
-                                refreshAllCampusData()
-                                setStudentAdminToast(
-                                  `Removed ${item.student.name} (${item.student.admissionNo}) from roster.`,
-                                )
-                                setTimeout(() => setStudentAdminToast(null), 4000)
+                            <button
+                              type="button"
+                              title={`Remove ${item.student.name}`}
+                              aria-label={`Remove ${item.student.name}`}
+                              onClick={() => {
+                                const targetStudent = item.student
+                                setConfirmRestoreDialog({
+                                  variant: 'delete',
+                                  title: 'Remove Student from Roster?',
+                                  description: `Confirm removing this student from Class ${targetStudent.className}. Remaining students in Class ${targetStudent.className} will automatically have their last two ID digits (01, 02, 03...) renumbered and updated in Firebase.`,
+                                  confirmLabel: 'Confirm Remove',
+                                  busyLabel: 'Updating Firebase...',
+                                  details: [
+                                    { label: 'Student Name', value: targetStudent.name },
+                                    { label: 'Admission ID', value: targetStudent.admissionNo },
+                                    { label: 'Class', value: targetStudent.className },
+                                  ],
+                                  onConfirm: async () => {
+                                    const res = removeStudentByPrincipal(targetStudent.id)
+                                    const syncRes = await awaitLatestCampusConfigFirebaseSync()
+                                    refreshAllCampusData()
+                                    const renumNote =
+                                      res && res.renumberedCount > 0
+                                        ? ` Re-numbered ${res.renumberedCount} student ID${res.renumberedCount === 1 ? '' : 's'} (01–${String(res.remainingCount).padStart(2, '0')}).`
+                                        : ''
+                                    setStudentAdminToast(
+                                      `Removed ${targetStudent.name} (${targetStudent.admissionNo}).${renumNote} ${syncRes.synced ? 'Synced to Firebase!' : 'Queued for Firebase sync.'}`,
+                                    )
+                                    setTimeout(() => setStudentAdminToast(null), 5000)
+                                  },
+                                })
                               }}
-                            />
+                              className="flex h-8 items-center gap-1 rounded-xl bg-red-500/12 px-2.5 text-[11px] font-semibold text-red-600 transition-colors hover:bg-red-500/20 active:scale-95 dark:text-red-400"
+                            >
+                              <Trash2 className="size-3.5" aria-hidden="true" />
+                              Remove
+                            </button>
                           </div>
                         </div>
                       ))}
@@ -5124,17 +5231,45 @@ export function PrincipalDashboard() {
                                     <FileText className="mr-1 size-3" aria-hidden="true" />
                                     PDF
                                   </Button>
-                                  <DeleteActionMenu
-                                    ariaLabel={`Options for ${item.student.name}`}
-                                    onConfirmDelete={() => {
-                                      removeStudentByPrincipal(item.student.id)
-                                      refreshAllCampusData()
-                                      setStudentAdminToast(
-                                        `Removed ${item.student.name} (${item.student.admissionNo}) from roster.`,
-                                      )
-                                      setTimeout(() => setStudentAdminToast(null), 4000)
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    title={`Remove ${item.student.name}`}
+                                    aria-label={`Remove ${item.student.name}`}
+                                    onClick={() => {
+                                      const targetStudent = item.student
+                                      setConfirmRestoreDialog({
+                                        variant: 'delete',
+                                        title: 'Remove Student from Roster?',
+                                        description: `Confirm removing this student from Class ${targetStudent.className}. Remaining students in Class ${targetStudent.className} will automatically have their last two ID digits (01, 02, 03...) renumbered and updated in Firebase.`,
+                                        confirmLabel: 'Confirm Remove',
+                                        busyLabel: 'Updating Firebase...',
+                                        details: [
+                                          { label: 'Student Name', value: targetStudent.name },
+                                          { label: 'Admission ID', value: targetStudent.admissionNo },
+                                          { label: 'Class', value: targetStudent.className },
+                                        ],
+                                        onConfirm: async () => {
+                                          const res = removeStudentByPrincipal(targetStudent.id)
+                                          const syncRes = await awaitLatestCampusConfigFirebaseSync()
+                                          refreshAllCampusData()
+                                          const renumNote =
+                                            res && res.renumberedCount > 0
+                                              ? ` Re-numbered ${res.renumberedCount} student ID${res.renumberedCount === 1 ? '' : 's'} (01–${String(res.remainingCount).padStart(2, '0')}).`
+                                              : ''
+                                          setStudentAdminToast(
+                                            `Removed ${targetStudent.name} (${targetStudent.admissionNo}).${renumNote} ${syncRes.synced ? 'Synced to Firebase!' : 'Queued for Firebase sync.'}`,
+                                          )
+                                          setTimeout(() => setStudentAdminToast(null), 5000)
+                                        },
+                                      })
                                     }}
-                                  />
+                                    className="h-7 rounded-lg border-red-500/35 px-2 text-[11px] font-semibold text-red-600 hover:bg-red-500/12 hover:text-red-700 dark:text-red-400"
+                                  >
+                                    <Trash2 className="mr-1 size-3" aria-hidden="true" />
+                                    Remove
+                                  </Button>
                                 </div>
                               </td>
                             </tr>
@@ -6277,15 +6412,26 @@ export function PrincipalDashboard() {
 
       <ConfirmActionDialog
         open={Boolean(confirmRestoreDialog)}
-        variant="restore"
-        title={confirmRestoreDialog?.title ?? 'Restore Default?'}
-        description={confirmRestoreDialog?.description}
-        confirmLabel={confirmRestoreDialog?.confirmLabel ?? 'Restore'}
-        onCancel={() => setConfirmRestoreDialog(null)}
-        onConfirm={() => {
+        variant={confirmRestoreDialog?.variant ?? 'restore'}
+        title={confirmRestoreDialog?.title ?? 'Confirm Action?'}
+        description={confirmRestoreDialog?.description ?? ''}
+        details={confirmRestoreDialog?.details}
+        confirmLabel={confirmRestoreDialog?.confirmLabel}
+        busyLabel={confirmRestoreDialog?.busyLabel ?? 'Syncing to Firebase...'}
+        busy={confirmDialogBusy}
+        onCancel={() => {
+          if (!confirmDialogBusy) setConfirmRestoreDialog(null)
+        }}
+        onConfirm={async () => {
           const action = confirmRestoreDialog?.onConfirm
-          setConfirmRestoreDialog(null)
-          action?.()
+          if (!action || confirmDialogBusy) return
+          setConfirmDialogBusy(true)
+          try {
+            await action()
+          } finally {
+            setConfirmDialogBusy(false)
+            setConfirmRestoreDialog(null)
+          }
         }}
       />
     </div>

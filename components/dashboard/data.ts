@@ -3505,15 +3505,25 @@ export function getNextSuggestedAdmissionNo(className: string): string {
   if (classStudents.length === 0) {
     return `ICS2K26${batchCode}01`
   }
-  const lastStudent = classStudents[classStudents.length - 1]
-  const match = lastStudent.admissionNo.match(/^(ICS2K\d{2}\d{2})(\d{2,3})$/i)
-  if (match) {
-    const prefix = match[1].toUpperCase()
-    const nextRoll = String(Number(match[2]) + 1).padStart(2, '0')
-    return `${prefix}${nextRoll}`
+  let detectedPrefix = ''
+  let maxRoll = 0
+  for (const st of classStudents) {
+    const icsMatch = st.admissionNo.trim().match(/^(ICS2K\d{4})(\d{2,3})$/i)
+    if (icsMatch) {
+      if (!detectedPrefix) detectedPrefix = icsMatch[1].toUpperCase()
+      const num = Number(icsMatch[2])
+      if (Number.isFinite(num) && num > maxRoll) maxRoll = num
+      continue
+    }
+    const tailMatch = st.admissionNo.trim().match(/^(.*?)(\d{2})$/)
+    if (tailMatch) {
+      if (!detectedPrefix && tailMatch[1]) detectedPrefix = tailMatch[1].toUpperCase()
+      const num = Number(tailMatch[2])
+      if (Number.isFinite(num) && num > maxRoll) maxRoll = num
+    }
   }
-  const nextRoll = String(classStudents.length + 1).padStart(2, '0')
-  return `ICS2K26${batchCode}${nextRoll}`
+  const nextRoll = String(Math.max(classStudents.length, maxRoll) + 1).padStart(2, '0')
+  return `${detectedPrefix || `ICS2K26${batchCode}`}${nextRoll}`
 }
 
 export function getDefaultClassTimetable(className: string): ClassSemesterTimetable {
@@ -3623,8 +3633,8 @@ export function applyAcademyAdminConfig(config: AcademyAdminConfig): void {
       avatarUrl:
         SYNCED_PROFILE_PHOTOS[baseSt.id] ||
         edit?.avatarUrl ||
-        STUDENT_AVATAR_BY_ADMISSION_NO[updatedAdmissionNo] ||
-        baseSt.avatarUrl,
+        baseSt.avatarUrl ||
+        STUDENT_AVATAR_BY_ADMISSION_NO[updatedAdmissionNo],
       attendance: { ...baseSt.attendance },
       monthlyAttendance: baseSt.monthlyAttendance.map((m) => ({ ...m })),
     })
@@ -4369,6 +4379,128 @@ export async function updateNonStudentCredentialsBySelf(params: {
   return { ok: true, updatedLoginId: cleanLoginId }
 }
 
+function formatRenumberedAdmissionNo(
+  currentAdmissionNo: string,
+  rollNumber1Based: number,
+  fallbackPrefix: string,
+): string {
+  const rollStr = String(rollNumber1Based).padStart(2, '0')
+  const trimmed = String(currentAdmissionNo || '').trim().toUpperCase()
+  const icsMatch = trimmed.match(/^(ICS2K\d{4})(\d{2,3})$/)
+  if (icsMatch) {
+    return `${icsMatch[1]}${rollStr}`
+  }
+  const genericMatch = trimmed.match(/^(.*?)(\d{2})$/)
+  if (genericMatch && genericMatch[1]) {
+    return `${genericMatch[1]}${rollStr}`
+  }
+  return `${fallbackPrefix}${rollStr}`
+}
+
+function renumberClassStudentIdsInConfig(
+  config: AcademyAdminConfig,
+  targetClassName: string,
+): {
+  config: AcademyAdminConfig
+  renumberedCount: number
+  remainingCount: number
+} {
+  const normClass = normalizeClassName(targetClassName)
+  if (!normClass) {
+    return { config, renumberedCount: 0, remainingCount: 0 }
+  }
+
+  const removedSet = new Set(config.removedStudentIds ?? [])
+  const nextEditedStudents: NonNullable<AcademyAdminConfig['editedStudents']> = {
+    ...(config.editedStudents ?? {}),
+  }
+  const nextAddedStudents: CustomStudentEntry[] = (config.addedStudents ?? []).map((entry) => ({
+    ...entry,
+  }))
+
+  // Determine class ID prefix (e.g. ICS2K1907 for BS 3) from base roster or batch code
+  let fallbackPrefix = `ICS2K26${getBatchCodeForClass(normClass)}`
+  for (const baseSt of BASE_STUDENTS_SNAPSHOT) {
+    if (normalizeClassName(baseSt.className) !== normClass) continue
+    const m = baseSt.admissionNo.trim().toUpperCase().match(/^(ICS2K\d{4})(\d{2,3})$/)
+    if (m) {
+      fallbackPrefix = m[1]
+      break
+    }
+  }
+
+  // Collect all active students in this class in exact roster order
+  const activeClassMembers: Array<{
+    id: string
+    currentAdmissionNo: string
+    isCustom: boolean
+    addedIndex?: number
+  }> = []
+
+  for (const baseSt of BASE_STUDENTS_SNAPSHOT) {
+    if (removedSet.has(baseSt.id)) continue
+    const edit = nextEditedStudents[baseSt.id]
+    const effClass = edit?.className ? normalizeClassName(edit.className) : baseSt.className
+    if (normalizeClassName(effClass) !== normClass) continue
+    const currentAdm = (edit?.admissionNo?.trim() || baseSt.admissionNo).toUpperCase()
+    activeClassMembers.push({
+      id: baseSt.id,
+      currentAdmissionNo: currentAdm,
+      isCustom: false,
+    })
+  }
+
+  for (let i = 0; i < nextAddedStudents.length; i += 1) {
+    const added = nextAddedStudents[i]
+    if (!added || !added.id || removedSet.has(added.id)) continue
+    const edit = nextEditedStudents[added.id]
+    const effClass = normalizeClassName(edit?.className || added.className || '8th')
+    if (effClass !== normClass) continue
+    const currentAdm = (edit?.admissionNo?.trim() || added.admissionNo || '').toUpperCase()
+    activeClassMembers.push({
+      id: added.id,
+      currentAdmissionNo: currentAdm,
+      isCustom: true,
+      addedIndex: i,
+    })
+  }
+
+  let renumberedCount = 0
+  activeClassMembers.forEach((member, idx) => {
+    const nextAdm = formatRenumberedAdmissionNo(
+      member.currentAdmissionNo,
+      idx + 1,
+      fallbackPrefix,
+    )
+    if (nextAdm !== member.currentAdmissionNo) {
+      renumberedCount += 1
+    }
+    const prevEdit = nextEditedStudents[member.id] ?? {}
+    if (nextAdm !== member.currentAdmissionNo || prevEdit.admissionNo !== nextAdm) {
+      nextEditedStudents[member.id] = {
+        ...prevEdit,
+        admissionNo: nextAdm,
+      }
+    }
+    if (member.isCustom && typeof member.addedIndex === 'number' && nextAddedStudents[member.addedIndex]) {
+      nextAddedStudents[member.addedIndex] = {
+        ...nextAddedStudents[member.addedIndex],
+        admissionNo: nextAdm,
+      }
+    }
+  })
+
+  return {
+    config: {
+      ...config,
+      editedStudents: nextEditedStudents,
+      ...(nextAddedStudents.length > 0 ? { addedStudents: nextAddedStudents } : {}),
+    },
+    renumberedCount,
+    remainingCount: activeClassMembers.length,
+  }
+}
+
 export function addStudentByPrincipal(input: {
   name: string
   admissionNo: string
@@ -4397,6 +4529,7 @@ export function addStudentByPrincipal(input: {
       message: `${cleanName} (${cleanAdmission}) has been added to Class ${cleanClass}.`,
       targetClass: cleanClass,
     },
+    ['students'],
   )
   return students.find((s) => s.id === newId) ?? students[students.length - 1]
 }
@@ -4432,10 +4565,26 @@ export function updateStudentByPrincipal(
       batch: getBatchLabelForClass(cleanClass),
     },
   }
-  saveAcademyAdminConfig({
-    ...current,
-    editedStudents: nextEdited,
-  })
+  const nextAdded = (current.addedStudents ?? []).map((entry) =>
+    entry.id === studentId
+      ? {
+          ...entry,
+          name: cleanName,
+          admissionNo: cleanAdmission,
+          className: cleanClass,
+          batch: getBatchLabelForClass(cleanClass),
+        }
+      : entry,
+  )
+  saveAcademyAdminConfig(
+    {
+      ...current,
+      editedStudents: nextEdited,
+      ...(current.addedStudents ? { addedStudents: nextAdded } : {}),
+    },
+    undefined,
+    ['students'],
+  )
 }
 
 export function updateStudentProfilePhoto(studentId: string, avatarUrl: string): boolean {
@@ -4461,10 +4610,14 @@ export function updateStudentProfilePhoto(studentId: string, avatarUrl: string):
       avatarUrl: cleanAvatar,
     },
   }
-  saveAcademyAdminConfig({
-    ...current,
-    editedStudents: nextEdited,
-  })
+  saveAcademyAdminConfig(
+    {
+      ...current,
+      editedStudents: nextEdited,
+    },
+    undefined,
+    ['students'],
+  )
   return true
 }
 
@@ -4491,31 +4644,102 @@ export function updateUsthadProfilePhoto(actorId: string, avatarUrl: string): bo
       avatarUrl: cleanAvatar,
     },
   }
-  saveAcademyAdminConfig({
-    ...current,
-    editedUsthads: nextEditedUsthads,
-  })
+  saveAcademyAdminConfig(
+    {
+      ...current,
+      editedUsthads: nextEditedUsthads,
+    },
+    undefined,
+    ['usthads'],
+  )
   return true
 }
 
-export function removeStudentByPrincipal(studentId: string): void {
+export interface RemoveStudentResult {
+  removedName: string
+  removedAdmissionNo: string
+  className: string
+  renumberedCount: number
+  remainingCount: number
+}
+
+export function removeStudentByPrincipal(studentId: string): RemoveStudentResult | null {
   const current = loadAcademyAdminConfig()
   const removed = new Set(current.removedStudentIds ?? [])
-  if (removed.has(studentId)) return
+  if (removed.has(studentId)) return null
+
+  const targetStudent = students.find((s) => s.id === studentId)
+  const targetClassName = targetStudent?.className ?? ''
+  const removedName = targetStudent?.name ?? 'Student'
+  const removedAdmissionNo = targetStudent?.admissionNo ?? ''
+
   removed.add(studentId)
-  saveAcademyAdminConfig({
+  const configWithRemoved: AcademyAdminConfig = {
     ...current,
     removedStudentIds: Array.from(removed),
-  })
+  }
+
+  const {
+    config: renumberedConfig,
+    renumberedCount,
+    remainingCount,
+  } = targetClassName
+    ? renumberClassStudentIdsInConfig(configWithRemoved, targetClassName)
+    : { config: configWithRemoved, renumberedCount: 0, remainingCount: 0 }
+
+  saveAcademyAdminConfig(
+    renumberedConfig,
+    targetClassName
+      ? {
+          title: `Roster Updated • Class ${targetClassName}`,
+          message:
+            renumberedCount > 0
+              ? `${removedName} removed and ${renumberedCount} student ID${renumberedCount === 1 ? '' : 's'} sequentially renumbered (01–${String(remainingCount).padStart(2, '0')}).`
+              : `${removedName} (${removedAdmissionNo}) removed from Class ${targetClassName}.`,
+          targetClass: targetClassName,
+        }
+      : undefined,
+    ['students'],
+  )
+
+  return {
+    removedName,
+    removedAdmissionNo,
+    className: targetClassName,
+    renumberedCount,
+    remainingCount,
+  }
 }
 
 export function restoreAllRemovedStudentsByPrincipal(): void {
   const current = loadAcademyAdminConfig()
   if (!current.removedStudentIds || current.removedStudentIds.length === 0) return
-  saveAcademyAdminConfig({
+
+  const restoredClasses = new Set<string>()
+  for (const rid of current.removedStudentIds) {
+    const baseMatch = BASE_STUDENTS_SNAPSHOT.find((s) => s.id === rid)
+    if (baseMatch) {
+      const effCls = current.editedStudents?.[rid]?.className || baseMatch.className
+      restoredClasses.add(normalizeClassName(effCls))
+      continue
+    }
+    const addedMatch = (current.addedStudents ?? []).find((s) => s.id === rid)
+    if (addedMatch) {
+      const effCls = current.editedStudents?.[rid]?.className || addedMatch.className
+      restoredClasses.add(normalizeClassName(effCls))
+    }
+  }
+
+  let nextConfig: AcademyAdminConfig = {
     ...current,
     removedStudentIds: [],
-  })
+  }
+  for (const cls of restoredClasses) {
+    if (!cls) continue
+    nextConfig = renumberClassStudentIdsInConfig(nextConfig, cls).config
+  }
+
+  saveAcademyAdminConfig(nextConfig, undefined, ['students'])
 }
 
 export function assignClassUsthadByPrincipal(className: string, usthadIdOrStaffId: string): void {
@@ -5760,12 +5984,118 @@ function compactConfigPayloadForFirestore(
   }
 }
 
+export interface CampusFirebaseSyncResult {
+  synced: boolean
+  rtdbOk: boolean
+  firestoreOk: boolean
+}
+
+const PENDING_LIVE_CONFIG_SYNC_STORAGE_KEY = 'ics_pending_live_cfg_sync_v1'
+let latestCampusConfigCloudSyncPromise: Promise<CampusFirebaseSyncResult> | null = null
+
+function loadPendingLiveConfigSyncIds(): CampusLiveConfigId[] {
+  if (typeof window === 'undefined') return []
+  try {
+    const raw = window.localStorage.getItem(PENDING_LIVE_CONFIG_SYNC_STORAGE_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as unknown
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter(
+      (id): id is CampusLiveConfigId =>
+        id === 'academy_admin_config' ||
+        id === 'custom_notices' ||
+        id === 'attendance_overrides' ||
+        id === 'staff_meetings',
+    )
+  } catch {
+    return []
+  }
+}
+
+function savePendingLiveConfigSyncIds(ids: CampusLiveConfigId[]): void {
+  if (typeof window === 'undefined') return
+  try {
+    if (ids.length === 0) {
+      window.localStorage.removeItem(PENDING_LIVE_CONFIG_SYNC_STORAGE_KEY)
+    } else {
+      window.localStorage.setItem(PENDING_LIVE_CONFIG_SYNC_STORAGE_KEY, JSON.stringify(ids))
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function markPendingLiveConfigSync(configId: CampusLiveConfigId): void {
+  const current = new Set<CampusLiveConfigId>(loadPendingLiveConfigSyncIds())
+  current.add(configId)
+  savePendingLiveConfigSyncIds(Array.from(current))
+}
+
+function clearPendingLiveConfigSync(configId: CampusLiveConfigId): void {
+  const current = loadPendingLiveConfigSyncIds()
+  if (!current.includes(configId)) return
+  savePendingLiveConfigSyncIds(current.filter((id) => id !== configId))
+}
+
+export async function awaitLatestCampusConfigFirebaseSync(): Promise<CampusFirebaseSyncResult> {
+  if (!latestCampusConfigCloudSyncPromise) {
+    return { synced: true, rtdbOk: true, firestoreOk: true }
+  }
+  try {
+    return await latestCampusConfigCloudSyncPromise
+  } catch {
+    return { synced: false, rtdbOk: false, firestoreOk: false }
+  }
+}
+
+export async function flushPendingLiveConfigWritesToFirebase(): Promise<void> {
+  if (typeof window === 'undefined' || isTestCloudSyncDisabled()) return
+  const pending = loadPendingLiveConfigSyncIds()
+  if (pending.length === 0) return
+
+  for (const configId of pending) {
+    if (configId === 'academy_admin_config') {
+      const cfg = loadAcademyAdminConfig()
+      if (cfg.updatedAtMs > 0) {
+        await writeCampusLiveConfigToCloud(
+          'academy_admin_config',
+          cfg as unknown as Record<string, unknown>,
+          cfg.updatedAtMs,
+        )
+      } else {
+        clearPendingLiveConfigSync(configId)
+      }
+    } else if (configId === 'custom_notices') {
+      const items = loadCustomNotices()
+      await writeCampusLiveConfigToCloud(
+        'custom_notices',
+        { items: items.slice(0, 100) },
+        Date.now(),
+      )
+    } else if (configId === 'attendance_overrides') {
+      const overrides = loadAttendanceOverrides()
+      await writeCampusLiveConfigToCloud(
+        'attendance_overrides',
+        { overrides },
+        Date.now(),
+      )
+    } else if (configId === 'staff_meetings') {
+      const meetings = loadStaffMeetings()
+      await writeCampusLiveConfigToCloud(
+        'staff_meetings',
+        { meetings: meetings.slice(0, 200) },
+        Date.now(),
+      )
+    }
+  }
+}
+
 async function writeCampusLiveConfigToRtdb(
   configId: CampusLiveConfigId,
   payload: Record<string, unknown>,
   updatedAtMs: number,
-): Promise<void> {
-  if (typeof window === 'undefined' || isTestCloudSyncDisabled()) return
+): Promise<boolean> {
+  if (typeof window === 'undefined' || isTestCloudSyncDisabled()) return false
   const safeUpdatedAtMs = Math.max(1, Math.floor(updatedAtMs || Date.now()))
   const actor = resolveStaffOrManagerActorForFirestore()
   try {
@@ -5778,7 +6108,7 @@ async function writeCampusLiveConfigToRtdb(
       json: JSON.stringify(cleaned),
     }
     const path = `${RTDB_LIVE_CONFIG_PATH}/${sanitizeRtdbKey(configId)}`
-    await Promise.allSettled([
+    const [sdkRes, restRes] = await Promise.allSettled([
       rtdbSet(rtdbRef(rtdb, path), envelope),
       fetch(`${RTDB_DATABASE_URL}/${path}.json`, {
         method: 'PUT',
@@ -5786,8 +6116,11 @@ async function writeCampusLiveConfigToRtdb(
         body: JSON.stringify(envelope),
       }),
     ])
+    const sdkOk = sdkRes.status === 'fulfilled'
+    const restOk = restRes.status === 'fulfilled' && Boolean(restRes.value?.ok)
+    return sdkOk || restOk
   } catch {
-    // Ignore offline RTDB errors
+    return false
   }
 }
 
@@ -5795,8 +6128,10 @@ async function writeCampusLiveConfigToCloud(
   configId: CampusLiveConfigId,
   payload: Record<string, unknown>,
   updatedAtMs: number,
-): Promise<void> {
-  if (typeof window === 'undefined' || isTestCloudSyncDisabled()) return
+): Promise<CampusFirebaseSyncResult> {
+  if (typeof window === 'undefined' || isTestCloudSyncDisabled()) {
+    return { synced: false, rtdbOk: false, firestoreOk: false }
+  }
   const safeUpdatedAtMs = Math.max(1, Math.floor(updatedAtMs || Date.now()))
   localLiveConfigWriteMs[configId] = safeUpdatedAtMs
   try {
@@ -5810,18 +6145,35 @@ async function writeCampusLiveConfigToCloud(
   if (configId === 'academy_admin_config') {
     latestRemoteAcademyConfigCache = payload as unknown as AcademyAdminConfig
   }
-  await Promise.allSettled([
-    writeCampusLiveConfigToRtdb(configId, payload, safeUpdatedAtMs),
-    writeCampusLiveConfigToFirestore(configId, payload, safeUpdatedAtMs),
-  ])
+
+  const syncTask = (async (): Promise<CampusFirebaseSyncResult> => {
+    const [rtdbRes, fsRes] = await Promise.allSettled([
+      writeCampusLiveConfigToRtdb(configId, payload, safeUpdatedAtMs),
+      writeCampusLiveConfigToFirestore(configId, payload, safeUpdatedAtMs),
+    ])
+    const rtdbOk = rtdbRes.status === 'fulfilled' && rtdbRes.value === true
+    const firestoreOk = fsRes.status === 'fulfilled' && fsRes.value === true
+    const synced = rtdbOk || firestoreOk
+    if (synced) {
+      clearPendingLiveConfigSync(configId)
+    } else {
+      markPendingLiveConfigSync(configId)
+    }
+    return { synced, rtdbOk, firestoreOk }
+  })()
+
+  if (configId === 'academy_admin_config') {
+    latestCampusConfigCloudSyncPromise = syncTask
+  }
+  return syncTask
 }
 
 async function writeCampusLiveConfigToFirestore(
   configId: CampusLiveConfigId,
   payload: Record<string, unknown>,
   updatedAtMs: number,
-): Promise<void> {
-  if (typeof window === 'undefined' || isTestCloudSyncDisabled()) return
+): Promise<boolean> {
+  if (typeof window === 'undefined' || isTestCloudSyncDisabled()) return false
   const safeUpdatedAtMs = Math.max(1, Math.floor(updatedAtMs || Date.now()))
   localLiveConfigWriteMs[configId] = safeUpdatedAtMs
   try {
@@ -5847,6 +6199,7 @@ async function writeCampusLiveConfigToFirestore(
 
   try {
     await updateDoc(docRef, updateFields)
+    return true
   } catch {
     try {
       await setDoc(docRef, {
@@ -5856,6 +6209,7 @@ async function writeCampusLiveConfigToFirestore(
         ...updateFields,
         createdAt: serverTimestamp(),
       })
+      return true
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error)
       if (msg.includes('permission') || msg.includes('insufficient')) {
@@ -5865,6 +6219,7 @@ async function writeCampusLiveConfigToFirestore(
           // Logged cleanly
         }
       }
+      return false
     }
   }
 }
@@ -6353,16 +6708,19 @@ export function ensureLiveCampusRtdbSync(): void {
   if (!periodAttendanceRtdbHydrated) {
     void fetchPeriodAttendanceFromRtdbRest()
   }
+  void flushPendingLiveConfigWritesToFirebase()
 
   if (!liveCampusRtdbVisibilityHooked) {
     liveCampusRtdbVisibilityHooked = true
     const rehydrateOnResume = () => {
       if (document.visibilityState === 'visible') {
+        void flushPendingLiveConfigWritesToFirebase()
         void fetchLiveCampusConfigFromRtdbRest()
         void fetchPeriodAttendanceFromRtdbRest()
       }
     }
     window.addEventListener('online', () => {
+      void flushPendingLiveConfigWritesToFirebase()
       void fetchLiveCampusConfigFromRtdbRest(true)
       void fetchPeriodAttendanceFromRtdbRest(true)
     })

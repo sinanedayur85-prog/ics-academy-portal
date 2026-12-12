@@ -1,24 +1,32 @@
 'use client'
 
 import { useEffect } from 'react'
-import { RotateCcw, Trash2, X } from 'lucide-react'
+import { createPortal } from 'react-dom'
+import { CheckCircle2, Loader2, RotateCcw, Trash2, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
+
+export interface ConfirmActionDialogDetail {
+  label: string
+  value: string
+}
 
 export interface ConfirmActionDialogProps {
   open: boolean
   title: string
   description: string
-  variant?: 'delete' | 'restore'
+  variant?: 'delete' | 'restore' | 'confirm'
   confirmLabel?: string
   cancelLabel?: string
+  busyLabel?: string
+  details?: ConfirmActionDialogDetail[]
   busy?: boolean
   onConfirm: () => void | Promise<void>
   onCancel: () => void
 }
 
 /**
- * Modal confirmation dialog shown before destructive Delete or Restore/Reset actions
- * so accidental taps on icons cannot cause data loss.
+ * Viewport-centered modal confirmation dialog (portaled to document.body so it
+ * stays dead-center even inside fixed/overflow-hidden mobile dashboard shells).
  */
 export function ConfirmActionDialog({
   open,
@@ -27,6 +35,8 @@ export function ConfirmActionDialog({
   variant = 'delete',
   confirmLabel,
   cancelLabel = 'Cancel',
+  busyLabel = 'Syncing...',
+  details,
   busy = false,
   onConfirm,
   onCancel,
@@ -43,14 +53,16 @@ export function ConfirmActionDialog({
   if (!open) return null
 
   const isDelete = variant === 'delete'
-  const resolvedConfirmLabel = confirmLabel ?? (isDelete ? 'Delete' : 'Restore')
+  const isConfirm = variant === 'confirm'
+  const resolvedConfirmLabel =
+    confirmLabel ?? (isDelete ? 'Remove' : isConfirm ? 'Confirm & Save' : 'Restore')
 
-  return (
+  const dialogContent = (
     <div
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirm-action-dialog-title"
-      className="fixed inset-0 z-[130] flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-[220] flex min-h-dvh w-screen items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
       onClick={() => {
         if (!busy) onCancel()
       }}
@@ -66,11 +78,15 @@ export function ConfirmActionDialog({
                 'flex size-10 shrink-0 items-center justify-center rounded-2xl',
                 isDelete
                   ? 'bg-red-500/15 text-red-600 dark:text-red-400'
-                  : 'bg-amber-500/15 text-amber-600 dark:text-amber-400',
+                  : isConfirm
+                    ? 'bg-[#0095F6]/15 text-[#0095F6]'
+                    : 'bg-amber-500/15 text-amber-600 dark:text-amber-400',
               )}
             >
               {isDelete ? (
                 <Trash2 className="size-5" aria-hidden="true" />
+              ) : isConfirm ? (
+                <CheckCircle2 className="size-5" aria-hidden="true" />
               ) : (
                 <RotateCcw className="size-5" aria-hidden="true" />
               )}
@@ -98,6 +114,19 @@ export function ConfirmActionDialog({
           </button>
         </div>
 
+        {details && details.length > 0 && (
+          <div className="mt-3.5 space-y-1.5 rounded-2xl border border-border/60 bg-muted/45 px-3.5 py-2.5 text-xs">
+            {details.map((row) => (
+              <div key={`${row.label}-${row.value}`} className="flex items-center justify-between gap-3">
+                <span className="shrink-0 font-medium text-muted-foreground">{row.label}</span>
+                <span className="truncate text-right font-semibold text-foreground">
+                  {row.value}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+
         <div className="mt-5 flex items-center justify-end gap-2">
           <button
             type="button"
@@ -115,18 +144,30 @@ export function ConfirmActionDialog({
               'inline-flex h-10 items-center justify-center gap-1.5 rounded-full px-4 text-xs font-semibold text-white transition-all active:scale-[0.98] disabled:opacity-60',
               isDelete
                 ? 'bg-red-600 hover:bg-red-700'
-                : 'bg-amber-600 hover:bg-amber-700',
+                : isConfirm
+                  ? 'bg-[#0095F6] hover:bg-[#0077CC]'
+                  : 'bg-amber-600 hover:bg-amber-700',
             )}
           >
-            {isDelete ? (
+            {busy ? (
+              <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+            ) : isDelete ? (
               <Trash2 className="size-3.5" aria-hidden="true" />
+            ) : isConfirm ? (
+              <CheckCircle2 className="size-3.5" aria-hidden="true" />
             ) : (
               <RotateCcw className="size-3.5" aria-hidden="true" />
             )}
-            <span>{busy ? 'Please wait...' : resolvedConfirmLabel}</span>
+            <span>{busy ? busyLabel : resolvedConfirmLabel}</span>
           </button>
         </div>
       </div>
     </div>
   )
+
+  if (typeof document !== 'undefined') {
+    return createPortal(dialogContent, document.body)
+  }
+
+  return dialogContent
 }
