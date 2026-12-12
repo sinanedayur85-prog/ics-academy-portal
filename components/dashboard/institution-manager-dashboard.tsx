@@ -38,6 +38,7 @@ import {
   SHAIKHUNA_HAMZA_USTHAD,
   USTHAD_LEAVE_RECORDS_UPDATED_EVENT,
   ensureGovernanceRtdbSync,
+  ensureLiveCampusFirestoreSync,
   ensureStudentLeavesRtdbSync,
   ensureUsthadLeavesRtdbSync,
   getActiveSemester,
@@ -107,12 +108,13 @@ function getTodayIsoDate(): string {
 
 export function InstitutionManagerDashboard() {
   const [activeTab, setActiveTab] = useState<InstitutionTab>('governance')
-  const [, setConfigTick] = useState(0)
+  const [configTick, setConfigTick] = useState(0)
   const [overrides, setOverrides] = useState<AttendanceOverrideMap>({})
   const [customNotices, setCustomNotices] = useState<Notice[]>([])
   const [periodSubs, setPeriodSubs] = useState<Record<string, PeriodAttendanceSubmission>>({})
   const [selectedDate, setSelectedDate] = useState<string>(getTodayIsoDate())
   const [selectedTtClass, setSelectedTtClass] = useState<string>('BS 5')
+  const [selectedTtSemester, setSelectedTtSemester] = useState<1 | 2>(() => getActiveSemester())
   const [studentQuery, setStudentQuery] = useState<string>('')
   const [directoryClassFilter, setDirectoryClassFilter] = useState<string>('ALL')
   const [directoryStatusFilter, setDirectoryStatusFilter] = useState<
@@ -140,6 +142,7 @@ export function InstitutionManagerDashboard() {
 
   useEffect(() => {
     ensureGovernanceRtdbSync()
+    ensureLiveCampusFirestoreSync()
     ensureStudentLeavesRtdbSync()
     ensureUsthadLeavesRtdbSync()
     function syncAll() {
@@ -176,6 +179,13 @@ export function InstitutionManagerDashboard() {
   }, [])
 
   const activeSemester = getActiveSemester()
+  const lastActiveSemesterRef = useRef<1 | 2>(activeSemester)
+  useEffect(() => {
+    if (activeSemester !== lastActiveSemesterRef.current) {
+      lastActiveSemesterRef.current = activeSemester
+      setSelectedTtSemester(activeSemester)
+    }
+  }, [activeSemester])
   const activeSwadr = getActiveSwadrUsthad()
   const activeSecretary = getActiveStaffSecretaryUsthad()
 
@@ -188,6 +198,7 @@ export function InstitutionManagerDashboard() {
 
   const studentOnLeaveMap = useMemo(() => {
     void leaveTick
+    void configTick
     const combined: Record<
       string,
       { reason: string; sinceDate: string; sinceTime: string; createdAtMs?: number }
@@ -199,9 +210,10 @@ export function InstitutionManagerDashboard() {
       }
     }
     return combined
-  }, [leaveTick, selectedDate, allNotices])
+  }, [leaveTick, configTick, selectedDate, allNotices])
 
   const classOverviewRows = useMemo(() => {
+    void configTick
     return ALL_ACADEMY_CLASS_NAMES.map((className) => {
       const norm = normalizeClassName(className)
       const batchStudents = students.filter((s) => normalizeClassName(s.className) === norm)
@@ -250,7 +262,7 @@ export function InstitutionManagerDashboard() {
         notHeldToday,
       }
     })
-  }, [activeSemester, overrides, allNotices, periodSubs, selectedDate, studentOnLeaveMap])
+  }, [activeSemester, configTick, overrides, allNotices, periodSubs, selectedDate, studentOnLeaveMap])
 
   const totalOnLeave = classOverviewRows.reduce((s, r) => s + r.onLeave, 0)
   const totalInCampus = Math.max(0, students.length - totalOnLeave)
@@ -276,6 +288,7 @@ export function InstitutionManagerDashboard() {
   ).length
 
   const filteredStudents = useMemo(() => {
+    void configTick
     const q = studentQuery.trim().toLowerCase()
     const filtered = students.filter((st) => {
       if (
@@ -309,6 +322,7 @@ export function InstitutionManagerDashboard() {
     }
     return filtered
   }, [
+    configTick,
     studentQuery,
     directoryClassFilter,
     directoryStatusFilter,
@@ -382,7 +396,7 @@ export function InstitutionManagerDashboard() {
     setPdfBusy(mode)
     try {
       await exportAllClassesMasterTimetablePdf({
-        semester: activeSemester,
+        semester: selectedTtSemester,
         preparedByName: `${ACADEMY_MANAGER.name} (Manager)`,
         mode,
       })
@@ -393,7 +407,7 @@ export function InstitutionManagerDashboard() {
 
   const selectedTimetable = getClassSemesterTimetableByClassName(selectedTtClass)
   const selectedTimetableSlots =
-    activeSemester === 1 ? selectedTimetable.semester1 : selectedTimetable.semester2
+    selectedTtSemester === 1 ? selectedTimetable.semester1 : selectedTimetable.semester2
   const hasSelectedMergedHs =
     isHsMergedSchoolClass(selectedTtClass) &&
     selectedTimetable.periods.length >= 5 &&
@@ -1156,11 +1170,33 @@ export function InstitutionManagerDashboard() {
         {activeTab === 'timetable' && (
           <Panel
             id="manager-arabic-timetable"
-            eyebrow="Read-Only Schedule"
+            eyebrow={`Read-Only Schedule · Semester ${selectedTtSemester}${selectedTtSemester === activeSemester ? ' (Active)' : ''}`}
             title={`Arabic Timetable · Class ${selectedTtClass}`}
             icon={CalendarClock}
             action={
               <div className="flex flex-wrap items-center gap-1.5">
+                <div className="inline-flex rounded-full bg-muted/70 p-0.5">
+                  {([1, 2] as const).map((sem) => {
+                    const isViewing = selectedTtSemester === sem
+                    const isLiveSem = activeSemester === sem
+                    return (
+                      <button
+                        key={`mgr_sem_${sem}`}
+                        type="button"
+                        onClick={() => setSelectedTtSemester(sem)}
+                        className={cn(
+                          'rounded-full px-2.5 py-1 text-xs font-bold transition-all',
+                          isViewing
+                            ? 'bg-[#0095F6] text-white'
+                            : 'text-muted-foreground hover:text-foreground',
+                        )}
+                      >
+                        Sem {sem}
+                        {isLiveSem ? ' · Active' : ''}
+                      </button>
+                    )
+                  })}
+                </div>
                 <Button
                   type="button"
                   size="sm"
@@ -1186,22 +1222,27 @@ export function InstitutionManagerDashboard() {
             }
           >
             <div className="space-y-4">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {ALL_ACADEMY_CLASS_NAMES.map((cls) => (
-                  <button
-                    key={`mgr_tt_${cls}`}
-                    type="button"
-                    onClick={() => setSelectedTtClass(cls)}
-                    className={cn(
-                      'rounded-full px-3 py-1.5 text-xs font-semibold transition-all',
-                      selectedTtClass === cls
-                        ? 'bg-[#0095F6] text-white'
-                        : 'bg-muted/65 text-muted-foreground hover:bg-muted hover:text-foreground',
-                    )}
-                  >
-                    {cls}
-                  </button>
-                ))}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {ALL_ACADEMY_CLASS_NAMES.map((cls) => (
+                    <button
+                      key={`mgr_tt_${cls}`}
+                      type="button"
+                      onClick={() => setSelectedTtClass(cls)}
+                      className={cn(
+                        'rounded-full px-3 py-1.5 text-xs font-semibold transition-all',
+                        selectedTtClass === cls
+                          ? 'bg-[#0095F6] text-white'
+                          : 'bg-muted/65 text-muted-foreground hover:bg-muted hover:text-foreground',
+                      )}
+                    >
+                      {cls}
+                    </button>
+                  ))}
+                </div>
+                <span className="inline-flex items-center rounded-full bg-emerald-500/12 px-3 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                  Live Campus Schedule: Semester {activeSemester}
+                </span>
               </div>
 
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5">

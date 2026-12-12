@@ -26,6 +26,7 @@ import {
 import { AttendanceCard } from '@/components/dashboard/attendance-card'
 import { ClassLeaderAttendanceCard } from '@/components/dashboard/class-leader-attendance-card'
 import {
+  ensureLiveCampusFirestoreSync,
   getActiveAcademyClosure,
   getClassLeadersForClass,
   getEffectiveStudentAttendance,
@@ -114,7 +115,7 @@ export function DashboardShell({ isClassLeader = false }: DashboardShellProps) {
   const [selectedStudentId] = useState<string>(() => {
     if (typeof window !== 'undefined') {
       const saved = window.localStorage.getItem('loggedInStudentId')
-      if (saved && students.some((s) => s.id === saved)) {
+      if (saved) {
         return saved
       }
     }
@@ -133,6 +134,7 @@ export function DashboardShell({ isClassLeader = false }: DashboardShellProps) {
   const mobileScrollRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
+    ensureLiveCampusFirestoreSync()
     const refreshConfig = () => setAcademyConfigVersion((v) => v + 1)
     const refreshNotices = () => {
       setCustomNotices(loadCustomNotices())

@@ -768,7 +768,7 @@ export function saveAttendanceOverrides(map: AttendanceOverrideMap): void {
       }
     }
 
-    void writeCampusLiveConfigToFirestore(
+    void writeCampusLiveConfigToCloud(
       'attendance_overrides',
       { overrides: map },
       Date.now(),
@@ -827,7 +827,7 @@ export function saveCustomNotices(customList: Notice[]): void {
       })
     }
 
-    void writeCampusLiveConfigToFirestore(
+    void writeCampusLiveConfigToCloud(
       'custom_notices',
       { items: customList.slice(0, 100) },
       Date.now(),
@@ -2031,7 +2031,7 @@ export function savePeriodAttendanceSubmissions(
     }
 
     for (const subItem of changedSubs) {
-      void writePeriodAttendanceToFirestore(subItem, { isDeleted: false })
+      void writePeriodAttendanceToCloud(subItem, { isDeleted: false })
       mirrorRecordedPeriodToRtdb(subItem, false)
     }
 
@@ -2121,7 +2121,7 @@ export function deletePeriodAttendanceSubmission(
       records: {},
       sessionStatus: 'conducted',
     }
-    void writePeriodAttendanceToFirestore(tombstoneSub, {
+    void writePeriodAttendanceToCloud(tombstoneSub, {
       isDeleted: true,
       deletedAtMs,
     })
@@ -3105,6 +3105,344 @@ export type AcademyAdminConfig = {
   principalLoginId?: string
   /** Custom login ID for Institution Manager (default: 'MGR-001') */
   managerLoginId?: string
+  /** Per-section last-modified timestamps to allow non-destructive cross-device merges */
+  sectionUpdatedAtMs?: {
+    semester?: number
+    timetables?: number
+    students?: number
+    usthads?: number
+    classUsthads?: number
+    leaders?: number
+    governance?: number
+    passwords?: number
+    loginIds?: number
+  }
+  /** Per-class timetable last-modified timestamps (including explicit resets) */
+  timetableUpdatedAtMs?: Record<string, number>
+  /** Tombstones for Manager-reset custom passwords so stale devices never resurrect them */
+  deletedPasswordKeys?: Record<string, number>
+}
+
+export type AcademyConfigSectionKey = keyof NonNullable<AcademyAdminConfig['sectionUpdatedAtMs']>
+
+function getConfigSectionTs(
+  cfg: AcademyAdminConfig | null | undefined,
+  section: AcademyConfigSectionKey,
+  hasData: boolean,
+): number {
+  if (!cfg) return 0
+  const explicit = cfg.sectionUpdatedAtMs?.[section]
+  if (typeof explicit === 'number' && explicit > 0) return explicit
+  return hasData ? Math.max(0, Number(cfg.updatedAtMs) || 0) : 0
+}
+
+function hasArabicTimetableContent(tt?: ClassSemesterTimetable): boolean {
+  if (!tt || !Array.isArray(tt.periods) || !Array.isArray(tt.semester1) || !Array.isArray(tt.semester2)) {
+    return false
+  }
+  return [...tt.semester1, ...tt.semester2].some(
+    (slot) =>
+      /[\u0600-\u06FF]/.test(String(slot?.subject || '')) ||
+      /[\u0600-\u06FF]/.test(String(slot?.teacher || '')),
+  )
+}
+
+/**
+ * Non-destructive per-section merge for AcademyAdminConfig.
+ * Prevents a Student password change, Profile photo save, or Manager governance update
+ * from ever overwriting Principal's Semester 2 timetable, student edits, or Usthad updates.
+ */
+export function mergeAcademyAdminConfigs(
+  baseInput: AcademyAdminConfig | null | undefined,
+  incomingInput: AcademyAdminConfig | null | undefined,
+): AcademyAdminConfig {
+  const a: AcademyAdminConfig = baseInput && typeof baseInput === 'object' ? baseInput : { updatedAtMs: 0 }
+  const b: AcademyAdminConfig =
+    incomingInput && typeof incomingInput === 'object' ? incomingInput : { updatedAtMs: 0 }
+
+  const pickPair = <T,>(tsA: number, tsB: number, valA: T, valB: T): [T, T, number] =>
+    tsB > tsA ? [valB, valA, tsB] : [valA, valB, tsA]
+
+  // 1. Active Semester (default safely to Semester 2 unless explicitly set with semesterSyncVersion >= 2)
+  const aHasModernSem = (a.semesterSyncVersion ?? 0) >= 2 && (a.activeSemester === 1 || a.activeSemester === 2)
+  const bHasModernSem = (b.semesterSyncVersion ?? 0) >= 2 && (b.activeSemester === 1 || b.activeSemester === 2)
+  const semTsA = getConfigSectionTs(a, 'semester', aHasModernSem)
+  const semTsB = getConfigSectionTs(b, 'semester', bHasModernSem)
+  let activeSemester: 1 | 2 = 2
+  let semesterSyncVersion = Math.max(2, a.semesterSyncVersion ?? 0, b.semesterSyncVersion ?? 0)
+  let mergedSemTs = Math.max(semTsA, semTsB)
+  if (bHasModernSem && (!aHasModernSem || semTsB > semTsA)) {
+    activeSemester = b.activeSemester === 1 ? 1 : 2
+    mergedSemTs = semTsB
+  } else if (aHasModernSem) {
+    activeSemester = a.activeSemester === 1 ? 1 : 2
+    mergedSemTs = semTsA
+  } else {
+    activeSemester = 2
+    semesterSyncVersion = 2
+  }
+
+  // 2. Per-class Timetable Overrides
+  const ttA = a.timetableOverrides ?? {}
+  const ttB = b.timetableOverrides ?? {}
+  const ttMapA = a.timetableUpdatedAtMs ?? {}
+  const ttMapB = b.timetableUpdatedAtMs ?? {}
+  const ttSecTsA = getConfigSectionTs(a, 'timetables', Object.keys(ttA).length > 0)
+  const ttSecTsB = getConfigSectionTs(b, 'timetables', Object.keys(ttB).length > 0)
+  const allTtClasses = new Set<string>([
+    ...Object.keys(ttA),
+    ...Object.keys(ttB),
+    ...Object.keys(ttMapA),
+    ...Object.keys(ttMapB),
+  ])
+  const mergedTimetableOverrides: Record<string, ClassSemesterTimetable> = {}
+  const mergedTimetableUpdatedAtMs: Record<string, number> = {}
+  let maxClassTtTs = Math.max(ttSecTsA, ttSecTsB)
+
+  for (const clsName of allTtClasses) {
+    // Only v5+ overrides (official 2026-27 Semester 2 baseline or newer Principal edits) are kept
+    const aValid = Boolean(ttA[clsName] && (a.arabicTimetableVersion ?? 0) >= 5)
+    const bValid = Boolean(ttB[clsName] && (b.arabicTimetableVersion ?? 0) >= 5)
+    const clsTsA = ttMapA[clsName] ?? (aValid ? ttSecTsA : 0)
+    const clsTsB = ttMapB[clsName] ?? (bValid ? ttSecTsB : 0)
+    if (clsTsB > clsTsA) {
+      if (bValid && ttB[clsName]) {
+        mergedTimetableOverrides[clsName] = ttB[clsName]
+      }
+      if (clsTsB > 0) mergedTimetableUpdatedAtMs[clsName] = clsTsB
+      maxClassTtTs = Math.max(maxClassTtTs, clsTsB)
+    } else {
+      if (aValid && ttA[clsName]) {
+        mergedTimetableOverrides[clsName] = ttA[clsName]
+      } else if (bValid && ttB[clsName] && clsTsA === 0) {
+        mergedTimetableOverrides[clsName] = ttB[clsName]
+      }
+      const winTs = Math.max(clsTsA, clsTsB)
+      if (winTs > 0) mergedTimetableUpdatedAtMs[clsName] = winTs
+      maxClassTtTs = Math.max(maxClassTtTs, winTs)
+    }
+  }
+
+  // 3. Students (added, edited, removed)
+  const stuHasA = Boolean(
+    (a.addedStudents?.length || 0) +
+      Object.keys(a.editedStudents ?? {}).length +
+      (a.removedStudentIds?.length || 0),
+  )
+  const stuHasB = Boolean(
+    (b.addedStudents?.length || 0) +
+      Object.keys(b.editedStudents ?? {}).length +
+      (b.removedStudentIds?.length || 0),
+  )
+  const stuTsA = getConfigSectionTs(a, 'students', stuHasA)
+  const stuTsB = getConfigSectionTs(b, 'students', stuHasB)
+  const [stuNewer, stuOlder, mergedStuTs] = pickPair(stuTsA, stuTsB, a, b)
+
+  const addedStudentsById = new Map<string, CustomStudentEntry>()
+  for (const s of stuOlder.addedStudents ?? []) {
+    if (s && s.id) addedStudentsById.set(s.id, s)
+  }
+  for (const s of stuNewer.addedStudents ?? []) {
+    if (s && s.id) addedStudentsById.set(s.id, s)
+  }
+  const mergedAddedStudents = Array.from(addedStudentsById.values())
+
+  const mergedEditedStudents: NonNullable<AcademyAdminConfig['editedStudents']> = {}
+  const allEditedStudentIds = new Set<string>([
+    ...Object.keys(stuOlder.editedStudents ?? {}),
+    ...Object.keys(stuNewer.editedStudents ?? {}),
+  ])
+  for (const sid of allEditedStudentIds) {
+    const oldEdit = stuOlder.editedStudents?.[sid]
+    const newEdit = stuNewer.editedStudents?.[sid]
+    mergedEditedStudents[sid] = {
+      ...(oldEdit ?? {}),
+      ...(newEdit ?? {}),
+      ...(newEdit?.avatarUrl || oldEdit?.avatarUrl
+        ? { avatarUrl: newEdit?.avatarUrl || oldEdit?.avatarUrl }
+        : {}),
+    }
+  }
+
+  const mergedRemovedStudentIds =
+    typeof stuNewer.sectionUpdatedAtMs?.students === 'number' && stuNewer.sectionUpdatedAtMs.students > 0
+      ? [...(stuNewer.removedStudentIds ?? [])]
+      : Array.from(new Set([...(stuOlder.removedStudentIds ?? []), ...(stuNewer.removedStudentIds ?? [])]))
+
+  // 4. Usthads (added & edited)
+  const ustHasA = Boolean((a.addedUsthads?.length || 0) + Object.keys(a.editedUsthads ?? {}).length)
+  const ustHasB = Boolean((b.addedUsthads?.length || 0) + Object.keys(b.editedUsthads ?? {}).length)
+  const ustTsA = getConfigSectionTs(a, 'usthads', ustHasA)
+  const ustTsB = getConfigSectionTs(b, 'usthads', ustHasB)
+  const [ustNewer, ustOlder, mergedUstTs] = pickPair(ustTsA, ustTsB, a, b)
+
+  const addedUsthadsById = new Map<string, UsthadProfileOverride>()
+  for (const u of ustOlder.addedUsthads ?? []) {
+    if (u && u.id) addedUsthadsById.set(u.id, u)
+  }
+  for (const u of ustNewer.addedUsthads ?? []) {
+    if (u && u.id) addedUsthadsById.set(u.id, u)
+  }
+  const mergedAddedUsthads = Array.from(addedUsthadsById.values())
+
+  const mergedEditedUsthads: NonNullable<AcademyAdminConfig['editedUsthads']> = {}
+  const allEditedUsthadIds = new Set<string>([
+    ...Object.keys(ustOlder.editedUsthads ?? {}),
+    ...Object.keys(ustNewer.editedUsthads ?? {}),
+  ])
+  for (const uid of allEditedUsthadIds) {
+    const oldEdit = ustOlder.editedUsthads?.[uid]
+    const newEdit = ustNewer.editedUsthads?.[uid]
+    mergedEditedUsthads[uid] = {
+      ...(oldEdit ?? {}),
+      ...(newEdit ?? {}),
+      ...(newEdit?.avatarUrl || oldEdit?.avatarUrl
+        ? { avatarUrl: newEdit?.avatarUrl || oldEdit?.avatarUrl }
+        : {}),
+    }
+  }
+
+  // 5. Class Usthad Assignments
+  const cuTsA = getConfigSectionTs(a, 'classUsthads', Object.keys(a.classUsthadAssignments ?? {}).length > 0)
+  const cuTsB = getConfigSectionTs(b, 'classUsthads', Object.keys(b.classUsthadAssignments ?? {}).length > 0)
+  const [cuNewer, cuOlder, mergedCuTs] = pickPair(cuTsA, cuTsB, a, b)
+  const mergedClassUsthadAssignments = {
+    ...(cuOlder.classUsthadAssignments ?? {}),
+    ...(cuNewer.classUsthadAssignments ?? {}),
+  }
+
+  // 6. Class Leader Assignments
+  const ldTsA = getConfigSectionTs(a, 'leaders', Object.keys(a.classLeaderAssignments ?? {}).length > 0)
+  const ldTsB = getConfigSectionTs(b, 'leaders', Object.keys(b.classLeaderAssignments ?? {}).length > 0)
+  const [ldNewer, ldOlder, mergedLdTs] = pickPair(ldTsA, ldTsB, a, b)
+  const mergedClassLeaderAssignments = {
+    ...(ldOlder.classLeaderAssignments ?? {}),
+    ...(ldNewer.classLeaderAssignments ?? {}),
+  }
+
+  // 7. Institution Governance (Principal, Swadr, Staff Secretary)
+  const govHasA = Boolean(a.principalUsthadId || typeof a.swadrUsthadId === 'string' || typeof a.staffSecretaryUsthadId === 'string')
+  const govHasB = Boolean(b.principalUsthadId || typeof b.swadrUsthadId === 'string' || typeof b.staffSecretaryUsthadId === 'string')
+  const govTsA = getConfigSectionTs(a, 'governance', govHasA)
+  const govTsB = getConfigSectionTs(b, 'governance', govHasB)
+  const [govNewer, govOlder, mergedGovTs] = pickPair(govTsA, govTsB, a, b)
+
+  // 8. Custom Passwords + Manager Reset Tombstones
+  const pwdHasA = Boolean(
+    Object.keys(a.customPasswords ?? {}).length > 0 ||
+      Object.keys(a.deletedPasswordKeys ?? {}).length > 0,
+  )
+  const pwdHasB = Boolean(
+    Object.keys(b.customPasswords ?? {}).length > 0 ||
+      Object.keys(b.deletedPasswordKeys ?? {}).length > 0,
+  )
+  const pwdTsA = getConfigSectionTs(a, 'passwords', pwdHasA)
+  const pwdTsB = getConfigSectionTs(b, 'passwords', pwdHasB)
+  const [pwdNewer, pwdOlder, mergedPwdTs] = pickPair(pwdTsA, pwdTsB, a, b)
+  const mergedDeletedPwdKeys: Record<string, number> = {
+    ...(pwdOlder.deletedPasswordKeys ?? {}),
+  }
+  for (const [k, ts] of Object.entries(pwdNewer.deletedPasswordKeys ?? {})) {
+    if (!mergedDeletedPwdKeys[k] || ts > mergedDeletedPwdKeys[k]) {
+      mergedDeletedPwdKeys[k] = ts
+    }
+  }
+  const mergedCustomPasswords: Record<string, string> = {
+    ...(pwdOlder.customPasswords ?? {}),
+    ...(pwdNewer.customPasswords ?? {}),
+  }
+  for (const [k, delTs] of Object.entries(mergedDeletedPwdKeys)) {
+    const newerHasKey = Boolean(pwdNewer.customPasswords?.[k])
+    if (!newerHasKey && delTs >= Math.min(pwdTsA, pwdTsB)) {
+      delete mergedCustomPasswords[k]
+    }
+  }
+
+  // 9. Custom Login IDs
+  const idHasA = Boolean(a.principalLoginId || a.managerLoginId)
+  const idHasB = Boolean(b.principalLoginId || b.managerLoginId)
+  const idTsA = getConfigSectionTs(a, 'loginIds', idHasA)
+  const idTsB = getConfigSectionTs(b, 'loginIds', idHasB)
+  const [idNewer, idOlder, mergedIdTs] = pickPair(idTsA, idTsB, a, b)
+
+  const mergedUpdatedAtMs = Math.max(
+    a.updatedAtMs || 0,
+    b.updatedAtMs || 0,
+    mergedSemTs,
+    maxClassTtTs,
+    mergedStuTs,
+    mergedUstTs,
+    mergedCuTs,
+    mergedLdTs,
+    mergedGovTs,
+    mergedPwdTs,
+    mergedIdTs,
+  )
+
+  return {
+    updatedAtMs: mergedUpdatedAtMs,
+    activeSemester,
+    semesterSyncVersion,
+    bsTimetableVersion: Math.max(2, a.bsTimetableVersion ?? 0, b.bsTimetableVersion ?? 0),
+    arabicTimetableVersion: Math.max(
+      5,
+      a.arabicTimetableVersion ?? 0,
+      b.arabicTimetableVersion ?? 0,
+    ),
+    ...(mergedAddedStudents.length > 0 ? { addedStudents: mergedAddedStudents } : {}),
+    ...(Object.keys(mergedEditedStudents).length > 0 ? { editedStudents: mergedEditedStudents } : {}),
+    ...(mergedRemovedStudentIds.length > 0 ? { removedStudentIds: mergedRemovedStudentIds } : {}),
+    ...(mergedAddedUsthads.length > 0 ? { addedUsthads: mergedAddedUsthads } : {}),
+    ...(Object.keys(mergedEditedUsthads).length > 0 ? { editedUsthads: mergedEditedUsthads } : {}),
+    ...(Object.keys(mergedClassUsthadAssignments).length > 0
+      ? { classUsthadAssignments: mergedClassUsthadAssignments }
+      : {}),
+    ...(Object.keys(mergedClassLeaderAssignments).length > 0
+      ? { classLeaderAssignments: mergedClassLeaderAssignments }
+      : {}),
+    ...(Object.keys(mergedTimetableOverrides).length > 0
+      ? { timetableOverrides: mergedTimetableOverrides }
+      : {}),
+    ...(Object.keys(mergedTimetableUpdatedAtMs).length > 0
+      ? { timetableUpdatedAtMs: mergedTimetableUpdatedAtMs }
+      : {}),
+    ...(govNewer.principalUsthadId ?? govOlder.principalUsthadId
+      ? { principalUsthadId: govNewer.principalUsthadId ?? govOlder.principalUsthadId }
+      : {}),
+    ...(typeof govNewer.swadrUsthadId === 'string'
+      ? { swadrUsthadId: govNewer.swadrUsthadId }
+      : typeof govOlder.swadrUsthadId === 'string'
+        ? { swadrUsthadId: govOlder.swadrUsthadId }
+        : {}),
+    ...(typeof govNewer.staffSecretaryUsthadId === 'string'
+      ? { staffSecretaryUsthadId: govNewer.staffSecretaryUsthadId }
+      : typeof govOlder.staffSecretaryUsthadId === 'string'
+        ? { staffSecretaryUsthadId: govOlder.staffSecretaryUsthadId }
+        : {}),
+    ...(Object.keys(mergedCustomPasswords).length > 0
+      ? { customPasswords: mergedCustomPasswords }
+      : {}),
+    ...(Object.keys(mergedDeletedPwdKeys).length > 0
+      ? { deletedPasswordKeys: mergedDeletedPwdKeys }
+      : {}),
+    ...(idNewer.principalLoginId ?? idOlder.principalLoginId
+      ? { principalLoginId: idNewer.principalLoginId ?? idOlder.principalLoginId }
+      : {}),
+    ...(idNewer.managerLoginId ?? idOlder.managerLoginId
+      ? { managerLoginId: idNewer.managerLoginId ?? idOlder.managerLoginId }
+      : {}),
+    sectionUpdatedAtMs: {
+      ...(mergedSemTs > 0 ? { semester: mergedSemTs } : {}),
+      ...(maxClassTtTs > 0 ? { timetables: maxClassTtTs } : {}),
+      ...(mergedStuTs > 0 ? { students: mergedStuTs } : {}),
+      ...(mergedUstTs > 0 ? { usthads: mergedUstTs } : {}),
+      ...(mergedCuTs > 0 ? { classUsthads: mergedCuTs } : {}),
+      ...(mergedLdTs > 0 ? { leaders: mergedLdTs } : {}),
+      ...(mergedGovTs > 0 ? { governance: mergedGovTs } : {}),
+      ...(mergedPwdTs > 0 ? { passwords: mergedPwdTs } : {}),
+      ...(mergedIdTs > 0 ? { loginIds: mergedIdTs } : {}),
+    },
+  }
 }
 
 export let ACTIVE_SWADR_USTHAD_ID = 'usthad-05'
@@ -3550,33 +3888,24 @@ export function applyAcademyAdminConfig(config: AcademyAdminConfig): void {
 
   CLASS_LEADERS.splice(0, CLASS_LEADERS.length, ...nextLeaders)
 
-  // 5. Rebuild CLASS_SEMESTER_SCHEDULES in-place (reset legacy pre-Arabic overrides automatically)
+  // 5. Rebuild CLASS_SEMESTER_SCHEDULES in-place (preserve v5+ Principal Semester 2 timetable edits)
   const ttOverrides = config.timetableOverrides ?? {}
   const ttVersion = config.arabicTimetableVersion ?? 0
-  const isModernArabicTimetable = ttVersion >= 3
+  const isSem2OfficialBaseline = ttVersion >= 5
   for (const clsName of Object.keys(BASE_TIMETABLES_SNAPSHOT)) {
-    const customTt = isModernArabicTimetable ? ttOverrides[clsName] : undefined
+    const candidateTt = ttOverrides[clsName]
+    const customTt = candidateTt && isSem2OfficialBaseline ? candidateTt : undefined
     if (
       customTt &&
       Array.isArray(customTt.periods) &&
       Array.isArray(customTt.semester1) &&
       Array.isArray(customTt.semester2)
     ) {
-      const normalizedPeriods = customTt.periods.map((p, idx) => {
-        const rawTime = String(p.time || '').trim()
-        // Upgrade old pre-v4 default Period 1 (6:00 am – 7:00 am) to 6:30 am – 7:15 am while keeping any custom timing untouched
-        const isLegacyDefaultP1 =
-          ttVersion < 4 &&
-          idx === 0 &&
-          isJuniorSecondaryFivePeriodClass(clsName) &&
-          rawTime.replace(/\s*[–-]\s*/g, '–').toLowerCase() === '6:00 am–7:00 am'
-        return {
-          ...p,
-          time: isLegacyDefaultP1 ? '6:30 am – 7:15 am' : rawTime,
-        }
-      })
       const normalizedCustom: ClassSemesterTimetable = {
-        periods: normalizedPeriods,
+        periods: customTt.periods.map((p) => ({
+          ...p,
+          time: String(p.time || '').trim(),
+        })),
         semester1: customTt.semester1.map((s) => ({
           subject: normalizeArabicTimetableText(s.subject),
           teacher: sanitizeTimetableTeacher(s.teacher),
@@ -3595,6 +3924,70 @@ export function applyAcademyAdminConfig(config: AcademyAdminConfig): void {
   }
 }
 
+function detectTouchedAcademyConfigSections(
+  prev: AcademyAdminConfig,
+  next: AcademyAdminConfig,
+): AcademyConfigSectionKey[] {
+  const touched: AcademyConfigSectionKey[] = []
+  if (
+    prev.activeSemester !== next.activeSemester ||
+    prev.semesterSyncVersion !== next.semesterSyncVersion
+  ) {
+    touched.push('semester')
+  }
+  if (
+    JSON.stringify(prev.timetableOverrides ?? {}) !== JSON.stringify(next.timetableOverrides ?? {})
+  ) {
+    touched.push('timetables')
+  }
+  if (
+    JSON.stringify(prev.addedStudents ?? []) !== JSON.stringify(next.addedStudents ?? []) ||
+    JSON.stringify(prev.editedStudents ?? {}) !== JSON.stringify(next.editedStudents ?? {}) ||
+    JSON.stringify(prev.removedStudentIds ?? []) !== JSON.stringify(next.removedStudentIds ?? [])
+  ) {
+    touched.push('students')
+  }
+  if (
+    JSON.stringify(prev.addedUsthads ?? []) !== JSON.stringify(next.addedUsthads ?? []) ||
+    JSON.stringify(prev.editedUsthads ?? {}) !== JSON.stringify(next.editedUsthads ?? {})
+  ) {
+    touched.push('usthads')
+  }
+  if (
+    JSON.stringify(prev.classUsthadAssignments ?? {}) !==
+    JSON.stringify(next.classUsthadAssignments ?? {})
+  ) {
+    touched.push('classUsthads')
+  }
+  if (
+    JSON.stringify(prev.classLeaderAssignments ?? {}) !==
+    JSON.stringify(next.classLeaderAssignments ?? {})
+  ) {
+    touched.push('leaders')
+  }
+  if (
+    prev.principalUsthadId !== next.principalUsthadId ||
+    prev.swadrUsthadId !== next.swadrUsthadId ||
+    prev.staffSecretaryUsthadId !== next.staffSecretaryUsthadId
+  ) {
+    touched.push('governance')
+  }
+  if (
+    JSON.stringify(prev.customPasswords ?? {}) !== JSON.stringify(next.customPasswords ?? {}) ||
+    JSON.stringify(prev.deletedPasswordKeys ?? {}) !==
+      JSON.stringify(next.deletedPasswordKeys ?? {})
+  ) {
+    touched.push('passwords')
+  }
+  if (
+    prev.principalLoginId !== next.principalLoginId ||
+    prev.managerLoginId !== next.managerLoginId
+  ) {
+    touched.push('loginIds')
+  }
+  return touched
+}
+
 export function saveAcademyAdminConfig(
   nextConfig: AcademyAdminConfig,
   notificationInput?: {
@@ -3602,11 +3995,37 @@ export function saveAcademyAdminConfig(
     message: string
     targetClass?: string
   },
+  touchedSections?: AcademyConfigSectionKey[],
 ): AcademyAdminConfig {
-  const stamped: AcademyAdminConfig = {
-    ...nextConfig,
-    updatedAtMs: Date.now(),
+  const now = Date.now()
+  const prevLocal = loadAcademyAdminConfig()
+  const detectedSections =
+    touchedSections && touchedSections.length > 0
+      ? touchedSections
+      : detectTouchedAcademyConfigSections(prevLocal, nextConfig)
+
+  const nextSectionTs: NonNullable<AcademyAdminConfig['sectionUpdatedAtMs']> = {
+    ...(prevLocal.sectionUpdatedAtMs ?? {}),
+    ...(nextConfig.sectionUpdatedAtMs ?? {}),
   }
+  for (const sec of detectedSections) {
+    nextSectionTs[sec] = now
+  }
+
+  const candidateStamped: AcademyAdminConfig = {
+    ...nextConfig,
+    sectionUpdatedAtMs: nextSectionTs,
+    updatedAtMs: Math.max(now, (prevLocal.updatedAtMs || 0) + 1),
+  }
+
+  // Merge non-destructively with any latest cloud config already cached in memory
+  const stamped: AcademyAdminConfig = latestRemoteAcademyConfigCache
+    ? mergeAcademyAdminConfigs(latestRemoteAcademyConfigCache, candidateStamped)
+    : candidateStamped
+
+  // Ensure our exact new updatedAtMs is preserved so listeners broadcast cleanly
+  stamped.updatedAtMs = Math.max(stamped.updatedAtMs, candidateStamped.updatedAtMs)
+
   applyAcademyAdminConfig(stamped)
 
   if (typeof window !== 'undefined') {
@@ -3629,7 +4048,7 @@ export function saveAcademyAdminConfig(
         })
       }
 
-      void writeCampusLiveConfigToFirestore(
+      void writeCampusLiveConfigToCloud(
         'academy_admin_config',
         stamped as unknown as Record<string, unknown>,
         stamped.updatedAtMs,
@@ -3752,10 +4171,19 @@ export function resetAccountPasswordByManager(
     return { ok: true, hadCustomPassword: false }
   }
   delete existingMap[cleanKey]
-  saveAcademyAdminConfig({
-    ...current,
-    customPasswords: existingMap,
-  })
+  const nextDeletedPwdKeys = {
+    ...(current.deletedPasswordKeys ?? {}),
+    [cleanKey]: Date.now(),
+  }
+  saveAcademyAdminConfig(
+    {
+      ...current,
+      customPasswords: existingMap,
+      deletedPasswordKeys: nextDeletedPwdKeys,
+    },
+    undefined,
+    ['passwords'],
+  )
   purgeLegacyPlaintextPasswordStorage()
   return { ok: true, hadCustomPassword: true }
 }
@@ -4327,38 +4755,66 @@ export function saveClassTimetableByPrincipal(
   ) {
     return
   }
+  const now = Date.now()
+  const preservedOverrides: Record<string, ClassSemesterTimetable> = {}
+  for (const [clsKey, existingOverride] of Object.entries(current.timetableOverrides ?? {})) {
+    if (existingOverride && (current.arabicTimetableVersion ?? 0) >= 5) {
+      preservedOverrides[clsKey] = existingOverride
+    }
+  }
   const nextTimetables = {
-    ...(current.arabicTimetableVersion && current.arabicTimetableVersion >= 3
-      ? current.timetableOverrides ?? {}
-      : {}),
+    ...preservedOverrides,
     [normClass]: sanitizedTimetable,
   }
+  const nextTimetableUpdatedAtMs = {
+    ...(current.timetableUpdatedAtMs ?? {}),
+    [normClass]: now,
+  }
+  const resolvedSemester: 1 | 2 = activeSemester ?? getActiveSemester()
   saveAcademyAdminConfig(
     {
       ...current,
-      ...(activeSemester ? { activeSemester } : {}),
+      activeSemester: resolvedSemester,
+      semesterSyncVersion: Math.max(2, current.semesterSyncVersion ?? 0),
       bsTimetableVersion: 2,
-      arabicTimetableVersion: 4,
+      arabicTimetableVersion: 5,
       timetableOverrides: nextTimetables,
+      timetableUpdatedAtMs: nextTimetableUpdatedAtMs,
     },
     {
-      title: `Timetable Updated • Class ${normClass}`,
-      message: `Class ${normClass} Arabic timetable and period schedule have been updated by the Principal.`,
+      title: `Timetable Updated • Class ${normClass} (Sem ${resolvedSemester})`,
+      message: `Class ${normClass} Semester ${resolvedSemester} Arabic timetable has been updated by the Principal.`,
       targetClass: normClass,
     },
+    activeSemester ? ['timetables', 'semester'] : ['timetables'],
   )
 }
 
 export function resetClassTimetableByPrincipal(className: string): ClassSemesterTimetable {
   const current = loadAcademyAdminConfig()
   const normClass = normalizeClassName(className)
-  const nextTimetables = { ...(current.timetableOverrides ?? {}) }
-  delete nextTimetables[normClass]
-  saveAcademyAdminConfig({
-    ...current,
-    arabicTimetableVersion: 4,
-    timetableOverrides: nextTimetables,
-  })
+  const nextTimetables: Record<string, ClassSemesterTimetable> = {}
+  if ((current.arabicTimetableVersion ?? 0) >= 5) {
+    for (const [clsKey, existingOverride] of Object.entries(current.timetableOverrides ?? {})) {
+      if (clsKey !== normClass && existingOverride) {
+        nextTimetables[clsKey] = existingOverride
+      }
+    }
+  }
+  const nextTimetableUpdatedAtMs = {
+    ...(current.timetableUpdatedAtMs ?? {}),
+    [normClass]: Date.now(),
+  }
+  saveAcademyAdminConfig(
+    {
+      ...current,
+      arabicTimetableVersion: 5,
+      timetableOverrides: nextTimetables,
+      timetableUpdatedAtMs: nextTimetableUpdatedAtMs,
+    },
+    undefined,
+    ['timetables'],
+  )
   return getDefaultClassTimetable(normClass)
 }
 
@@ -4375,6 +4831,7 @@ export function setActiveSemesterByPrincipal(semester: 1 | 2): void {
       title: `Academic Schedule Switched to Semester ${semester}`,
       message: `All 11 classes are now following the Semester ${semester} timetable.`,
     },
+    ['semester'],
   )
 }
 
@@ -4605,17 +5062,23 @@ export function ensureGovernanceRtdbSync(): void {
               ? getCanonicalUsthadId(val.staffSecretaryUsthadId)
               : ''
             : local.staffSecretaryUsthadId
+        const localGovTs = local.sectionUpdatedAtMs?.governance ?? 0
+        const remoteGovTs = typeof val.updatedAtMs === 'number' ? val.updatedAtMs : 0
         const changed =
           nextPrincipal !== local.principalUsthadId ||
           nextSwadr !== local.swadrUsthadId ||
           nextSecretary !== local.staffSecretaryUsthadId
-        if (changed && (val.updatedAtMs || 0) >= (local.updatedAtMs || 0)) {
+        if (changed && remoteGovTs > 0 && remoteGovTs >= localGovTs) {
           const merged: AcademyAdminConfig = {
             ...local,
             principalUsthadId: nextPrincipal,
             swadrUsthadId: nextSwadr,
             staffSecretaryUsthadId: nextSecretary,
-            updatedAtMs: val.updatedAtMs || local.updatedAtMs || Date.now(),
+            sectionUpdatedAtMs: {
+              ...(local.sectionUpdatedAtMs ?? {}),
+              governance: remoteGovTs,
+            },
+            updatedAtMs: Math.max(remoteGovTs, local.updatedAtMs || 0),
           }
           try {
             window.localStorage.setItem(ACADEMY_ADMIN_CONFIG_STORAGE_KEY, JSON.stringify(merged))
@@ -4696,7 +5159,7 @@ export function saveStaffMeetingRecord(record: StaffMeetingRecord): StaffMeeting
       rtdbRef(rtdb, `${RTDB_STAFF_MEETINGS_PATH}/${sanitizeRtdbKey(stamped.id)}`),
       stamped,
     ).catch(() => {})
-    void writeCampusLiveConfigToFirestore(
+    void writeCampusLiveConfigToCloud(
       'staff_meetings',
       { meetings: sorted.slice(0, 200) },
       stamped.updatedAtMs,
@@ -4717,7 +5180,7 @@ export function deleteStaffMeetingRecord(meetingId: string): void {
   void rtdbRemove(
     rtdbRef(rtdb, `${RTDB_STAFF_MEETINGS_PATH}/${sanitizeRtdbKey(meetingId)}`),
   ).catch(() => {})
-  void writeCampusLiveConfigToFirestore(
+  void writeCampusLiveConfigToCloud(
     'staff_meetings',
     { meetings: remaining.slice(0, 200) },
     Date.now(),
@@ -4787,6 +5250,7 @@ if (typeof window !== 'undefined') {
       applyAcademyAdminConfig(initialConfig)
     }
     ensureGovernanceRtdbSync()
+    ensureLiveCampusRtdbSync()
   } catch {
     // Ignore init errors
   }
@@ -4925,6 +5389,8 @@ export async function pushCampusSyncToServer(payload: {
 
 export async function pullCampusStateFromServer(): Promise<void> {
   if (typeof window === 'undefined') return
+  void fetchLiveCampusConfigFromRtdbRest()
+  void fetchPeriodAttendanceFromRtdbRest()
   void fetchStudentLeavesFromRtdbRest()
   void fetchUsthadLeavesFromRtdbRest()
   const bases = Array.from(new Set(getOrderedSyncBases()))
@@ -4976,24 +5442,14 @@ export async function pullCampusStateFromServer(): Promise<void> {
   const data = validStates[0]
 
   try {
-    // 0. Merge Principal Academy Admin Config (Students, Usthads, Leaders, Timetables)
+    // 0. Merge Principal Academy Admin Config non-destructively (Students, Usthads, Leaders, Timetables, Governance)
     for (const st of validStates) {
       if (
         st.academyAdminConfig &&
         typeof st.academyAdminConfig === 'object' &&
         typeof st.academyAdminConfig.updatedAtMs === 'number'
       ) {
-        const localConfig = loadAcademyAdminConfig()
-        if (st.academyAdminConfig.updatedAtMs > (localConfig.updatedAtMs || 0)) {
-          window.localStorage.setItem(
-            ACADEMY_ADMIN_CONFIG_STORAGE_KEY,
-            JSON.stringify(st.academyAdminConfig),
-          )
-          applyAcademyAdminConfig(st.academyAdminConfig)
-          window.dispatchEvent(new CustomEvent('ics-academy-config-updated'))
-          window.dispatchEvent(new CustomEvent('ics-attendance-updated'))
-          window.dispatchEvent(new CustomEvent('ics-period-attendance-updated'))
-        }
+        applyIncomingAcademyAdminConfig(st.academyAdminConfig, st.academyAdminConfig.updatedAtMs, false)
       }
     }
 
@@ -5261,12 +5717,111 @@ function resolvePortalActorForFirestore(fallbackId?: string): string {
   return resolveStaffOrManagerActorForFirestore().actorId
 }
 
+const RTDB_LIVE_CONFIG_PATH = 'campusChatMeta/__liveConfig'
+const RTDB_PERIOD_ATTENDANCE_PATH = 'campusChatMeta/__periodAttendance'
+let latestRemoteAcademyConfigCache: AcademyAdminConfig | null = null
+let liveCampusRtdbSubscribed = false
+let liveCampusRtdbHydrated = false
+let liveCampusRtdbVisibilityHooked = false
+let liveCampusConfigRestInFlight: Promise<boolean> | null = null
+let lastLiveCampusConfigRestMs = 0
+let periodAttendanceRtdbSubscribed = false
+let periodAttendanceRtdbHydrated = false
+let periodAttendanceRestInFlight: Promise<boolean> | null = null
+let lastPeriodAttendanceRestMs = 0
+let lastReconciledConfigDigest = ''
+
+function compactConfigPayloadForFirestore(
+  configId: CampusLiveConfigId,
+  payload: Record<string, unknown>,
+): Record<string, unknown> {
+  const cleaned = stripUndefinedForFirestore(payload)
+  if (configId !== 'academy_admin_config') return cleaned
+  try {
+    if (JSON.stringify(cleaned).length <= 820_000) return cleaned
+    const cloned = JSON.parse(JSON.stringify(cleaned)) as AcademyAdminConfig
+    if (cloned.editedStudents) {
+      for (const edit of Object.values(cloned.editedStudents)) {
+        if (edit && typeof edit.avatarUrl === 'string' && edit.avatarUrl.startsWith('data:image/')) {
+          delete edit.avatarUrl
+        }
+      }
+    }
+    if (cloned.editedUsthads) {
+      for (const edit of Object.values(cloned.editedUsthads)) {
+        if (edit && typeof edit.avatarUrl === 'string' && edit.avatarUrl.startsWith('data:image/')) {
+          delete edit.avatarUrl
+        }
+      }
+    }
+    return cloned as unknown as Record<string, unknown>
+  } catch {
+    return cleaned
+  }
+}
+
+async function writeCampusLiveConfigToRtdb(
+  configId: CampusLiveConfigId,
+  payload: Record<string, unknown>,
+  updatedAtMs: number,
+): Promise<void> {
+  if (typeof window === 'undefined' || isTestCloudSyncDisabled()) return
+  const safeUpdatedAtMs = Math.max(1, Math.floor(updatedAtMs || Date.now()))
+  const actor = resolveStaffOrManagerActorForFirestore()
+  try {
+    const cleaned = stripUndefinedForFirestore(payload)
+    const envelope = {
+      id: configId,
+      updatedAtMs: safeUpdatedAtMs,
+      updatedByActorId: actor.actorId,
+      updatedByName: actor.actorName,
+      json: JSON.stringify(cleaned),
+    }
+    const path = `${RTDB_LIVE_CONFIG_PATH}/${sanitizeRtdbKey(configId)}`
+    await Promise.allSettled([
+      rtdbSet(rtdbRef(rtdb, path), envelope),
+      fetch(`${RTDB_DATABASE_URL}/${path}.json`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(envelope),
+      }),
+    ])
+  } catch {
+    // Ignore offline RTDB errors
+  }
+}
+
+async function writeCampusLiveConfigToCloud(
+  configId: CampusLiveConfigId,
+  payload: Record<string, unknown>,
+  updatedAtMs: number,
+): Promise<void> {
+  if (typeof window === 'undefined' || isTestCloudSyncDisabled()) return
+  const safeUpdatedAtMs = Math.max(1, Math.floor(updatedAtMs || Date.now()))
+  localLiveConfigWriteMs[configId] = safeUpdatedAtMs
+  try {
+    window.localStorage.setItem(
+      `${FS_LAST_APPLIED_CONFIG_MS_PREFIX}${configId}`,
+      String(safeUpdatedAtMs),
+    )
+  } catch {
+    // Ignore storage errors
+  }
+  if (configId === 'academy_admin_config') {
+    latestRemoteAcademyConfigCache = payload as unknown as AcademyAdminConfig
+  }
+  await Promise.allSettled([
+    writeCampusLiveConfigToRtdb(configId, payload, safeUpdatedAtMs),
+    writeCampusLiveConfigToFirestore(configId, payload, safeUpdatedAtMs),
+  ])
+}
+
 async function writeCampusLiveConfigToFirestore(
   configId: CampusLiveConfigId,
   payload: Record<string, unknown>,
   updatedAtMs: number,
 ): Promise<void> {
-  if (typeof window === 'undefined') return
+  if (typeof window === 'undefined' || isTestCloudSyncDisabled()) return
   const safeUpdatedAtMs = Math.max(1, Math.floor(updatedAtMs || Date.now()))
   localLiveConfigWriteMs[configId] = safeUpdatedAtMs
   try {
@@ -5279,7 +5834,7 @@ async function writeCampusLiveConfigToFirestore(
   }
 
   const actor = resolveStaffOrManagerActorForFirestore()
-  const cleanedPayload = stripUndefinedForFirestore(payload)
+  const cleanedPayload = compactConfigPayloadForFirestore(configId, payload)
   const docRef = doc(db, 'campusLiveConfig', configId)
   const firestorePath = `campusLiveConfig/${configId}`
 
@@ -5312,6 +5867,54 @@ async function writeCampusLiveConfigToFirestore(
       }
     }
   }
+}
+
+async function writePeriodAttendanceToRtdb(
+  sub: PeriodAttendanceSubmission,
+  options?: { isDeleted?: boolean; deletedAtMs?: number },
+): Promise<void> {
+  if (typeof window === 'undefined' || isTestCloudSyncDisabled() || !sub || !sub.key) return
+  const isDeleted = Boolean(options?.isDeleted)
+  const updatedAtMs = Math.max(
+    1,
+    Math.floor(
+      isDeleted
+        ? options?.deletedAtMs || Date.now()
+        : new Date(sub.lastEditedAt || sub.submittedAt || Date.now()).getTime() || Date.now(),
+    ),
+  )
+  try {
+    const rtdbKey = sanitizeRtdbKey(sub.key)
+    const path = `${RTDB_PERIOD_ATTENDANCE_PATH}/${rtdbKey}`
+    const envelope = {
+      key: sub.key,
+      isDeleted,
+      deletedAtMs: isDeleted ? Math.max(0, Math.floor(options?.deletedAtMs || updatedAtMs)) : 0,
+      updatedAtMs,
+      json: JSON.stringify(stripUndefinedForFirestore(sub)),
+    }
+    await Promise.allSettled([
+      rtdbSet(rtdbRef(rtdb, path), envelope),
+      fetch(`${RTDB_DATABASE_URL}/${path}.json`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(envelope),
+      }),
+    ])
+  } catch {
+    // Ignore offline RTDB errors
+  }
+}
+
+async function writePeriodAttendanceToCloud(
+  sub: PeriodAttendanceSubmission,
+  options?: { isDeleted?: boolean; deletedAtMs?: number },
+): Promise<void> {
+  if (typeof window === 'undefined' || isTestCloudSyncDisabled() || !sub || !sub.key) return
+  await Promise.allSettled([
+    writePeriodAttendanceToRtdb(sub, options),
+    writePeriodAttendanceToFirestore(sub, options),
+  ])
 }
 
 async function writePeriodAttendanceToFirestore(
@@ -5413,13 +6016,419 @@ const remotePeriodKeys = new Set<string>()
 const remoteDeletedPeriodKeys = new Set<string>()
 const backfilledPeriodKeys = new Set<string>()
 
+function applyIncomingAcademyAdminConfig(
+  incomingCfg: AcademyAdminConfig,
+  remoteUpdatedAtMs: number,
+  allowReconcilePush = true,
+): void {
+  if (typeof window === 'undefined' || !incomingCfg || typeof incomingCfg !== 'object') return
+  const cfgUpdatedAtMs =
+    typeof incomingCfg.updatedAtMs === 'number' && incomingCfg.updatedAtMs > 0
+      ? incomingCfg.updatedAtMs
+      : remoteUpdatedAtMs
+  if (cfgUpdatedAtMs <= 0) return
+
+  const stampedIncoming: AcademyAdminConfig = {
+    ...incomingCfg,
+    updatedAtMs: cfgUpdatedAtMs,
+  }
+  latestRemoteAcademyConfigCache = latestRemoteAcademyConfigCache
+    ? mergeAcademyAdminConfigs(latestRemoteAcademyConfigCache, stampedIncoming)
+    : stampedIncoming
+
+  latestRemoteConfigMs.academy_admin_config = Math.max(
+    latestRemoteConfigMs.academy_admin_config ?? 0,
+    cfgUpdatedAtMs,
+  )
+
+  const localCfg = loadAcademyAdminConfig()
+  const merged = mergeAcademyAdminConfigs(localCfg, stampedIncoming)
+  const localJson = JSON.stringify(localCfg)
+  const mergedJson = JSON.stringify(merged)
+  const incomingJson = JSON.stringify(stampedIncoming)
+
+  if (mergedJson !== localJson) {
+    try {
+      window.localStorage.setItem(ACADEMY_ADMIN_CONFIG_STORAGE_KEY, mergedJson)
+      window.localStorage.setItem(
+        `${FS_LAST_APPLIED_CONFIG_MS_PREFIX}academy_admin_config`,
+        String(Math.max(remoteUpdatedAtMs, merged.updatedAtMs)),
+      )
+    } catch {
+      // Ignore storage errors
+    }
+    applyAcademyAdminConfig(merged)
+    window.dispatchEvent(new CustomEvent('ics-academy-config-updated'))
+    window.dispatchEvent(new CustomEvent('ics-attendance-updated'))
+    window.dispatchEvent(new CustomEvent('ics-period-attendance-updated'))
+  }
+
+  // If our local device held newer sections that were missing in remote (e.g. concurrent edits across devices),
+  // publish the non-destructively merged state back once so every device converges.
+  if (
+    allowReconcilePush &&
+    !isTestCloudSyncDisabled() &&
+    localCfg.updatedAtMs > 0 &&
+    mergedJson !== incomingJson &&
+    mergedJson !== lastReconciledConfigDigest
+  ) {
+    const hasNewerLocalSection = Object.entries(merged.sectionUpdatedAtMs ?? {}).some(
+      ([sec, ts]) => {
+        const key = sec as AcademyConfigSectionKey
+        const remoteSecTs = stampedIncoming.sectionUpdatedAtMs?.[key] ?? 0
+        return typeof ts === 'number' && ts > remoteSecTs
+      },
+    )
+    if (hasNewerLocalSection) {
+      lastReconciledConfigDigest = mergedJson
+      const bumped: AcademyAdminConfig = {
+        ...merged,
+        updatedAtMs: Math.max(Date.now(), merged.updatedAtMs + 1),
+      }
+      try {
+        window.localStorage.setItem(ACADEMY_ADMIN_CONFIG_STORAGE_KEY, JSON.stringify(bumped))
+      } catch {
+        // Ignore storage errors
+      }
+      void writeCampusLiveConfigToCloud(
+        'academy_admin_config',
+        bumped as unknown as Record<string, unknown>,
+        bumped.updatedAtMs,
+      )
+    }
+  }
+}
+
+function applyIncomingLiveConfigPayload(
+  kind: CampusLiveConfigId,
+  payload: Record<string, unknown>,
+  remoteUpdatedAtMs: number,
+  allowReconcilePush = true,
+): void {
+  if (typeof window === 'undefined' || !payload || typeof payload !== 'object') return
+  if (remoteUpdatedAtMs <= 0) return
+
+  latestRemoteConfigMs[kind] = Math.max(latestRemoteConfigMs[kind] ?? 0, remoteUpdatedAtMs)
+  if (localLiveConfigWriteMs[kind] === remoteUpdatedAtMs) return
+
+  const lastAppliedKey = `${FS_LAST_APPLIED_CONFIG_MS_PREFIX}${kind}`
+  const lastAppliedMs = Number(window.localStorage.getItem(lastAppliedKey) || '0')
+
+  if (kind === 'academy_admin_config') {
+    applyIncomingAcademyAdminConfig(
+      payload as unknown as AcademyAdminConfig,
+      remoteUpdatedAtMs,
+      allowReconcilePush,
+    )
+  } else if (kind === 'custom_notices') {
+    const items = payload.items
+    if (Array.isArray(items) && remoteUpdatedAtMs > lastAppliedMs) {
+      window.localStorage.setItem(CUSTOM_NOTICES_STORAGE_KEY, JSON.stringify(items.slice(0, 100)))
+      window.localStorage.setItem(lastAppliedKey, String(remoteUpdatedAtMs))
+      window.dispatchEvent(new CustomEvent('ics-notices-updated'))
+      window.dispatchEvent(new CustomEvent('ics-attendance-updated'))
+    }
+  } else if (kind === 'attendance_overrides') {
+    const overrides = payload.overrides
+    if (overrides && typeof overrides === 'object' && remoteUpdatedAtMs > lastAppliedMs) {
+      window.localStorage.setItem(ATTENDANCE_OVERRIDES_STORAGE_KEY, JSON.stringify(overrides))
+      window.localStorage.setItem(lastAppliedKey, String(remoteUpdatedAtMs))
+      window.dispatchEvent(new CustomEvent('ics-attendance-updated'))
+    }
+  } else if (kind === 'staff_meetings') {
+    const meetings = payload.meetings
+    if (Array.isArray(meetings) && remoteUpdatedAtMs > lastAppliedMs) {
+      window.localStorage.setItem(STAFF_MEETINGS_STORAGE_KEY, JSON.stringify(meetings.slice(0, 200)))
+      window.localStorage.setItem(lastAppliedKey, String(remoteUpdatedAtMs))
+      window.dispatchEvent(new CustomEvent('ics-staff-meetings-updated'))
+    }
+  }
+}
+
+function applyRtdbLiveConfigSnapshot(
+  rawMap: Record<
+    string,
+    { id?: string; updatedAtMs?: number; json?: string; payload?: Record<string, unknown> }
+  > | null,
+): void {
+  if (typeof window === 'undefined' || !rawMap || typeof rawMap !== 'object') return
+  liveCampusRtdbHydrated = true
+  for (const [key, entry] of Object.entries(rawMap)) {
+    if (!entry || typeof entry !== 'object') continue
+    const kind = (entry.id || key) as CampusLiveConfigId
+    if (
+      kind !== 'academy_admin_config' &&
+      kind !== 'custom_notices' &&
+      kind !== 'attendance_overrides' &&
+      kind !== 'staff_meetings'
+    ) {
+      continue
+    }
+    const ts = typeof entry.updatedAtMs === 'number' ? entry.updatedAtMs : 0
+    if (ts <= 0) continue
+    let parsedPayload: Record<string, unknown> | null = null
+    if (typeof entry.json === 'string' && entry.json.trim()) {
+      try {
+        parsedPayload = JSON.parse(entry.json) as Record<string, unknown>
+      } catch {
+        parsedPayload = null
+      }
+    } else if (entry.payload && typeof entry.payload === 'object') {
+      parsedPayload = entry.payload
+    }
+    if (parsedPayload) {
+      applyIncomingLiveConfigPayload(kind, parsedPayload, ts, true)
+    }
+  }
+  remoteConfigSnapshotReady = true
+  maybeBackfillExistingLocalConfigToFirestore()
+}
+
+function applyRtdbPeriodAttendanceSnapshot(
+  rawMap: Record<
+    string,
+    { key?: string; isDeleted?: boolean; deletedAtMs?: number; updatedAtMs?: number; json?: string }
+  > | null,
+): void {
+  if (typeof window === 'undefined' || !rawMap || typeof rawMap !== 'object') return
+  periodAttendanceRtdbHydrated = true
+  try {
+    const localSubs = loadPeriodAttendanceSubmissions()
+    const mergedSubs: Record<string, PeriodAttendanceSubmission> = { ...localSubs }
+    const localDeleted = loadDeletedPeriodKeys()
+    const mergedDeleted: Record<string, number> = { ...localDeleted }
+
+    let subsChanged = false
+    let deletedChanged = false
+
+    for (const entry of Object.values(rawMap)) {
+      if (!entry || typeof entry !== 'object') continue
+      const remoteUpdatedAtMs = typeof entry.updatedAtMs === 'number' ? entry.updatedAtMs : 0
+      if (remoteUpdatedAtMs <= 0) continue
+
+      let parsedSub: PeriodAttendanceSubmission | null = null
+      if (typeof entry.json === 'string' && entry.json.trim()) {
+        try {
+          parsedSub = JSON.parse(entry.json) as PeriodAttendanceSubmission
+        } catch {
+          parsedSub = null
+        }
+      }
+      const key = entry.key || parsedSub?.key
+      if (!key) continue
+
+      if (entry.isDeleted === true) {
+        remoteDeletedPeriodKeys.add(key)
+        const delTs =
+          typeof entry.deletedAtMs === 'number' && entry.deletedAtMs > 0
+            ? entry.deletedAtMs
+            : remoteUpdatedAtMs
+        if (!mergedDeleted[key] || delTs > mergedDeleted[key]) {
+          mergedDeleted[key] = delTs
+          deletedChanged = true
+        }
+        const existing = mergedSubs[key]
+        if (existing) {
+          const existingMs = new Date(existing.lastEditedAt || existing.submittedAt || 0).getTime()
+          if (delTs >= existingMs) {
+            delete mergedSubs[key]
+            subsChanged = true
+          }
+        }
+        continue
+      }
+
+      if (!parsedSub) continue
+      remotePeriodKeys.add(key)
+      const existingDelTs = mergedDeleted[key] || 0
+      if (existingDelTs > remoteUpdatedAtMs) continue
+
+      const existing = mergedSubs[key]
+      const existingMs = existing
+        ? new Date(existing.lastEditedAt || existing.submittedAt || 0).getTime()
+        : 0
+      if (
+        !existing ||
+        remoteUpdatedAtMs > existingMs ||
+        (remoteUpdatedAtMs >= existingMs && !isPeriodSubmissionDataIdentical(existing, parsedSub))
+      ) {
+        mergedSubs[key] = parsedSub
+        if (key in mergedDeleted && remoteUpdatedAtMs > mergedDeleted[key]) {
+          delete mergedDeleted[key]
+          deletedChanged = true
+        }
+        subsChanged = true
+      }
+    }
+
+    if (deletedChanged) {
+      saveDeletedPeriodKeys(mergedDeleted)
+    }
+    if (subsChanged) {
+      window.localStorage.setItem(PERIOD_ATTENDANCE_STORAGE_KEY, JSON.stringify(mergedSubs))
+      window.dispatchEvent(new CustomEvent('ics-period-attendance-updated'))
+      window.dispatchEvent(new CustomEvent('ics-attendance-updated'))
+    }
+    remotePeriodSnapshotReady = true
+    maybeBackfillExistingPeriodAttendanceToFirestore()
+  } catch {
+    // Ignore RTDB period snapshot errors
+  }
+}
+
+export async function fetchLiveCampusConfigFromRtdbRest(force = false): Promise<boolean> {
+  if (typeof window === 'undefined' || isTestCloudSyncDisabled()) return false
+  const now = Date.now()
+  if (!force && liveCampusRtdbHydrated && now - lastLiveCampusConfigRestMs < 8_000) return true
+  if (liveCampusConfigRestInFlight) return liveCampusConfigRestInFlight
+  lastLiveCampusConfigRestMs = now
+  liveCampusConfigRestInFlight = (async () => {
+    try {
+      const res = await fetch(`${RTDB_DATABASE_URL}/${RTDB_LIVE_CONFIG_PATH}.json`, {
+        method: 'GET',
+        cache: 'no-store',
+      })
+      if (!res.ok) return false
+      const data = (await res.json()) as Record<
+        string,
+        { id?: string; updatedAtMs?: number; json?: string; payload?: Record<string, unknown> }
+      > | null
+      if (data && typeof data === 'object') {
+        applyRtdbLiveConfigSnapshot(data)
+        return true
+      }
+      return false
+    } catch {
+      return false
+    } finally {
+      liveCampusConfigRestInFlight = null
+    }
+  })()
+  return liveCampusConfigRestInFlight
+}
+
+export async function fetchPeriodAttendanceFromRtdbRest(force = false): Promise<boolean> {
+  if (typeof window === 'undefined' || isTestCloudSyncDisabled()) return false
+  const now = Date.now()
+  if (!force && periodAttendanceRtdbHydrated && now - lastPeriodAttendanceRestMs < 8_000) return true
+  if (periodAttendanceRestInFlight) return periodAttendanceRestInFlight
+  lastPeriodAttendanceRestMs = now
+  periodAttendanceRestInFlight = (async () => {
+    try {
+      const res = await fetch(`${RTDB_DATABASE_URL}/${RTDB_PERIOD_ATTENDANCE_PATH}.json`, {
+        method: 'GET',
+        cache: 'no-store',
+      })
+      if (!res.ok) return false
+      const data = (await res.json()) as Record<
+        string,
+        { key?: string; isDeleted?: boolean; deletedAtMs?: number; updatedAtMs?: number; json?: string }
+      > | null
+      if (data && typeof data === 'object') {
+        applyRtdbPeriodAttendanceSnapshot(data)
+        return true
+      }
+      return false
+    } catch {
+      return false
+    } finally {
+      periodAttendanceRestInFlight = null
+    }
+  })()
+  return periodAttendanceRestInFlight
+}
+
+/**
+ * Real-time Firebase RTDB sync (<200ms, immune to Firestore daily read quotas) for:
+ * - Timetables, Active Semester, Students, Usthads, Leaders, Governance, Passwords, Login IDs
+ * - Custom Notices & Holidays, Monthly Attendance Overrides, Staff Meetings
+ * - Daily Period Attendance Submissions, Substitutions, Not Held statuses & Resets
+ */
+export function ensureLiveCampusRtdbSync(): void {
+  if (typeof window === 'undefined' || isTestCloudSyncDisabled()) return
+
+  if (!liveCampusRtdbHydrated) {
+    void fetchLiveCampusConfigFromRtdbRest()
+  }
+  if (!periodAttendanceRtdbHydrated) {
+    void fetchPeriodAttendanceFromRtdbRest()
+  }
+
+  if (!liveCampusRtdbVisibilityHooked) {
+    liveCampusRtdbVisibilityHooked = true
+    const rehydrateOnResume = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchLiveCampusConfigFromRtdbRest()
+        void fetchPeriodAttendanceFromRtdbRest()
+      }
+    }
+    window.addEventListener('online', () => {
+      void fetchLiveCampusConfigFromRtdbRest(true)
+      void fetchPeriodAttendanceFromRtdbRest(true)
+    })
+    document.addEventListener('visibilitychange', rehydrateOnResume)
+  }
+
+  if (!liveCampusRtdbSubscribed) {
+    liveCampusRtdbSubscribed = true
+    try {
+      onValue(
+        rtdbRef(rtdb, RTDB_LIVE_CONFIG_PATH),
+        (snapshot) => {
+          const val = snapshot.val() as Record<
+            string,
+            { id?: string; updatedAtMs?: number; json?: string; payload?: Record<string, unknown> }
+          > | null
+          applyRtdbLiveConfigSnapshot(val)
+        },
+        () => {
+          liveCampusRtdbSubscribed = false
+          void fetchLiveCampusConfigFromRtdbRest(true)
+        },
+      )
+    } catch {
+      liveCampusRtdbSubscribed = false
+      void fetchLiveCampusConfigFromRtdbRest(true)
+    }
+  }
+
+  if (!periodAttendanceRtdbSubscribed) {
+    periodAttendanceRtdbSubscribed = true
+    try {
+      onValue(
+        rtdbRef(rtdb, RTDB_PERIOD_ATTENDANCE_PATH),
+        (snapshot) => {
+          const val = snapshot.val() as Record<
+            string,
+            {
+              key?: string
+              isDeleted?: boolean
+              deletedAtMs?: number
+              updatedAtMs?: number
+              json?: string
+            }
+          > | null
+          applyRtdbPeriodAttendanceSnapshot(val)
+        },
+        () => {
+          periodAttendanceRtdbSubscribed = false
+          void fetchPeriodAttendanceFromRtdbRest(true)
+        },
+      )
+    } catch {
+      periodAttendanceRtdbSubscribed = false
+      void fetchPeriodAttendanceFromRtdbRest(true)
+    }
+  }
+}
+
 function maybeBackfillExistingLocalConfigToFirestore(): void {
-  if (typeof window === 'undefined' || !remoteConfigSnapshotReady) return
+  if (typeof window === 'undefined' || !remoteConfigSnapshotReady || isTestCloudSyncDisabled()) return
   try {
     const session = getCurrentSessionIdentity()
-    if (!session.isPrincipal && !session.isStaff) return
+    if (!session.isPrincipal && !session.isStaff && session.role !== 'institution') return
 
-    // 1. Backfill previously saved Principal academy_admin_config (Timetables, Semester, Rosters)
+    // 1. Backfill previously saved Principal academy_admin_config non-destructively (merged with remote)
     const rawLocalCfg = window.localStorage.getItem(ACADEMY_ADMIN_CONFIG_STORAGE_KEY)
     if (rawLocalCfg) {
       const localCfg = loadAcademyAdminConfig()
@@ -5430,19 +6439,22 @@ function maybeBackfillExistingLocalConfigToFirestore(): void {
         localTs > remoteTs &&
         localLiveConfigWriteMs.academy_admin_config !== localTs
       ) {
-        void writeCampusLiveConfigToFirestore(
+        const safeMerged = latestRemoteAcademyConfigCache
+          ? mergeAcademyAdminConfigs(latestRemoteAcademyConfigCache, localCfg)
+          : localCfg
+        void writeCampusLiveConfigToCloud(
           'academy_admin_config',
-          localCfg as unknown as Record<string, unknown>,
-          localTs,
+          safeMerged as unknown as Record<string, unknown>,
+          Math.max(localTs, safeMerged.updatedAtMs),
         )
       }
     }
 
-    // 2. Backfill previously saved custom notices & official holidays if Firestore has none yet
+    // 2. Backfill previously saved custom notices & official holidays if cloud has none yet
     if (!latestRemoteConfigMs.custom_notices && !localLiveConfigWriteMs.custom_notices) {
       const localNotices = loadCustomNotices()
       if (localNotices.length > 0) {
-        void writeCampusLiveConfigToFirestore(
+        void writeCampusLiveConfigToCloud(
           'custom_notices',
           { items: localNotices.slice(0, 100) },
           Date.now(),
@@ -5450,11 +6462,11 @@ function maybeBackfillExistingLocalConfigToFirestore(): void {
       }
     }
 
-    // 3. Backfill previously saved monthly attendance overrides if Firestore has none yet
+    // 3. Backfill previously saved monthly attendance overrides if cloud has none yet
     if (!latestRemoteConfigMs.attendance_overrides && !localLiveConfigWriteMs.attendance_overrides) {
       const localOverrides = loadAttendanceOverrides()
       if (Object.keys(localOverrides).length > 0) {
-        void writeCampusLiveConfigToFirestore(
+        void writeCampusLiveConfigToCloud(
           'attendance_overrides',
           { overrides: localOverrides },
           Date.now(),
@@ -5462,11 +6474,11 @@ function maybeBackfillExistingLocalConfigToFirestore(): void {
       }
     }
 
-    // 4. Backfill previously saved staff meetings if Firestore has none yet
+    // 4. Backfill previously saved staff meetings if cloud has none yet
     if (!latestRemoteConfigMs.staff_meetings && !localLiveConfigWriteMs.staff_meetings) {
       const localMeetings = loadStaffMeetings()
       if (localMeetings.length > 0) {
-        void writeCampusLiveConfigToFirestore(
+        void writeCampusLiveConfigToCloud(
           'staff_meetings',
           { meetings: localMeetings.slice(0, 200) },
           Date.now(),
@@ -5479,7 +6491,7 @@ function maybeBackfillExistingLocalConfigToFirestore(): void {
 }
 
 function maybeBackfillExistingPeriodAttendanceToFirestore(): void {
-  if (typeof window === 'undefined' || !remotePeriodSnapshotReady) return
+  if (typeof window === 'undefined' || !remotePeriodSnapshotReady || isTestCloudSyncDisabled()) return
   try {
     const session = getCurrentSessionIdentity()
     if (!session.isPrincipal && !session.isStaff && session.role !== 'class-leader') return
@@ -5491,7 +6503,7 @@ function maybeBackfillExistingPeriodAttendanceToFirestore(): void {
         !backfilledPeriodKeys.has(key)
       ) {
         backfilledPeriodKeys.add(key)
-        void writePeriodAttendanceToFirestore(sub)
+        void writePeriodAttendanceToCloud(sub)
       }
     }
   } catch {
@@ -5500,24 +6512,27 @@ function maybeBackfillExistingPeriodAttendanceToFirestore(): void {
 }
 
 /**
- * Uploads any previously saved localStorage campus edits (from before live Firestore sync)
- * safely to Firestore when Principal, Usthad, or Class Leader opens their dashboard.
+ * Uploads any previously saved localStorage campus edits safely to RTDB + Firestore
+ * when Principal, Usthad, Manager, or Class Leader opens their dashboard.
  */
 export function syncExistingLocalCampusDataToFirestore(): void {
   if (typeof window === 'undefined') return
+  ensureLiveCampusRtdbSync()
   ensureLiveCampusFirestoreSync()
   maybeBackfillExistingLocalConfigToFirestore()
   maybeBackfillExistingPeriodAttendanceToFirestore()
 }
 
 /**
- * Real-time Firestore sync (<200ms) across every Student, Class Leader, Usthad, Principal, and Manager device:
- * 1. /campusLiveConfig: Timetables, Active Semester, Student/Usthad/Leader Rosters, Announcements & Holidays,
+ * Real-time RTDB + Firestore sync (<200ms) across every Student, Class Leader, Usthad, Principal, and Manager device:
+ * 1. Live Config: Timetables, Active Semester, Student/Usthad/Leader Rosters, Announcements & Holidays,
  *    Monthly Attendance Overrides, Staff Meetings, and Manager Governance.
- * 2. /campusPeriodAttendance: Daily Period-by-Period Attendance, Substitutions, Not Held status, and resets.
+ * 2. Period Attendance: Daily Period-by-Period Attendance, Substitutions, Not Held status, and resets.
  */
 export function ensureLiveCampusFirestoreSync(): void {
-  if (typeof window === 'undefined' || liveCampusFirestoreSubscribed) return
+  if (typeof window === 'undefined') return
+  ensureLiveCampusRtdbSync()
+  if (liveCampusFirestoreSubscribed) return
   liveCampusFirestoreSubscribed = true
 
   // 1. Live campus config listener (4 documents total: academy_admin_config, custom_notices, attendance_overrides, staff_meetings)
@@ -5542,79 +6557,7 @@ export function ensureLiveCampusFirestoreSync(): void {
             const remoteUpdatedAtMs = typeof raw.updatedAtMs === 'number' ? raw.updatedAtMs : 0
             if (remoteUpdatedAtMs <= 0) return
 
-            latestRemoteConfigMs[kind] = Math.max(
-              latestRemoteConfigMs[kind] ?? 0,
-              remoteUpdatedAtMs,
-            )
-
-            // Skip immediate echo of our own identical write
-            if (localLiveConfigWriteMs[kind] === remoteUpdatedAtMs) return
-
-            const lastAppliedKey = `${FS_LAST_APPLIED_CONFIG_MS_PREFIX}${kind}`
-            const lastAppliedMs = Number(window.localStorage.getItem(lastAppliedKey) || '0')
-
-            if (kind === 'academy_admin_config') {
-              const incomingCfg = raw.payload as unknown as AcademyAdminConfig
-              const cfgUpdatedAtMs =
-                typeof incomingCfg.updatedAtMs === 'number' && incomingCfg.updatedAtMs > 0
-                  ? incomingCfg.updatedAtMs
-                  : remoteUpdatedAtMs
-              latestRemoteConfigMs.academy_admin_config = Math.max(
-                latestRemoteConfigMs.academy_admin_config ?? 0,
-                cfgUpdatedAtMs,
-              )
-              const localCfg = loadAcademyAdminConfig()
-              const localUpdatedAtMs = localCfg.updatedAtMs || 0
-              const shouldApplyRemoteConfig =
-                cfgUpdatedAtMs > localUpdatedAtMs ||
-                (cfgUpdatedAtMs === localUpdatedAtMs && remoteUpdatedAtMs !== lastAppliedMs)
-              if (shouldApplyRemoteConfig) {
-                const stampedRemote: AcademyAdminConfig = {
-                  ...incomingCfg,
-                  updatedAtMs: cfgUpdatedAtMs,
-                }
-                window.localStorage.setItem(
-                  ACADEMY_ADMIN_CONFIG_STORAGE_KEY,
-                  JSON.stringify(stampedRemote),
-                )
-                window.localStorage.setItem(lastAppliedKey, String(remoteUpdatedAtMs))
-                applyAcademyAdminConfig(stampedRemote)
-                window.dispatchEvent(new CustomEvent('ics-academy-config-updated'))
-                window.dispatchEvent(new CustomEvent('ics-attendance-updated'))
-                window.dispatchEvent(new CustomEvent('ics-period-attendance-updated'))
-              }
-            } else if (kind === 'custom_notices') {
-              const items = raw.payload.items
-              if (Array.isArray(items) && remoteUpdatedAtMs !== lastAppliedMs) {
-                window.localStorage.setItem(
-                  CUSTOM_NOTICES_STORAGE_KEY,
-                  JSON.stringify(items.slice(0, 100)),
-                )
-                window.localStorage.setItem(lastAppliedKey, String(remoteUpdatedAtMs))
-                window.dispatchEvent(new CustomEvent('ics-notices-updated'))
-                window.dispatchEvent(new CustomEvent('ics-attendance-updated'))
-              }
-            } else if (kind === 'attendance_overrides') {
-              const overrides = raw.payload.overrides
-              if (overrides && typeof overrides === 'object' && remoteUpdatedAtMs !== lastAppliedMs) {
-                window.localStorage.setItem(
-                  ATTENDANCE_OVERRIDES_STORAGE_KEY,
-                  JSON.stringify(overrides),
-                )
-                window.localStorage.setItem(lastAppliedKey, String(remoteUpdatedAtMs))
-                window.dispatchEvent(new CustomEvent('ics-attendance-updated'))
-              }
-            } else if (kind === 'staff_meetings') {
-              const meetings = raw.payload.meetings
-              if (Array.isArray(meetings) && remoteUpdatedAtMs !== lastAppliedMs) {
-                window.localStorage.setItem(
-                  STAFF_MEETINGS_STORAGE_KEY,
-                  JSON.stringify(meetings.slice(0, 200)),
-                )
-                window.localStorage.setItem(lastAppliedKey, String(remoteUpdatedAtMs))
-                window.dispatchEvent(new CustomEvent('ics-staff-meetings-updated'))
-              }
-            }
+            applyIncomingLiveConfigPayload(kind, raw.payload, remoteUpdatedAtMs, true)
           } catch {
             // Ignore malformed doc
           }

@@ -264,140 +264,334 @@ export function isJuniorSecondaryFivePeriodClass(className: string): boolean {
   return norm === '10th' || norm === '9th' || norm === '8th'
 }
 
-function buildIdenticalSemesterSchedule(
+function buildDualSemesterSchedule(
   periodTimings: PeriodTiming[],
-  slots: TimetableSlot[],
+  semester1Slots: TimetableSlot[],
+  semester2Slots: TimetableSlot[],
 ): ClassSemesterTimetable {
   const clonedPeriods = periodTimings.map((p) => ({ ...p }))
-  const clonedSlots = slots.map((s) => ({
-    subject: normalizeArabicTimetableText(s.subject),
-    teacher: String(s.teacher || '').trim(),
-  }))
+  const normalizeSlots = (slots: TimetableSlot[]) =>
+    slots.map((s) => ({
+      subject: normalizeArabicTimetableText(s.subject),
+      teacher: String(s.teacher || '').trim(),
+    }))
   return {
     periods: clonedPeriods,
-    semester1: clonedSlots.map((s) => ({ ...s })),
-    semester2: clonedSlots.map((s) => ({ ...s })),
+    semester1: normalizeSlots(semester1Slots),
+    semester2: normalizeSlots(semester2Slots),
   }
 }
 
+const BS5_PERIOD_TIMINGS: PeriodTiming[] = ARABIC_SENIOR_PERIOD_TIMINGS.map((p, idx) =>
+  idx === 7 ? { ...p, time: '1:45 pm – 2:30 pm' } : { ...p },
+)
+
+const TENTH_PERIOD_TIMINGS: PeriodTiming[] = [
+  { label: 'Period 1', time: '6:15 am – 6:40 am' },
+  { label: 'Period 2', time: '6:40 am – 7:10 am' },
+  { label: 'Period 3', time: '7:10 am – 7:50 am' },
+  { label: 'Period 4', time: '8:30 am – 9:10 am' },
+  { label: 'Period 5', time: '3:15 pm – 4:00 pm' },
+]
+
+const NINTH_PERIOD_TIMINGS: PeriodTiming[] = [
+  { label: 'Period 1', time: '6:00 am – 7:00 am' },
+  { label: 'Period 2', time: '7:15 am – 8:00 am' },
+  { label: 'Period 3', time: '8:00 am – 8:30 am' },
+  { label: 'Period 4', time: '8:30 am – 9:10 am' },
+  { label: 'Period 5', time: '3:15 pm – 4:00 pm' },
+]
+
 export const CLASS_SEMESTER_SCHEDULES: Record<string, ClassSemesterTimetable> = {
-  'BS 5': buildIdenticalSemesterSchedule(ARABIC_SENIOR_PERIOD_TIMINGS, [
-    { subject: 'البخاري', teacher: 'الأستاذ شيخنا' },
-    { subject: '', teacher: '' },
-    { subject: 'الأبواب المختارة من المحلي', teacher: 'الأستاذ مدلاج الأحسني' },
-    { subject: 'شرح العقائد', teacher: 'الأستاذ شيخنا' },
-    { subject: 'البخاري', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
-    { subject: 'أوقليدس', teacher: 'الأستاذ مدلاج الأحسني' },
-    { subject: '', teacher: '' },
-    { subject: 'جمع الجوامع', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
-    { subject: 'المحلي', teacher: 'الأستاذ مصطفى الثقافي' },
-    { subject: 'البيضاوي', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
-  ]),
-  'BS 4': buildIdenticalSemesterSchedule(ARABIC_SENIOR_PERIOD_TIMINGS, [
-    { subject: 'المحلي', teacher: 'الأستاذ مدلاج الأحسني' },
-    { subject: 'جمع الجوامع', teacher: 'الأستاذ شيخنا' },
-    { subject: 'مختصر المعاني', teacher: 'الأستاذ ياسر الأحسني' },
-    { subject: 'مشكاة المصابيح', teacher: 'الأستاذ مصطفى الثقافي' },
-    { subject: 'الخلافة الراشدة', teacher: 'الأستاذ عبد الرزاق الثقافي' },
-    { subject: 'اللغة الأردية', teacher: 'الأستاذ إسماعيل العدني' },
-    { subject: 'تفسير الجلالين', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
-    { subject: 'الرشيدية', teacher: 'الأستاذ مدلاج الأحسني' },
-    { subject: '', teacher: '' },
-    { subject: '', teacher: '' },
-  ]),
-  'BS 3': buildIdenticalSemesterSchedule(ARABIC_SENIOR_PERIOD_TIMINGS, [
-    { subject: 'المنهاج الصغير', teacher: 'الأستاذ ياسر الأحسني' },
-    { subject: 'مشكاة المصابيح', teacher: 'الأستاذ عبد الرزاق الثقافي' },
-    { subject: 'المحلي', teacher: 'الأستاذ مصطفى الثقافي' },
-    { subject: 'وقت الإستحمام والغسيل', teacher: '' },
-    { subject: 'مختصر المعاني', teacher: 'الأستاذ مصطفى الثقافي' },
-    { subject: 'اللغة الأردية', teacher: 'الأستاذ إسماعيل العدني' },
-    { subject: 'تفسير الجلالين', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
-    { subject: 'فتح المعين', teacher: 'الأستاذ ياسر الأحسني' },
-    { subject: '', teacher: '' },
-    { subject: '', teacher: '' },
-  ]),
-  'BS 2': buildIdenticalSemesterSchedule(ARABIC_SENIOR_PERIOD_TIMINGS, [
-    { subject: 'المنهاج الصغير', teacher: 'الأستاذ ياسر الأحسني' },
-    { subject: 'مشكاة المصابيح', teacher: 'الأستاذ عبد الرزاق الثقافي' },
-    { subject: 'ألفية ابن مالك', teacher: 'الأستاذ عبد الرزاق الثقافي' },
-    { subject: 'تفسير الجلالين', teacher: 'الأستاذ إسماعيل العدني' },
-    { subject: 'مختصر المعاني', teacher: 'الأستاذ مصطفى الثقافي' },
-    { subject: 'فتح المعين', teacher: 'الأستاذ ياسر الأحسني' },
-    { subject: 'وقت الإستحمام والغسيل', teacher: '' },
-    { subject: 'شرح التهذيب', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
-    { subject: '', teacher: '' },
-    { subject: '', teacher: '' },
-  ]),
-  'BS 1': buildIdenticalSemesterSchedule(ARABIC_SENIOR_PERIOD_TIMINGS, [
-    { subject: 'مشكاة المصابيح', teacher: 'الأستاذ مصطفى الثقافي' },
-    { subject: 'الإنشاء', teacher: 'الأستاذ ياسر الأحسني' },
-    { subject: 'المدخل', teacher: 'الأستاذ إسماعيل العدني' },
-    { subject: 'فتح المعين', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
-    { subject: 'ألفية ابن مالك', teacher: 'الأستاذ مدلاج الأحسني' },
-    { subject: 'وقت الإستحمام والغسيل', teacher: '' },
-    { subject: 'اللغة الأردية', teacher: 'الأستاذ إسماعيل العدني' },
-    { subject: '', teacher: '' },
-    { subject: '', teacher: '' },
-    { subject: '', teacher: '' },
-  ]),
-  'HS 2A': buildIdenticalSemesterSchedule(ARABIC_SENIOR_PERIOD_TIMINGS, [
-    { subject: 'SCHOOL CLASSES', teacher: '' },
-    { subject: 'SCHOOL CLASSES', teacher: '' },
-    { subject: 'SCHOOL CLASSES', teacher: '' },
-    { subject: 'SCHOOL CLASSES', teacher: '' },
-    { subject: 'SCHOOL CLASSES', teacher: '' },
-    { subject: 'ألفية ابن مالك', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
-    { subject: 'المدخل', teacher: 'الأستاذ علاء الدين الأحسني' },
-    { subject: 'فتح المعين', teacher: 'الأستاذ مصطفى الثقافي' },
-    { subject: 'مشكاة المصابيح', teacher: 'الأستاذ عبد الرزاق الثقافي' },
-    { subject: 'وقت الإستحمام أو قواعد الإملاء', teacher: 'الأستاذ مدلاج الأحسني' },
-  ]),
-  'HS 2B': buildIdenticalSemesterSchedule(ARABIC_SENIOR_PERIOD_TIMINGS, [
-    { subject: 'SCHOOL CLASSES', teacher: '' },
-    { subject: 'SCHOOL CLASSES', teacher: '' },
-    { subject: 'SCHOOL CLASSES', teacher: '' },
-    { subject: 'SCHOOL CLASSES', teacher: '' },
-    { subject: 'SCHOOL CLASSES', teacher: '' },
-    { subject: 'وقت الإستحمام والغسيل', teacher: '' },
-    { subject: 'قطر الندى', teacher: 'الأستاذ مصطفى الثقافي' },
-    { subject: 'خلاصة الفقه الإسلامية', teacher: 'الأستاذ عبد الرزاق الثقافي' },
-    { subject: 'رياض الصالحين', teacher: 'الأستاذ مصطفى الثقافي' },
-    { subject: 'اقرأ', teacher: 'الأستاذ ياسر الأحسني' },
-  ]),
-  'HS 1': buildIdenticalSemesterSchedule(ARABIC_SENIOR_PERIOD_TIMINGS, [
-    { subject: 'SCHOOL CLASSES', teacher: '' },
-    { subject: 'SCHOOL CLASSES', teacher: '' },
-    { subject: 'SCHOOL CLASSES', teacher: '' },
-    { subject: 'SCHOOL CLASSES', teacher: '' },
-    { subject: 'SCHOOL CLASSES', teacher: '' },
-    { subject: 'قطر الندى', teacher: 'الأستاذ مصطفى الثقافي' },
-    { subject: 'خلاصة الفقه', teacher: 'الأستاذ عبد الرزاق الثقافي' },
-    { subject: 'سلسلة اللغة العربية', teacher: 'الأستاذ إسماعيل العدني' },
-    { subject: 'رياض الصالحين', teacher: 'الأستاذ مصطفى الثقافي' },
-    { subject: 'وقت الإستحمام والغسيل', teacher: '' },
-  ]),
-  '10th': buildIdenticalSemesterSchedule(ARABIC_JUNIOR_HS_PERIOD_TIMINGS, [
-    { subject: 'كتاب النحو', teacher: 'الأستاذ عبد الرزاق الثقافي' },
-    { subject: 'خلاصة الفقه الإسلامية', teacher: 'الأستاذ فواز الثقافي' },
-    { subject: 'الرياضة', teacher: '' },
-    { subject: 'الإستحمام والغسيل والفطور', teacher: '' },
-    { subject: 'الصرف', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
-  ]),
-  '9th': buildIdenticalSemesterSchedule(ARABIC_JUNIOR_HS_PERIOD_TIMINGS, [
-    { subject: 'خلاصة الفقه الإسلامية', teacher: 'الأستاذ فواز الثقافي' },
-    { subject: 'الرياضة', teacher: '' },
-    { subject: 'الإستحمام والغسيل والفطور', teacher: '' },
-    { subject: 'الصرف', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
-    { subject: 'كتاب النحو', teacher: 'الأستاذ مدلاج الأحسني' },
-  ]),
-  '8th': buildIdenticalSemesterSchedule(ARABIC_JUNIOR_HS_PERIOD_TIMINGS, [
-    { subject: 'الرياضة والإستحمام', teacher: '' },
-    { subject: 'الصرف', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
-    { subject: 'الفطور', teacher: '' },
-    { subject: 'خلاصة الفقه الإسلامية', teacher: 'الأستاذ هاشم الثقافي' },
-    { subject: 'كتاب النحو', teacher: 'الأستاذ عبد الرزاق الثقافي' },
-  ]),
+  'BS 5': buildDualSemesterSchedule(
+    BS5_PERIOD_TIMINGS,
+    // Semester 1 (2026-27)
+    [
+      { subject: 'البخاري', teacher: 'الأستاذ شيخنا' },
+      { subject: '', teacher: '' },
+      { subject: 'الأبواب المختارة من المحلي', teacher: 'الأستاذ مدلاج الأحسني' },
+      { subject: 'شرح العقائد', teacher: 'الأستاذ شيخنا' },
+      { subject: 'البخاري', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
+      { subject: 'أوقليدس', teacher: 'الأستاذ مدلاج الأحسني' },
+      { subject: '', teacher: '' },
+      { subject: 'جمع الجوامع', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
+      { subject: 'المحلي', teacher: 'الأستاذ مصطفى الثقافي' },
+      { subject: 'البيضاوي', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
+    ],
+    // Official Semester 2 (Dec 2026 – May 2027)
+    [
+      { subject: 'صحيح البخاري', teacher: 'الأستاذ شيخنا' },
+      { subject: '', teacher: '' },
+      { subject: 'جمع الجوامع', teacher: 'الأستاذ عبد الرزاق الثقافي' },
+      { subject: 'شرح العقائد', teacher: 'الأستاذ شيخنا' },
+      { subject: 'ملا حسن', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
+      { subject: 'وقت الإستحمام والغسيل', teacher: '' },
+      { subject: 'المحلي', teacher: 'الأستاذ مصطفى الثقافي' },
+      { subject: 'المحلي', teacher: 'الأستاذ مدلاج الأحسني' },
+      { subject: 'تفسير البيضاوي', teacher: 'الأستاذ شيخنا' },
+      { subject: 'جمع الجوامع', teacher: 'الأستاذ مصطفى الثقافي' },
+    ],
+  ),
+  'BS 4': buildDualSemesterSchedule(
+    ARABIC_SENIOR_PERIOD_TIMINGS,
+    // Semester 1 (2026-27)
+    [
+      { subject: 'المحلي', teacher: 'الأستاذ مدلاج الأحسني' },
+      { subject: 'جمع الجوامع', teacher: 'الأستاذ شيخنا' },
+      { subject: 'مختصر المعاني', teacher: 'الأستاذ ياسر الأحسني' },
+      { subject: 'مشكاة المصابيح', teacher: 'الأستاذ مصطفى الثقافي' },
+      { subject: 'الخلافة الراشدة', teacher: 'الأستاذ عبد الرزاق الثقافي' },
+      { subject: 'اللغة الأردية', teacher: 'الأستاذ إسماعيل العدني' },
+      { subject: 'تفسير الجلالين', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
+      { subject: 'الرشيدية', teacher: 'الأستاذ مدلاج الأحسني' },
+      { subject: '', teacher: '' },
+      { subject: '', teacher: '' },
+    ],
+    // Official Semester 2 (Dec 2026 – May 2027)
+    [
+      { subject: 'البحث', teacher: 'الأستاذ عبد الحسيب الثقافي' },
+      { subject: 'مشكاة المصابيح', teacher: 'الأستاذ مصطفى الثقافي' },
+      { subject: 'المحلي', teacher: 'الأستاذ مدلاج الأحسني' },
+      { subject: 'تفسير الجلالين', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
+      { subject: 'الخلافة الأموية', teacher: 'الأستاذ عبد الرزاق الثقافي' },
+      { subject: 'جمع الجوامع', teacher: 'الأستاذ شيخنا' },
+      { subject: 'وقت الإستحمام والغسيل', teacher: '' },
+      { subject: 'اللغة الأردوية', teacher: 'الأستاذ عبد الحسيب الثقافي' },
+      { subject: '', teacher: '' },
+      { subject: 'منهاج الصغير', teacher: 'الأستاذ ياسر الأحسني' },
+    ],
+  ),
+  'BS 3': buildDualSemesterSchedule(
+    ARABIC_SENIOR_PERIOD_TIMINGS,
+    // Semester 1 (2026-27)
+    [
+      { subject: 'المنهاج الصغير', teacher: 'الأستاذ ياسر الأحسني' },
+      { subject: 'مشكاة المصابيح', teacher: 'الأستاذ عبد الرزاق الثقافي' },
+      { subject: 'المحلي', teacher: 'الأستاذ مصطفى الثقافي' },
+      { subject: 'وقت الإستحمام والغسيل', teacher: '' },
+      { subject: 'مختصر المعاني', teacher: 'الأستاذ مصطفى الثقافي' },
+      { subject: 'اللغة الأردية', teacher: 'الأستاذ إسماعيل العدني' },
+      { subject: 'تفسير الجلالين', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
+      { subject: 'فتح المعين', teacher: 'الأستاذ ياسر الأحسني' },
+      { subject: '', teacher: '' },
+      { subject: '', teacher: '' },
+    ],
+    // Official Semester 2 (Dec 2026 – May 2027)
+    [
+      { subject: 'ورقات / تحفة الإخوان', teacher: 'الأستاذ عبد الرزاق الثقافي' },
+      { subject: 'جمع الجوامع', teacher: 'الأستاذ مدلاج الأحسني' },
+      { subject: 'المحلي', teacher: 'الأستاذ مصطفى الثقافي' },
+      { subject: 'تفسير الجلالين', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
+      { subject: 'مختصر المعاني', teacher: 'الأستاذ مصطفى الثقافي' },
+      { subject: 'وقت الإستحمام والغسيل', teacher: '' },
+      { subject: 'مشكاة المصابيح', teacher: 'الأستاذ عبد الحسيب الثقافي' },
+      { subject: 'اللغة الأردوية', teacher: 'الأستاذ عبد الحسيب الثقافي' },
+      { subject: 'فتح المعين', teacher: 'الأستاذ ياسر الأحسني' },
+      { subject: '', teacher: '' },
+    ],
+  ),
+  'BS 2': buildDualSemesterSchedule(
+    ARABIC_SENIOR_PERIOD_TIMINGS,
+    // Semester 1 (2026-27)
+    [
+      { subject: 'المنهاج الصغير', teacher: 'الأستاذ ياسر الأحسني' },
+      { subject: 'مشكاة المصابيح', teacher: 'الأستاذ عبد الرزاق الثقافي' },
+      { subject: 'ألفية ابن مالك', teacher: 'الأستاذ عبد الرزاق الثقافي' },
+      { subject: 'تفسير الجلالين', teacher: 'الأستاذ إسماعيل العدني' },
+      { subject: 'مختصر المعاني', teacher: 'الأستاذ مصطفى الثقافي' },
+      { subject: 'فتح المعين', teacher: 'الأستاذ ياسر الأحسني' },
+      { subject: 'وقت الإستحمام والغسيل', teacher: '' },
+      { subject: 'شرح التهذيب', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
+      { subject: '', teacher: '' },
+      { subject: '', teacher: '' },
+    ],
+    // Official Semester 2 (Dec 2026 – May 2027)
+    [
+      { subject: 'ورقات / تحفة الإخوان', teacher: 'الأستاذ عبد الرزاق الثقافي' },
+      { subject: 'جمع الجوامع', teacher: 'الأستاذ مدلاج الأحسني' },
+      { subject: 'فتح المعين', teacher: 'الأستاذ ياسر الأحسني' },
+      { subject: 'تفسير الجلالين', teacher: 'الأستاذ ياسر الأحسني' },
+      { subject: 'مختصر المعاني', teacher: 'الأستاذ مصطفى الثقافي' },
+      { subject: 'ألفية ابن مالك', teacher: 'الأستاذ عبد الرزاق الثقافي' },
+      { subject: 'مشكاة المصابيح', teacher: 'الأستاذ عبد الحسيب الثقافي' },
+      { subject: 'شرح التهذيب', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
+      { subject: '', teacher: '' },
+      { subject: '', teacher: '' },
+    ],
+  ),
+  'BS 1': buildDualSemesterSchedule(
+    ARABIC_SENIOR_PERIOD_TIMINGS,
+    // Semester 1 (2026-27)
+    [
+      { subject: 'مشكاة المصابيح', teacher: 'الأستاذ مصطفى الثقافي' },
+      { subject: 'الإنشاء', teacher: 'الأستاذ ياسر الأحسني' },
+      { subject: 'المدخل', teacher: 'الأستاذ إسماعيل العدني' },
+      { subject: 'فتح المعين', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
+      { subject: 'ألفية ابن مالك', teacher: 'الأستاذ مدلاج الأحسني' },
+      { subject: 'وقت الإستحمام والغسيل', teacher: '' },
+      { subject: 'اللغة الأردية', teacher: 'الأستاذ إسماعيل العدني' },
+      { subject: '', teacher: '' },
+      { subject: '', teacher: '' },
+      { subject: '', teacher: '' },
+    ],
+    // Official Semester 2 (Dec 2026 – May 2027)
+    [
+      { subject: 'مشكاة المصابيح', teacher: 'الأستاذ مصطفى الثقافي' },
+      { subject: 'الإنشاء', teacher: 'الأستاذ ياسر الأحسني' },
+      { subject: 'فتح المعين', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
+      { subject: 'اللغة الأردوية', teacher: 'الأستاذ عبد الحسيب الثقافي' },
+      { subject: 'ألفية ابن مالك', teacher: 'الأستاذ مدلاج الأحسني' },
+      { subject: 'جوهرة التوحيد / تصريح المنطق', teacher: 'الأستاذ ياسر الأحسني' },
+      { subject: '', teacher: '' },
+      { subject: '', teacher: '' },
+      { subject: '', teacher: '' },
+      { subject: '', teacher: '' },
+    ],
+  ),
+  'HS 2A': buildDualSemesterSchedule(
+    ARABIC_SENIOR_PERIOD_TIMINGS,
+    // Semester 1 (2026-27)
+    [
+      { subject: 'SCHOOL CLASSES', teacher: '' },
+      { subject: 'SCHOOL CLASSES', teacher: '' },
+      { subject: 'SCHOOL CLASSES', teacher: '' },
+      { subject: 'SCHOOL CLASSES', teacher: '' },
+      { subject: 'SCHOOL CLASSES', teacher: '' },
+      { subject: 'ألفية ابن مالك', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
+      { subject: 'المدخل', teacher: 'الأستاذ علاء الدين الأحسني' },
+      { subject: 'فتح المعين', teacher: 'الأستاذ مصطفى الثقافي' },
+      { subject: 'مشكاة المصابيح', teacher: 'الأستاذ عبد الرزاق الثقافي' },
+      { subject: 'وقت الإستحمام أو قواعد الإملاء', teacher: 'الأستاذ مدلاج الأحسني' },
+    ],
+    // Official Semester 2 (Dec 2026 – May 2027)
+    [
+      { subject: 'SCHOOL CLASSES', teacher: '' },
+      { subject: 'SCHOOL CLASSES', teacher: '' },
+      { subject: 'SCHOOL CLASSES', teacher: '' },
+      { subject: 'SCHOOL CLASSES', teacher: '' },
+      { subject: 'SCHOOL CLASSES', teacher: '' },
+      { subject: 'جوهرة التوحيد / تصريح المنطق', teacher: 'الأستاذ مدلاج الأحسني' },
+      { subject: 'ألفية ابن مالك', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
+      { subject: 'فتح المعين', teacher: 'الأستاذ مصطفى الثقافي' },
+      { subject: 'مشكاة المصابيح', teacher: 'الأستاذ عبد الرزاق الثقافي' },
+      { subject: 'وقت الإستحمام والغسيل', teacher: '' },
+    ],
+  ),
+  'HS 2B': buildDualSemesterSchedule(
+    ARABIC_SENIOR_PERIOD_TIMINGS,
+    // Semester 1 (2026-27)
+    [
+      { subject: 'SCHOOL CLASSES', teacher: '' },
+      { subject: 'SCHOOL CLASSES', teacher: '' },
+      { subject: 'SCHOOL CLASSES', teacher: '' },
+      { subject: 'SCHOOL CLASSES', teacher: '' },
+      { subject: 'SCHOOL CLASSES', teacher: '' },
+      { subject: 'وقت الإستحمام والغسيل', teacher: '' },
+      { subject: 'قطر الندى', teacher: 'الأستاذ مصطفى الثقافي' },
+      { subject: 'خلاصة الفقه الإسلامية', teacher: 'الأستاذ عبد الرزاق الثقافي' },
+      { subject: 'رياض الصالحين', teacher: 'الأستاذ مصطفى الثقافي' },
+      { subject: 'اقرأ', teacher: 'الأستاذ ياسر الأحسني' },
+    ],
+    // Official Semester 2 (Dec 2026 – May 2027)
+    [
+      { subject: 'SCHOOL CLASSES', teacher: '' },
+      { subject: 'SCHOOL CLASSES', teacher: '' },
+      { subject: 'SCHOOL CLASSES', teacher: '' },
+      { subject: 'SCHOOL CLASSES', teacher: '' },
+      { subject: 'SCHOOL CLASSES', teacher: '' },
+      { subject: 'قطر الندى', teacher: 'الأستاذ عبد الحسيب الثقافي' },
+      { subject: 'اقرأ', teacher: 'الأستاذ عبد الرزاق الثقافي' },
+      { subject: 'خلاصة الفقه الإسلامية', teacher: 'الأستاذ ياسر الأحسني' },
+      { subject: 'رياض الصالحين', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
+      { subject: 'وقت الإستحمام والغسيل', teacher: '' },
+    ],
+  ),
+  'HS 1': buildDualSemesterSchedule(
+    ARABIC_SENIOR_PERIOD_TIMINGS,
+    // Semester 1 (2026-27)
+    [
+      { subject: 'SCHOOL CLASSES', teacher: '' },
+      { subject: 'SCHOOL CLASSES', teacher: '' },
+      { subject: 'SCHOOL CLASSES', teacher: '' },
+      { subject: 'SCHOOL CLASSES', teacher: '' },
+      { subject: 'SCHOOL CLASSES', teacher: '' },
+      { subject: 'قطر الندى', teacher: 'الأستاذ مصطفى الثقافي' },
+      { subject: 'خلاصة الفقه', teacher: 'الأستاذ عبد الرزاق الثقافي' },
+      { subject: 'سلسلة اللغة العربية', teacher: 'الأستاذ إسماعيل العدني' },
+      { subject: 'رياض الصالحين', teacher: 'الأستاذ مصطفى الثقافي' },
+      { subject: 'وقت الإستحمام والغسيل', teacher: '' },
+    ],
+    // Official Semester 2 (Dec 2026 – May 2027)
+    [
+      { subject: 'SCHOOL CLASSES', teacher: '' },
+      { subject: 'SCHOOL CLASSES', teacher: '' },
+      { subject: 'SCHOOL CLASSES', teacher: '' },
+      { subject: 'SCHOOL CLASSES', teacher: '' },
+      { subject: 'SCHOOL CLASSES', teacher: '' },
+      { subject: 'قطر الندى', teacher: 'الأستاذ مصطفى الثقافي' },
+      { subject: 'وقت الإستحمام والغسيل', teacher: '' },
+      { subject: 'خلاصة الفقه الإسلامي', teacher: 'الأستاذ عبد الرزاق الثقافي' },
+      { subject: 'رياض الصالحين', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
+      { subject: 'سلسلة', teacher: 'الأستاذ عبد الحسيب الثقافي' },
+    ],
+  ),
+  '10th': buildDualSemesterSchedule(
+    TENTH_PERIOD_TIMINGS,
+    // Semester 1 (2026-27)
+    [
+      { subject: 'كتاب النحو', teacher: 'الأستاذ عبد الرزاق الثقافي' },
+      { subject: 'خلاصة الفقه الإسلامية', teacher: 'الأستاذ فواز الثقافي' },
+      { subject: 'الرياضة', teacher: '' },
+      { subject: 'الإستحمام والغسيل والفطور', teacher: '' },
+      { subject: 'الصرف', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
+    ],
+    // Official Semester 2 (Dec 2026 – May 2027)
+    [
+      { subject: 'خلاصة الفقه الإسلامي', teacher: 'الأستاذ فواز الثقافي' },
+      { subject: 'قطر الندى', teacher: 'الأستاذ مدلاج الأحسني' },
+      { subject: 'الإستحمام', teacher: '' },
+      { subject: '', teacher: '' },
+      { subject: '', teacher: '' },
+    ],
+  ),
+  '9th': buildDualSemesterSchedule(
+    NINTH_PERIOD_TIMINGS,
+    // Semester 1 (2026-27)
+    [
+      { subject: 'خلاصة الفقه الإسلامية', teacher: 'الأستاذ فواز الثقافي' },
+      { subject: 'الرياضة', teacher: '' },
+      { subject: 'الإستحمام والغسيل والفطور', teacher: '' },
+      { subject: 'الصرف', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
+      { subject: 'كتاب النحو', teacher: 'الأستاذ مدلاج الأحسني' },
+    ],
+    // Official Semester 2 (Dec 2026 – May 2027)
+    [
+      { subject: 'خلاصة الفقه الإسلامية', teacher: 'الأستاذ عاصف الثقافي' },
+      { subject: 'الرياضة والإستحمام', teacher: '' },
+      { subject: 'الفطور وصلاة الضحى', teacher: '' },
+      { subject: 'سلسلة / تدريب قطر الندى', teacher: 'الأستاذ عبد الحسيب الثقافي' },
+      { subject: 'قطر الندى', teacher: 'الأستاذ مدلاج الأحسني' },
+    ],
+  ),
+  '8th': buildDualSemesterSchedule(
+    ARABIC_JUNIOR_HS_PERIOD_TIMINGS,
+    // Semester 1 (2026-27)
+    [
+      { subject: 'الرياضة والإستحمام', teacher: '' },
+      { subject: 'الصرف', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
+      { subject: 'الفطور', teacher: '' },
+      { subject: 'خلاصة الفقه الإسلامية', teacher: 'الأستاذ هاشم الثقافي' },
+      { subject: 'كتاب النحو', teacher: 'الأستاذ عبد الرزاق الثقافي' },
+    ],
+    // Official Semester 2 (Dec 2026 – May 2027)
+    [
+      { subject: 'الرياضة والإستحمام', teacher: '' },
+      { subject: 'الصرف', teacher: 'الأستاذ الحافظ فضل العابد النعيمي' },
+      { subject: 'الفطور وصلاة الضحى', teacher: '' },
+      { subject: 'خلاصة الفقه الإسلامية', teacher: 'الأستاذ هاشم الثقافي' },
+      { subject: 'كتاب النحو', teacher: 'الأستاذ عبد الرزاق الثقافي' },
+    ],
+  ),
 }
 
 export function getClassSemesterTimetableByClassName(className: string): ClassSemesterTimetable {
@@ -442,12 +636,14 @@ export function isNonTeachingTimetableSlot(
 
   // Arabic routine / break periods (no teacher assigned)
   const arabicRoutineExact = [
+    'الإستحمام',
     'وقت الإستحمام',
     'وقت الإستحمام والغسيل',
     'الرياضة والإستحمام',
     'الإستحمام والغسيل والفطور',
     'الرياضة',
     'الفطور',
+    'الفطور وصلاة الضحى',
   ]
   const subjStrippedDiacritics = subjRaw.replace(/[\u064B-\u065F\u0670]/g, '').trim()
   if (!teachRaw && arabicRoutineExact.includes(subjStrippedDiacritics)) {

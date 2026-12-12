@@ -87,6 +87,7 @@ import {
   deletePeriodAttendanceSubmission,
   doesUsthadMatchTeacherName,
   ensureCleanLaunchStorage,
+  ensureLiveCampusFirestoreSync,
   ensureStudentLeavesRtdbSync,
   ensureUsthadLeavesRtdbSync,
   formatTargetClassesBadge,
@@ -240,21 +241,41 @@ const usthadNavItems = [
 ]
 
 export function UsthadDashboard() {
-  const [baseUsthad] = useState<ClassUsthad>(() => {
+  const [loggedInUsthadId] = useState<string>(() => {
     if (typeof window !== 'undefined') {
       const savedId = window.localStorage.getItem('loggedInUsthadId')
-      const matched =
-        OFFICIAL_CLASS_USTHADS.find((u) => u.id === savedId) ??
-        CLASS_USTHADS.find((u) => u.id === savedId)
-      if (matched) return matched
+      if (savedId) return savedId
     }
-    return CLASS_USTHADS.find((u) => u.batchCode === '07') ?? CLASS_USTHADS[0]
+    return (CLASS_USTHADS.find((u) => u.batchCode === '07') ?? CLASS_USTHADS[0]).id
   })
 
   const [configVersion, setConfigVersion] = useState(0)
-  const [activeClassName, setActiveClassName] = useState<string>(() => baseUsthad.className)
+
+  const liveBaseUsthad = useMemo<ClassUsthad>(() => {
+    void configVersion
+    const canonical = getCanonicalUsthadId(loggedInUsthadId)
+    return (
+      OFFICIAL_CLASS_USTHADS.find((u) => u.id === loggedInUsthadId || u.id === canonical) ??
+      CLASS_USTHADS.find((u) => u.id === loggedInUsthadId || u.id === canonical) ??
+      CLASS_USTHADS.find((u) => u.batchCode === '07') ??
+      CLASS_USTHADS[0]
+    )
+  }, [loggedInUsthadId, configVersion])
+  const baseUsthad = liveBaseUsthad
+
+  const [activeClassName, setActiveClassName] = useState<string>(() => liveBaseUsthad.className)
+  const lastSyncedUsthadClassRef = useRef<string>(liveBaseUsthad.className)
 
   useEffect(() => {
+    if (liveBaseUsthad.className !== lastSyncedUsthadClassRef.current) {
+      const prevDefault = lastSyncedUsthadClassRef.current
+      lastSyncedUsthadClassRef.current = liveBaseUsthad.className
+      setActiveClassName((curr) => (curr === prevDefault ? liveBaseUsthad.className : curr))
+    }
+  }, [liveBaseUsthad.className])
+
+  useEffect(() => {
+    ensureLiveCampusFirestoreSync()
     syncExistingLocalCampusDataToFirestore()
     const syncConfig = () => setConfigVersion((v) => v + 1)
     window.addEventListener('ics-academy-config-updated', syncConfig)
@@ -264,15 +285,6 @@ export function UsthadDashboard() {
       window.removeEventListener('storage', syncConfig)
     }
   }, [])
-
-  const liveBaseUsthad = useMemo<ClassUsthad>(() => {
-    void configVersion
-    return (
-      OFFICIAL_CLASS_USTHADS.find((u) => u.id === baseUsthad.id) ??
-      CLASS_USTHADS.find((u) => u.id === baseUsthad.id) ??
-      baseUsthad
-    )
-  }, [baseUsthad, configVersion])
 
   const activeSemester = getActiveSemester()
 

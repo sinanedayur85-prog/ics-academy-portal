@@ -12,12 +12,14 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore'
+import { onValue, ref as rtdbRef, set as rtdbSet } from 'firebase/database'
 import {
   ACADEMY_CLASSES,
   CLASS_USTHADS,
   MONTHS_META,
   buildMonthMetaForId,
   findUsthadForTeacherName,
+  getActiveSemester,
   getClassSemesterTimetableByClassName,
   getEffectiveStudentAttendance,
   getYearMonthsMeta,
@@ -36,7 +38,14 @@ import {
   shapeArabicLineForUthmanVector,
 } from '@/components/dashboard/study-note-pdf'
 import { downloadBlobOnDevice, printPdfBlobOnDevice } from '@/lib/mobile-pdf'
-import { db, handleFirestoreError, OperationType } from '@/src/lib/firebase'
+import {
+  db,
+  handleFirestoreError,
+  OperationType,
+  rtdb,
+  RTDB_DATABASE_URL,
+  sanitizeRtdbKey,
+} from '@/src/lib/firebase'
 
 export type AcademicRecordKind =
   | 'unit_test'
@@ -396,7 +405,9 @@ function buildInitialSeededAcademicRecords(): CampusAcademicRecord[] {
       { total: 26, completed: 19 },
     ]
     const classLeaderStu = classStudents[0]
-    semTimetable.semester1.forEach((slot, pIdx) => {
+    const activeSemSlots =
+      getActiveSemester() === 1 ? semTimetable.semester1 : semTimetable.semester2
+    activeSemSlots.forEach((slot, pIdx) => {
       const periodMeta = semTimetable.periods[pIdx]
       const periodLabel = periodMeta?.label || `Period ${pIdx + 1}`
       const assignedTeacher = findUsthadForTeacherName(slot.teacher)
@@ -675,7 +686,22 @@ export async function upsertCampusAcademicRecord(record: CampusAcademicRecord): 
     }
   }
 
-  // 2. Sync to Firestore `/campusAcademicRecords/{id}`
+  // 2. Sync to Firebase RTDB (real-time, immune to Firestore daily read caps)
+  const rtdbPath = `campusChatMeta/__academicRecords/${sanitizeRtdbKey(stamped.id)}`
+  const rtdbEnvelope = {
+    id: stamped.id,
+    updatedAtMs: stamped.updatedAtMs,
+    json: JSON.stringify(stamped),
+  }
+  void rtdbSet(rtdbRef(rtdb, rtdbPath), rtdbEnvelope).catch(() =>
+    fetch(`${RTDB_DATABASE_URL}/${rtdbPath}.json`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(rtdbEnvelope),
+    }).catch(() => {}),
+  )
+
+  // 3. Sync to Firestore `/campusAcademicRecords/{id}`
   // Try updateDoc first so `createdAt` immutability rule is preserved on existing records; fallback to setDoc with createdAt: serverTimestamp()
   const docRef = doc(db, 'campusAcademicRecords', stamped.id)
   const payload = sanitizeRecordForFirestore(stamped)
@@ -700,10 +726,70 @@ export async function upsertCampusAcademicRecord(record: CampusAcademicRecord): 
   }
 }
 
-// Module-level shared listener so tab switches & multiple Academic Hub views never attach duplicate Firestore listeners
+// Module-level shared listeners so tab switches & multiple Academic Hub views never attach duplicate listeners
+const RTDB_ACADEMIC_RECORDS_PATH = 'campusChatMeta/__academicRecords'
 let sharedAcademicRefCount = 0
 let sharedAcademicUnsub: (() => void) | null = null
+let sharedAcademicRtdbUnsub: (() => void) | null = null
+let sharedAcademicRtdbHydrated = false
 const sharedAcademicCallbacks = new Set<(records: CampusAcademicRecord[]) => void>()
+
+function mergeIncomingAcademicRecords(incomingList: CampusAcademicRecord[]) {
+  if (typeof window === 'undefined' || incomingList.length === 0) return
+  try {
+    const rawLocal = window.localStorage.getItem(STORAGE_KEY)
+    const currentList: CampusAcademicRecord[] = rawLocal
+      ? JSON.parse(rawLocal)
+      : buildInitialSeededAcademicRecords()
+    const byId = new Map<string, CampusAcademicRecord>()
+    for (const item of buildInitialSeededAcademicRecords()) {
+      byId.set(item.id, item)
+    }
+    for (const item of currentList) {
+      if (item && item.id) byId.set(item.id, item)
+    }
+    let changed = false
+    for (const incoming of incomingList) {
+      if (!incoming || typeof incoming.id !== 'string' || typeof incoming.recordKind !== 'string') {
+        continue
+      }
+      const existing = byId.get(incoming.id)
+      if (!existing || (incoming.updatedAtMs || 0) >= (existing.updatedAtMs || 0)) {
+        byId.set(incoming.id, incoming)
+        changed = true
+      }
+    }
+    if (changed) {
+      const merged = Array.from(byId.values())
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(merged))
+      window.localStorage.setItem(SEEDED_VERSION_KEY, '1')
+    }
+    emitSharedAcademicRecords()
+  } catch {
+    // Ignore merge errors
+  }
+}
+
+function parseRtdbAcademicMap(
+  raw: Record<string, { json?: string; updatedAtMs?: number }> | null,
+): CampusAcademicRecord[] {
+  if (!raw || typeof raw !== 'object') return []
+  const list: CampusAcademicRecord[] = []
+  for (const entry of Object.values(raw)) {
+    if (!entry || typeof entry !== 'object') continue
+    if (typeof entry.json === 'string' && entry.json.trim()) {
+      try {
+        const parsed = JSON.parse(entry.json) as CampusAcademicRecord
+        if (parsed && typeof parsed.id === 'string' && typeof parsed.recordKind === 'string') {
+          list.push(parsed)
+        }
+      } catch {
+        // Ignore malformed record
+      }
+    }
+  }
+  return list
+}
 
 function emitSharedAcademicRecords() {
   const latest = loadCampusAcademicRecords()
@@ -717,7 +803,42 @@ function emitSharedAcademicRecords() {
 }
 
 function ensureSharedAcademicListener() {
-  if (sharedAcademicUnsub || typeof window === 'undefined') return
+  if (typeof window === 'undefined') return
+
+  if (!sharedAcademicRtdbHydrated) {
+    sharedAcademicRtdbHydrated = true
+    void fetch(`${RTDB_DATABASE_URL}/${RTDB_ACADEMIC_RECORDS_PATH}.json`, {
+      method: 'GET',
+      cache: 'no-store',
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((raw) => {
+        const list = parseRtdbAcademicMap(
+          raw as Record<string, { json?: string; updatedAtMs?: number }> | null,
+        )
+        if (list.length > 0) mergeIncomingAcademicRecords(list)
+      })
+      .catch(() => {})
+  }
+
+  if (!sharedAcademicRtdbUnsub) {
+    try {
+      sharedAcademicRtdbUnsub = onValue(
+        rtdbRef(rtdb, RTDB_ACADEMIC_RECORDS_PATH),
+        (snapshot) => {
+          const list = parseRtdbAcademicMap(
+            snapshot.val() as Record<string, { json?: string; updatedAtMs?: number }> | null,
+          )
+          if (list.length > 0) mergeIncomingAcademicRecords(list)
+        },
+        () => {},
+      )
+    } catch {
+      // Ignore RTDB listener error
+    }
+  }
+
+  if (sharedAcademicUnsub) return
   try {
     const q = query(
       collection(db, 'campusAcademicRecords'),
@@ -730,23 +851,11 @@ function ensureSharedAcademicListener() {
       q,
       (snapshot) => {
         try {
-          const rawLocal = window.localStorage.getItem(STORAGE_KEY)
-          const currentList: CampusAcademicRecord[] = rawLocal
-            ? JSON.parse(rawLocal)
-            : buildInitialSeededAcademicRecords()
-          const byId = new Map<string, CampusAcademicRecord>()
-          for (const item of buildInitialSeededAcademicRecords()) {
-            byId.set(item.id, item)
-          }
-          for (const item of currentList) {
-            if (item && item.id) byId.set(item.id, item)
-          }
-
-          let changed = false
+          const incomingList: CampusAcademicRecord[] = []
           snapshot.forEach((docSnap) => {
             const d = docSnap.data() as Record<string, unknown>
             if (!d || typeof d.id !== 'string' || typeof d.recordKind !== 'string') return
-            const incoming: CampusAcademicRecord = {
+            incomingList.push({
               id: d.id,
               campusId: 'ics-academy',
               recordKind: d.recordKind as AcademicRecordKind,
@@ -784,21 +893,9 @@ function ensureSharedAcademicListener() {
                   : undefined,
               isDeleted: Boolean(d.isDeleted),
               updatedAtMs: typeof d.updatedAtMs === 'number' ? d.updatedAtMs : Date.now(),
-            }
-
-            const existing = byId.get(incoming.id)
-            if (!existing || incoming.updatedAtMs >= (existing.updatedAtMs || 0)) {
-              byId.set(incoming.id, incoming)
-              changed = true
-            }
+            })
           })
-
-          if (changed) {
-            const merged = Array.from(byId.values())
-            window.localStorage.setItem(STORAGE_KEY, JSON.stringify(merged))
-            window.localStorage.setItem(SEEDED_VERSION_KEY, '1')
-          }
-          emitSharedAcademicRecords()
+          mergeIncomingAcademicRecords(incomingList)
         } catch {
           // Ignore snapshot parse error
         }
@@ -837,13 +934,23 @@ export function subscribeCampusAcademicRecords(
     window.removeEventListener('ics-academic-records-updated', handleLocal)
     sharedAcademicCallbacks.delete(onUpdate)
     sharedAcademicRefCount = Math.max(0, sharedAcademicRefCount - 1)
-    if (sharedAcademicRefCount === 0 && sharedAcademicUnsub) {
-      try {
-        sharedAcademicUnsub()
-      } catch {
-        // Ignore
+    if (sharedAcademicRefCount === 0) {
+      if (sharedAcademicUnsub) {
+        try {
+          sharedAcademicUnsub()
+        } catch {
+          // Ignore
+        }
+        sharedAcademicUnsub = null
       }
-      sharedAcademicUnsub = null
+      if (sharedAcademicRtdbUnsub) {
+        try {
+          sharedAcademicRtdbUnsub()
+        } catch {
+          // Ignore
+        }
+        sharedAcademicRtdbUnsub = null
+      }
     }
   }
 }

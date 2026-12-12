@@ -12,11 +12,19 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore'
+import { onValue, ref as rtdbRef, set as rtdbSet } from 'firebase/database'
 import {
   publishCampusNotification,
   type Student,
 } from '@/components/dashboard/data'
-import { db, handleFirestoreError, OperationType } from '@/src/lib/firebase'
+import {
+  db,
+  handleFirestoreError,
+  OperationType,
+  rtdb,
+  RTDB_DATABASE_URL,
+  sanitizeRtdbKey,
+} from '@/src/lib/firebase'
 
 export type LeavePermissionStatus = 'locked' | 'requested' | 'allowed'
 export type LeaveRequestedAction = 'none' | 'leave' | 'return'
@@ -44,6 +52,7 @@ export type StudentLeavePermission = {
 const STORAGE_KEY = 'ics_leave_permissions_v1'
 const UPDATE_EVENT = 'ics-leave-permissions-updated'
 const COLLECTION_NAME = 'campusLeavePermissions'
+const RTDB_LEAVE_PERMISSIONS_PATH = 'campusChatMeta/__leavePermissions'
 
 export function createDefaultPermission(student: {
   id: string
@@ -207,10 +216,24 @@ async function persistPermissionToFirestore(perm: StudentLeavePermission): Promi
   }
 }
 
+function persistPermissionToRtdb(perm: StudentLeavePermission): void {
+  if (typeof window === 'undefined' || isBrowserOffline()) return
+  const key = sanitizeRtdbKey(perm.studentId)
+  const path = `${RTDB_LEAVE_PERMISSIONS_PATH}/${key}`
+  void rtdbSet(rtdbRef(rtdb, path), perm).catch(() =>
+    fetch(`${RTDB_DATABASE_URL}/${path}.json`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(perm),
+    }).catch(() => {}),
+  )
+}
+
 function writeLocalAndCloud(nextPerm: StudentLeavePermission): void {
   const all = loadLocalLeavePermissions()
   all[nextPerm.studentId] = nextPerm
   saveLocalLeavePermissions(all)
+  persistPermissionToRtdb(nextPerm)
   void persistPermissionToFirestore(nextPerm)
 }
 
@@ -368,19 +391,44 @@ export function useStudentLeavePermission(student: {
     window.addEventListener(UPDATE_EVENT, syncLocal)
     window.addEventListener('storage', syncLocal)
 
+    const applyRemotePerm = (remoteData: Record<string, unknown>) => {
+      const remote = normalizeDocData(student.id, remoteData)
+      const localAll = loadLocalLeavePermissions()
+      const existingLocal = localAll[student.id]
+      if (!existingLocal || remote.updatedAtMs >= existingLocal.updatedAtMs) {
+        localAll[student.id] = remote
+        saveLocalLeavePermissions(localAll)
+        setPermission(remote)
+      }
+    }
+
+    const rtdbKey = sanitizeRtdbKey(student.id)
+    const rtdbPath = `${RTDB_LEAVE_PERMISSIONS_PATH}/${rtdbKey}`
+    const unsubRtdb = onValue(
+      rtdbRef(rtdb, rtdbPath),
+      (snap) => {
+        const val = snap.val() as Record<string, unknown> | null
+        if (val && typeof val === 'object') {
+          applyRemotePerm(val)
+        }
+      },
+      () => {},
+    )
+    void fetch(`${RTDB_DATABASE_URL}/${rtdbPath}.json`, { method: 'GET', cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((val) => {
+        if (val && typeof val === 'object') {
+          applyRemotePerm(val as Record<string, unknown>)
+        }
+      })
+      .catch(() => {})
+
     const docRef = doc(db, COLLECTION_NAME, student.id)
     const unsub = onSnapshot(
       docRef,
       (snap) => {
         if (!snap.exists()) return
-        const remote = normalizeDocData(student.id, snap.data() as Record<string, unknown>)
-        const localAll = loadLocalLeavePermissions()
-        const existingLocal = localAll[student.id]
-        if (!existingLocal || remote.updatedAtMs >= existingLocal.updatedAtMs) {
-          localAll[student.id] = remote
-          saveLocalLeavePermissions(localAll)
-          setPermission(remote)
-        }
+        applyRemotePerm(snap.data() as Record<string, unknown>)
       },
       (error) => {
         const msg = error instanceof Error ? error.message : String(error)
@@ -398,6 +446,7 @@ export function useStudentLeavePermission(student: {
       window.removeEventListener(UPDATE_EVENT, syncLocal)
       window.removeEventListener('storage', syncLocal)
       unsub()
+      unsubRtdb()
     }
   }, [student.id, student.name, student.className])
 
@@ -417,24 +466,53 @@ export function useAllLeavePermissions(): Record<string, StudentLeavePermission>
     window.addEventListener(UPDATE_EVENT, syncLocal)
     window.addEventListener('storage', syncLocal)
 
+    const mergeRemoteMap = (entries: Array<[string, Record<string, unknown>]>) => {
+      const merged = { ...loadLocalLeavePermissions() }
+      let changed = false
+      for (const [docId, rawData] of entries) {
+        if (!rawData || typeof rawData !== 'object') continue
+        const remote = normalizeDocData(docId, rawData)
+        const existing = merged[remote.studentId]
+        if (!existing || remote.updatedAtMs >= existing.updatedAtMs) {
+          merged[remote.studentId] = remote
+          changed = true
+        }
+      }
+      if (changed) {
+        saveLocalLeavePermissions(merged)
+        setPermissions(merged)
+      }
+    }
+
+    const unsubRtdb = onValue(
+      rtdbRef(rtdb, RTDB_LEAVE_PERMISSIONS_PATH),
+      (snap) => {
+        const val = snap.val() as Record<string, Record<string, unknown>> | null
+        if (val && typeof val === 'object') {
+          mergeRemoteMap(Object.entries(val))
+        }
+      },
+      () => {},
+    )
+    void fetch(`${RTDB_DATABASE_URL}/${RTDB_LEAVE_PERMISSIONS_PATH}.json`, {
+      method: 'GET',
+      cache: 'no-store',
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((val) => {
+        if (val && typeof val === 'object') {
+          mergeRemoteMap(Object.entries(val as Record<string, Record<string, unknown>>))
+        }
+      })
+      .catch(() => {})
+
     const q = query(collection(db, COLLECTION_NAME), where('campusId', '==', 'ics-academy'))
     const unsub = onSnapshot(
       q,
       (snapshot) => {
-        const merged = { ...loadLocalLeavePermissions() }
-        let changed = false
-        for (const docSnap of snapshot.docs) {
-          const remote = normalizeDocData(docSnap.id, docSnap.data() as Record<string, unknown>)
-          const existing = merged[remote.studentId]
-          if (!existing || remote.updatedAtMs >= existing.updatedAtMs) {
-            merged[remote.studentId] = remote
-            changed = true
-          }
-        }
-        if (changed) {
-          saveLocalLeavePermissions(merged)
-          setPermissions(merged)
-        }
+        mergeRemoteMap(
+          snapshot.docs.map((docSnap) => [docSnap.id, docSnap.data() as Record<string, unknown>]),
+        )
       },
       (error) => {
         const msg = error instanceof Error ? error.message : String(error)
@@ -452,6 +530,7 @@ export function useAllLeavePermissions(): Record<string, StudentLeavePermission>
       window.removeEventListener(UPDATE_EVENT, syncLocal)
       window.removeEventListener('storage', syncLocal)
       unsub()
+      unsubRtdb()
     }
   }, [])
 

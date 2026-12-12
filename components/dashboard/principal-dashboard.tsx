@@ -646,11 +646,28 @@ export function PrincipalDashboard() {
     }
   }, [editingUsthadId, configVersion])
 
-  // Sync Timetable draft when ttEditClass changes
+  const lastTtEditClassRef = useRef<string>(ttEditClass)
+  const isTimetableDirtyRef = useRef<boolean>(false)
+  const lastActiveSemesterRef = useRef<1 | 2>(getActiveSemester())
+
+  // Keep Timetable Editor semester tab synced if active semester changes externally
   useEffect(() => {
-    setTtDraft(
-      JSON.parse(JSON.stringify(getClassSemesterTimetableByClassName(ttEditClass))),
-    )
+    const liveSem = getActiveSemester()
+    if (liveSem !== lastActiveSemesterRef.current) {
+      lastActiveSemesterRef.current = liveSem
+      setTtEditSemesterTab(liveSem)
+    }
+  }, [configVersion])
+
+  // Sync Timetable draft when ttEditClass changes, without clobbering unsaved edits during background sync
+  useEffect(() => {
+    const classChanged = ttEditClass !== lastTtEditClassRef.current
+    if (classChanged || !isTimetableDirtyRef.current) {
+      lastTtEditClassRef.current = ttEditClass
+      setTtDraft(
+        JSON.parse(JSON.stringify(getClassSemesterTimetableByClassName(ttEditClass))),
+      )
+    }
   }, [ttEditClass, configVersion])
 
   const [dailyPdfBusy, setDailyPdfBusy] = useState(false)
@@ -1129,6 +1146,7 @@ export function PrincipalDashboard() {
     const saved = getClassSemesterTimetableByClassName(ttEditClass)
     return JSON.stringify(ttDraft) !== JSON.stringify(saved)
   }, [ttDraft, ttEditClass, configVersion])
+  isTimetableDirtyRef.current = isTimetableDirty
 
   const isTimetableAtDefault = useMemo(() => {
     const def = getDefaultClassTimetable(ttEditClass)
@@ -5100,6 +5118,7 @@ export function PrincipalDashboard() {
                       <div className="inline-flex rounded-full bg-muted/70 p-0.5">
                         {([1, 2] as const).map((sem) => {
                           const isEditing = ttEditSemesterTab === sem
+                          const isCampusActive = getActiveSemester() === sem
                           return (
                             <button
                               key={sem}
@@ -5113,6 +5132,7 @@ export function PrincipalDashboard() {
                               )}
                             >
                               Sem {sem}
+                              {isCampusActive ? ' · Active' : ''}
                             </button>
                           )
                         })}
@@ -5139,12 +5159,13 @@ export function PrincipalDashboard() {
                         })),
                       }
                       saveClassTimetableByPrincipal(ttEditClass, normalizedDraft)
+                      isTimetableDirtyRef.current = false
                       setTtDraft(normalizedDraft)
                       refreshAllCampusData()
                       setTtAdminToast(
-                        `Saved Class ${ttEditClass} Arabic timetable!`,
+                        `Saved Class ${ttEditClass} Semester ${ttEditSemesterTab} Arabic timetable — synced live across Usthad, Student & Manager dashboards!`,
                       )
-                      setTimeout(() => setTtAdminToast(null), 4000)
+                      setTimeout(() => setTtAdminToast(null), 5000)
                     }}
                     className="flex flex-col gap-4"
                   >

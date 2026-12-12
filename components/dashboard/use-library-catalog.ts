@@ -12,6 +12,7 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore'
+import { onValue, ref as rtdbRef, set as rtdbSet } from 'firebase/database'
 import {
   BOOK_CATEGORIES,
   KITAB_CATEGORIES,
@@ -20,9 +21,17 @@ import {
   type LibraryBook,
   type LibraryItemType,
 } from '@/components/dashboard/library-catalog-data'
-import { OperationType, db, handleFirestoreError } from '@/src/lib/firebase'
+import {
+  OperationType,
+  db,
+  handleFirestoreError,
+  rtdb,
+  RTDB_DATABASE_URL,
+  sanitizeRtdbKey,
+} from '@/src/lib/firebase'
 
 const COLLECTION_NAME = 'campusLibraryChanges'
+const RTDB_LIBRARY_CHANGES_PATH = 'campusChatMeta/__libraryChanges'
 const CAMPUS_ID = 'ics-academy'
 const LOCAL_CACHE_KEY = 'ics_library_catalog_changes_v1'
 
@@ -160,17 +169,97 @@ function parseSnapshotDoc(docId: string, data: Record<string, unknown>): Library
   }
 }
 
+let rtdbLibrarySubscribed = false
+
+function mergeIncomingLibraryChanges(incomingMap: ChangeMap): void {
+  const nextMap: ChangeMap = { ...sharedChanges }
+  let changed = false
+  for (const [id, rec] of Object.entries(incomingMap)) {
+    const existing = nextMap[id]
+    if (!existing || rec.updatedAtMs >= existing.updatedAtMs) {
+      nextMap[id] = rec
+      changed = true
+    }
+  }
+  if (changed) {
+    sharedChanges = nextMap
+    emitChange()
+  }
+}
+
+function ensureLibraryRtdbSync(): void {
+  if (typeof window === 'undefined' || rtdbLibrarySubscribed) return
+  rtdbLibrarySubscribed = true
+  try {
+    onValue(
+      rtdbRef(rtdb, RTDB_LIBRARY_CHANGES_PATH),
+      (snapshot) => {
+        const val = snapshot.val() as Record<string, Record<string, unknown>> | null
+        if (!val || typeof val !== 'object') return
+        const parsedMap: ChangeMap = {}
+        for (const [k, raw] of Object.entries(val)) {
+          if (!raw || typeof raw !== 'object') continue
+          const parsed = parseSnapshotDoc(k, raw)
+          if (parsed) parsedMap[parsed.id] = parsed
+        }
+        mergeIncomingLibraryChanges(parsedMap)
+      },
+      () => {
+        rtdbLibrarySubscribed = false
+      },
+    )
+  } catch {
+    rtdbLibrarySubscribed = false
+  }
+}
+
+async function persistLibraryChangeToRtdb(record: LibraryCatalogChangeRecord): Promise<boolean> {
+  if (typeof window === 'undefined') return false
+  const path = `${RTDB_LIBRARY_CHANGES_PATH}/${sanitizeRtdbKey(record.id)}`
+  try {
+    await rtdbSet(rtdbRef(rtdb, path), record)
+    return true
+  } catch {
+    try {
+      const res = await fetch(`${RTDB_DATABASE_URL}/${path}.json`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(record),
+      })
+      return res.ok
+    } catch {
+      return false
+    }
+  }
+}
+
 async function refreshLibraryChangesIfStale() {
   if (typeof window === 'undefined' || fetchInFlight) return
+  ensureLibraryRtdbSync()
   if (lastFetchedAtMs > 0 && Date.now() - lastFetchedAtMs < LIBRARY_SYNC_TTL_MS) return
 
   fetchInFlight = true
   try {
-    const q = query(
-      collection(db, COLLECTION_NAME),
-      where('campusId', '==', CAMPUS_ID),
-    )
-    const snapshot = await getDocs(q)
+    // Hydrate via RTDB REST in parallel with Firestore so 429 Firestore quota never blocks library sync
+    const rtdbFetch = fetch(`${RTDB_DATABASE_URL}/${RTDB_LIBRARY_CHANGES_PATH}.json`, {
+      method: 'GET',
+      cache: 'no-store',
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((val) => {
+        if (!val || typeof val !== 'object') return
+        const parsedMap: ChangeMap = {}
+        for (const [k, raw] of Object.entries(val as Record<string, Record<string, unknown>>)) {
+          if (!raw || typeof raw !== 'object') continue
+          const parsed = parseSnapshotDoc(k, raw)
+          if (parsed) parsedMap[parsed.id] = parsed
+        }
+        mergeIncomingLibraryChanges(parsedMap)
+      })
+      .catch(() => {})
+
+    const q = query(collection(db, COLLECTION_NAME), where('campusId', '==', CAMPUS_ID))
+    const [snapshot] = await Promise.all([getDocs(q), rtdbFetch])
     const nextMap: ChangeMap = {}
     snapshot.forEach((docSnap) => {
       const parsed = parseSnapshotDoc(docSnap.id, docSnap.data() as Record<string, unknown>)
@@ -178,12 +267,10 @@ async function refreshLibraryChangesIfStale() {
         nextMap[parsed.id] = parsed
       }
     })
-    sharedChanges = nextMap
+    mergeIncomingLibraryChanges(nextMap)
     hasInitialSnapshot = true
     lastFetchedAtMs = Date.now()
-    emitChange()
   } catch (err) {
-    // Pause retries for this TTL window if quota or network temporarily fails, while preserving error diagnostics
     lastFetchedAtMs = Date.now()
     const msg = err instanceof Error ? err.message : String(err)
     if (msg.includes('permission') || msg.includes('insufficient')) {
@@ -279,6 +366,7 @@ export async function saveLibraryCatalogItem(
 
   const docRef = doc(db, COLLECTION_NAME, itemId)
   const alreadyExistsLocally = Boolean(previousMap[itemId])
+  const rtdbOk = await persistLibraryChangeToRtdb(record)
 
   try {
     let existsInCloud = alreadyExistsLocally
@@ -303,7 +391,10 @@ export async function saveLibraryCatalogItem(
     }
     return record
   } catch (err) {
-    // Roll back optimistic state if Firestore write failed
+    if (rtdbOk) {
+      return record
+    }
+    // Roll back optimistic state only if both RTDB and Firestore writes failed
     sharedChanges = previousMap
     emitChange()
     handleFirestoreError(
@@ -352,6 +443,7 @@ export async function deleteLibraryCatalogItem(
 
   const docRef = doc(db, COLLECTION_NAME, itemId)
   const alreadyExistsLocally = Boolean(previousMap[itemId])
+  const rtdbOk = await persistLibraryChangeToRtdb(record)
 
   try {
     let existsInCloud = alreadyExistsLocally
@@ -375,6 +467,9 @@ export async function deleteLibraryCatalogItem(
       })
     }
   } catch (err) {
+    if (rtdbOk) {
+      return
+    }
     sharedChanges = previousMap
     emitChange()
     handleFirestoreError(

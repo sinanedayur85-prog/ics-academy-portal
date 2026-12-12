@@ -12,6 +12,7 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore'
+import { ref as rtdbRef, set as rtdbSet } from 'firebase/database'
 import {
   ACADEMY_PRINCIPAL,
   OFFICIAL_CLASS_USTHADS,
@@ -22,7 +23,14 @@ import {
   updateStudentProfilePhoto,
   updateUsthadProfilePhoto,
 } from '@/components/dashboard/data'
-import { db, handleFirestoreError, OperationType } from '@/src/lib/firebase'
+import {
+  db,
+  handleFirestoreError,
+  OperationType,
+  rtdb,
+  RTDB_DATABASE_URL,
+  sanitizeRtdbKey,
+} from '@/src/lib/firebase'
 
 export type ProfilePhotoActorRole = 'student' | 'usthad' | 'principal'
 
@@ -35,6 +43,7 @@ export type SyncedProfilePhotoRecord = {
 }
 
 const COLLECTION_NAME = 'campusProfilePhotos'
+const RTDB_PROFILE_PHOTOS_PATH = 'campusChatMeta/__profilePhotos'
 const STORAGE_KEY = 'ics_campus_profile_photos_v1'
 const LAST_SYNC_MS_KEY = 'ics_campus_profile_photos_sync_ms_v1'
 const PROFILE_PHOTO_SYNC_TTL_MS = 15 * 60 * 1000
@@ -263,9 +272,23 @@ export async function saveProfilePhotoToFirestore(input: {
   }
   applyRecordsToApp(cached)
 
-  // 2. Persist to Firestore so EVERY student, Usthad, and Principal sees it immediately in Chats & dashboards
+  // 2. Persist to RTDB + Firestore so EVERY student, Usthad, and Principal sees it immediately
+  const rtdbPath = `${RTDB_PROFILE_PHOTOS_PATH}/${sanitizeRtdbKey(canonicalId)}`
+  const rtdbPromise = rtdbSet(rtdbRef(rtdb, rtdbPath), record)
+    .then(() => true)
+    .catch(() =>
+      fetch(`${RTDB_DATABASE_URL}/${rtdbPath}.json`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(record),
+      })
+        .then((res) => res.ok)
+        .catch(() => false),
+    )
+
   try {
-    return await persistPhotoDocToFirestore(record)
+    const [rtdbOk, fsOk] = await Promise.all([rtdbPromise, persistPhotoDocToFirestore(record)])
+    return rtdbOk || fsOk
   } finally {
     const latest = inFlightOptimisticUpdates.get(canonicalId)
     if (latest && latest.updatedAtMs === record.updatedAtMs) {
@@ -289,31 +312,20 @@ async function fetchProfilePhotosFromFirestore(force = false): Promise<void> {
   if (activeFetchPromise) return activeFetchPromise
 
   activeFetchPromise = (async () => {
-    try {
-      const q = query(
-        collection(db, COLLECTION_NAME),
-        where('campusId', '==', 'ics-academy'),
-        limit(200),
-      )
-      const snapshot = await getDocs(q)
-      const merged: Record<string, SyncedProfilePhotoRecord> = {
-        ...loadCachedProfilePhotos(),
-      }
-      snapshot.forEach((docSnap) => {
-        const data = docSnap.data() as Record<string, unknown>
-        const rawActorId =
-          typeof data.actorId === 'string' && data.actorId ? data.actorId : docSnap.id
-        const canonicalId = getCanonicalProfilePhotoActorId(rawActorId)
-        const avatarUrl = typeof data.avatarUrl === 'string' ? data.avatarUrl.trim() : ''
-        if (!canonicalId || !isValidAvatarUrl(avatarUrl)) return
-
-        const role: ProfilePhotoActorRole =
-          data.actorRole === 'principal' || data.actorRole === 'usthad'
-            ? data.actorRole
-            : 'student'
-        const updatedAtMs =
-          typeof data.updatedAtMs === 'number' && data.updatedAtMs > 0 ? data.updatedAtMs : 1
-
+    const merged: Record<string, SyncedProfilePhotoRecord> = {
+      ...loadCachedProfilePhotos(),
+    }
+    const mergePhotoEntry = (rawId: string, data: Record<string, unknown>) => {
+      const rawActorId = typeof data.actorId === 'string' && data.actorId ? data.actorId : rawId
+      const canonicalId = getCanonicalProfilePhotoActorId(rawActorId)
+      const avatarUrl = typeof data.avatarUrl === 'string' ? data.avatarUrl.trim() : ''
+      if (!canonicalId || !isValidAvatarUrl(avatarUrl)) return
+      const role: ProfilePhotoActorRole =
+        data.actorRole === 'principal' || data.actorRole === 'usthad' ? data.actorRole : 'student'
+      const updatedAtMs =
+        typeof data.updatedAtMs === 'number' && data.updatedAtMs > 0 ? data.updatedAtMs : 1
+      const existing = merged[canonicalId]
+      if (!existing || updatedAtMs >= existing.updatedAtMs) {
         merged[canonicalId] = {
           actorId: canonicalId,
           actorRole: role,
@@ -321,8 +333,48 @@ async function fetchProfilePhotosFromFirestore(force = false): Promise<void> {
           avatarUrl,
           updatedAtMs,
         }
-      })
+      }
+    }
 
+    try {
+      const rtdbRes = await fetch(`${RTDB_DATABASE_URL}/${RTDB_PROFILE_PHOTOS_PATH}.json`, {
+        method: 'GET',
+        cache: 'no-store',
+      })
+      if (rtdbRes.ok) {
+        const rtdbVal = (await rtdbRes.json()) as Record<string, Record<string, unknown>> | null
+        if (rtdbVal && typeof rtdbVal === 'object') {
+          for (const [k, v] of Object.entries(rtdbVal)) {
+            if (v && typeof v === 'object') mergePhotoEntry(k, v)
+          }
+        }
+      }
+    } catch {
+      // Ignore RTDB fetch error
+    }
+
+    try {
+      const q = query(
+        collection(db, COLLECTION_NAME),
+        where('campusId', '==', 'ics-academy'),
+        limit(200),
+      )
+      const snapshot = await getDocs(q)
+      snapshot.forEach((docSnap) => {
+        mergePhotoEntry(docSnap.id, docSnap.data() as Record<string, unknown>)
+      })
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error)
+      if (msg.includes('permission') || msg.includes('insufficient')) {
+        try {
+          handleFirestoreError(error, OperationType.LIST, COLLECTION_NAME)
+        } catch {
+          // Logged safely; RTDB & cached profile photos remain active
+        }
+      }
+    }
+
+    try {
       for (const [id, optimistic] of inFlightOptimisticUpdates.entries()) {
         const remote = merged[id]
         if (!remote || optimistic.updatedAtMs >= remote.updatedAtMs) {
@@ -338,15 +390,6 @@ async function fetchProfilePhotosFromFirestore(force = false): Promise<void> {
       }
       applyRecordsToApp(merged)
       void migrateExistingLocalPhotosToFirestore(merged)
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error)
-      if (msg.includes('permission') || msg.includes('insufficient')) {
-        try {
-          handleFirestoreError(error, OperationType.LIST, COLLECTION_NAME)
-        } catch {
-          // Logged safely; cached profile photos remain active
-        }
-      }
     } finally {
       activeFetchPromise = null
     }

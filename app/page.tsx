@@ -8,6 +8,7 @@ import { CampusNotificationBar } from '@/components/campus-notifications'
 import {
   ACADEMY_PRINCIPAL,
   ensureGovernanceRtdbSync,
+  ensureLiveCampusFirestoreSync,
   getCurrentSessionIdentity,
 } from '@/components/dashboard/data'
 import { startCampusProfilePhotosSync } from '@/components/dashboard/profile-photo-store'
@@ -142,6 +143,7 @@ export default function Page() {
 
     const stopProfilePhotoSync = startCampusProfilePhotosSync()
     ensureGovernanceRtdbSync()
+    ensureLiveCampusFirestoreSync()
     window.addEventListener('ics-logout', handleLogout)
     window.addEventListener('ics-switch-role', handleSwitchRole)
     return () => {
