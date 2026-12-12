@@ -122,6 +122,7 @@ import {
   isNonTeachingTimetableSlot,
   isUsthadAssignedClassUsthadOfBatch,
   isUsthadStaffSecretary,
+  isUsthadSwadr,
   leaveReasons,
   getActiveLeaveSortTimestampMs,
   loadActiveOnLeaveUsthads,
@@ -340,10 +341,34 @@ export function UsthadDashboard() {
   // False for Subject-only Usthads (no assigned Class Usthad class).
   const hasStudentLeaveAuthority = hasInstitutionWideLeave || assignedClassUsthadBatches.length > 0
 
+  const isSwadr = useMemo(() => {
+    void configVersion
+    return isUsthadSwadr(liveBaseUsthad)
+  }, [liveBaseUsthad, configVersion])
+
   const isStaffSecretary = useMemo(() => {
     void configVersion
     return isUsthadStaffSecretary(liveBaseUsthad)
   }, [liveBaseUsthad, configVersion])
+
+  // Principal, Swadr, and Staff Secretary can register Leave & Return for ALL Usthads
+  const canManageAllUsthadLeaves = hasInstitutionWideLeave
+
+  const myLeaveAuthorityRoleLabel = liveBaseUsthad.isPrincipalRole
+    ? 'Principal'
+    : isSwadr
+      ? 'Swadr'
+      : isStaffSecretary
+        ? 'Staff Secretary'
+        : 'Usthad'
+
+  // All non-Manager Usthads in ICS Academy (Principal, Swadr, Class & Subject Usthads)
+  const eligibleFacultyUsthads = useMemo(() => {
+    void configVersion
+    return OFFICIAL_CLASS_USTHADS.filter(
+      (u) => Boolean(u.id) && !u.id.startsWith('manager-'),
+    )
+  }, [configVersion])
 
   const [selectedAttendancePeriodIndex, setSelectedAttendancePeriodIndex] = useState<number>(() => {
     const initialSlots = getUsthadScheduledPeriodsAcrossClasses(baseUsthad, getActiveSemester())
@@ -807,6 +832,7 @@ export function UsthadDashboard() {
       }
     }
 
+    const isForOtherUsthad = canonicalId !== getCanonicalUsthadId(liveBaseUsthad.id)
     const newEntry: UsthadLeaveEntry = {
       id: `usthad_leave_${canonicalId}_${Date.now()}`,
       usthadId: canonicalId,
@@ -815,7 +841,10 @@ export function UsthadDashboard() {
       recordType,
       dateString,
       timeString,
-      reason: recordType === 'return' ? 'Returned to Academy Campus' : reasonText,
+      reason:
+        recordType === 'return'
+          ? reasonText || 'Returned to Academy Campus'
+          : reasonText,
       details: detailsText,
       createdAtMs: Date.now(),
     }
@@ -838,19 +867,24 @@ export function UsthadDashboard() {
         recordType === 'return'
           ? `Usthad Returned • ${targetUsthad.name}`
           : `Usthad On Leave • ${targetUsthad.name}`,
-      message:
-        recordType === 'return'
+      message: isForOtherUsthad
+        ? recordType === 'return'
+          ? `${myLeaveAuthorityRoleLabel} ${liveBaseUsthad.name} marked ${targetUsthad.name} Returned to Academy on ${dateString} at ${timeString}. Regular classes resumed.`
+          : `${myLeaveAuthorityRoleLabel} ${liveBaseUsthad.name} registered ${targetUsthad.name} On Leave (${reasonText}) on ${dateString} at ${timeString}. Scheduled classes auto-marked Not Held until return.`
+        : recordType === 'return'
           ? `${targetUsthad.name} returned to academy on ${dateString} at ${timeString}. Regular classes resumed.`
           : `${targetUsthad.name} registered leave (${reasonText}) on ${dateString} at ${timeString}. Scheduled classes auto-marked Not Held until return.`,
       actorId: getCanonicalUsthadId(liveBaseUsthad.id),
-      actorName: liveBaseUsthad.name,
+      actorName: isForOtherUsthad
+        ? `${liveBaseUsthad.name} (${myLeaveAuthorityRoleLabel})`
+        : liveBaseUsthad.name,
       href: '#usthad-leave',
     })
 
     setMyLeaveToast(
       recordType === 'return'
-        ? `Recorded academy return for ${targetUsthad.name} (${dateString} at ${timeString}).`
-        : `Leave registered for ${targetUsthad.name}. Classes auto-marked Not Held until campus return.`,
+        ? `Marked ${targetUsthad.name} Returned to Academy (${dateString} at ${timeString}) & synced to Firebase!`
+        : `Registered ${targetUsthad.name} On Leave & synced to Firebase! Scheduled classes auto-marked Not Held until return.`,
     )
     window.setTimeout(() => setMyLeaveToast(null), 4500)
     return true
@@ -891,30 +925,40 @@ export function UsthadDashboard() {
   }
 
   const effectiveMyLeaveTarget = useMemo(() => {
-    if (liveBaseUsthad.isPrincipalRole && myLeaveTargetUsthadId) {
-      const found = OFFICIAL_CLASS_USTHADS.find(
+    void configVersion
+    if (canManageAllUsthadLeaves && myLeaveTargetUsthadId) {
+      const found = eligibleFacultyUsthads.find(
         (u) => getCanonicalUsthadId(u.id) === getCanonicalUsthadId(myLeaveTargetUsthadId),
       )
       if (found) return found
     }
     return liveBaseUsthad
-  }, [liveBaseUsthad, myLeaveTargetUsthadId])
+  }, [canManageAllUsthadLeaves, eligibleFacultyUsthads, liveBaseUsthad, myLeaveTargetUsthadId, configVersion])
 
-  const isReturningOtherUsthad =
-    liveBaseUsthad.isPrincipalRole &&
-    getCanonicalUsthadId(effectiveMyLeaveTarget.id) !== getCanonicalUsthadId(liveBaseUsthad.id)
+  const effectiveMyLeaveTargetCanonicalId = getCanonicalUsthadId(effectiveMyLeaveTarget.id)
+
+  const isManagingOtherUsthad =
+    canManageAllUsthadLeaves &&
+    effectiveMyLeaveTargetCanonicalId !== getCanonicalUsthadId(liveBaseUsthad.id)
 
   const targetFormUsthadActiveLeave = useMemo(() => {
     void usthadLeaveVersion
-    if (!isReturningOtherUsthad) return myActiveUsthadLeaveToday
+    if (!isManagingOtherUsthad) return myActiveUsthadLeaveToday
     return getUsthadActiveLeaveForDate(effectiveMyLeaveTarget)
-  }, [isReturningOtherUsthad, myActiveUsthadLeaveToday, effectiveMyLeaveTarget, usthadLeaveVersion])
+  }, [isManagingOtherUsthad, myActiveUsthadLeaveToday, effectiveMyLeaveTarget, usthadLeaveVersion])
+
+  const isTargetFormUsthadOnManualLeave = Boolean(
+    targetFormUsthadActiveLeave && !targetFormUsthadActiveLeave.isHolidayAuto,
+  )
 
   async function handleSubmitMyUsthadLeave(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!isReturningOtherUsthad && myHolidayStatus.isOnHolidayLeave) return
-    if (myLeaveActionType === 'application' && targetFormUsthadActiveLeave) return
-    if (myLeaveActionType === 'return' && !targetFormUsthadActiveLeave) return
+    const targetHoliday = isManagingOtherUsthad
+      ? getUsthadOfficialHolidayStatus(effectiveMyLeaveTarget, undefined, customNotices)
+      : myHolidayStatus
+    if (targetHoliday.isOnHolidayLeave && !isTargetFormUsthadOnManualLeave) return
+    if (myLeaveActionType === 'application' && isTargetFormUsthadOnManualLeave) return
+    if (myLeaveActionType === 'return' && !isTargetFormUsthadOnManualLeave) return
     if (
       myLeaveActionType === 'application' &&
       myLeaveReason === LEAVE_OTHER_OPTION &&
@@ -948,22 +992,34 @@ export function UsthadDashboard() {
       }
     }
     const finalReason =
-      myLeaveReason === LEAVE_OTHER_OPTION ? myLeaveOtherReason.trim() : myLeaveReason
+      myLeaveActionType === 'return'
+        ? isManagingOtherUsthad
+          ? `Returned to Academy (Recorded by ${myLeaveAuthorityRoleLabel} ${liveBaseUsthad.name})`
+          : 'Returned to Academy Campus'
+        : myLeaveReason === LEAVE_OTHER_OPTION
+          ? myLeaveOtherReason.trim()
+          : myLeaveReason
+    const finalDetails =
+      myLeaveActionType === 'return'
+        ? isManagingOtherUsthad
+          ? `Campus Return confirmed by ${myLeaveAuthorityRoleLabel} ${liveBaseUsthad.name}`
+          : 'Self-recorded campus return'
+        : isManagingOtherUsthad
+          ? `Registered by ${myLeaveAuthorityRoleLabel} ${liveBaseUsthad.name}`
+          : myLeaveReason === LEAVE_OTHER_OPTION
+            ? myLeaveOtherReason.trim()
+            : ''
     const saved = await recordMyUsthadLeaveOrReturn(
       effectiveMyLeaveTarget,
       myLeaveActionType,
       finalReason,
-      myLeaveActionType === 'return'
-        ? isReturningOtherUsthad
-          ? `Verified by ${liveBaseUsthad.shortName}`
-          : 'Self-recorded campus return'
-        : myLeaveReason === LEAVE_OTHER_OPTION
-          ? myLeaveOtherReason.trim()
-          : '',
+      finalDetails,
       { dateString, timeString },
     )
     if (!saved) return
-    setMyLeaveTargetUsthadId('')
+    if (!canManageAllUsthadLeaves) {
+      setMyLeaveTargetUsthadId('')
+    }
     setMyLeaveOtherReason('')
     setIsManualMyLeaveDateTime(false)
     const live = getCurrentDateTime()
@@ -1098,6 +1154,24 @@ export function UsthadDashboard() {
     }
   }, [isManualLeaveDateTime, syncUsthadLeaveDateTime])
 
+  useEffect(() => {
+    if (isManualMyLeaveDateTime) return
+    const syncMyClock = () => {
+      const { date, time } = getCurrentDateTime()
+      setMyLeaveDate((prev) =>
+        prev.day === date.day && prev.month === date.month && prev.year === date.year ? prev : date,
+      )
+      setMyLeaveTime((prev) =>
+        prev.hour === time.hour && prev.minute === time.minute && prev.period === time.period
+          ? prev
+          : time,
+      )
+    }
+    syncMyClock()
+    const timer = window.setInterval(syncMyClock, 1000)
+    return () => window.clearInterval(timer)
+  }, [isManualMyLeaveDateTime])
+
   // Notice Board Publisher State
   const [customNotices, setCustomNotices] = useState<Notice[]>(() => loadCustomNotices())
   const [noticeTitle, setNoticeTitle] = useState('')
@@ -1163,15 +1237,20 @@ export function UsthadDashboard() {
     [liveBaseUsthad, customNotices],
   )
 
-  const allActiveOnLeaveUsthads = useMemo(() => {
+  const activeOnLeaveUsthadsMap = useMemo(() => {
+    void configVersion
     void usthadLeaveVersion
-    return Object.values(loadActiveOnLeaveUsthads(undefined, customNotices)).sort((a, b) => {
+    return loadActiveOnLeaveUsthads(undefined, customNotices)
+  }, [configVersion, usthadLeaveVersion, customNotices])
+
+  const allActiveOnLeaveUsthads = useMemo(() => {
+    return Object.values(activeOnLeaveUsthadsMap).sort((a, b) => {
       const aMs = a.isHolidayAuto ? 0 : getActiveLeaveSortTimestampMs(a)
       const bMs = b.isHolidayAuto ? 0 : getActiveLeaveSortTimestampMs(b)
       if (bMs !== aMs) return bMs - aMs
       return (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0)
     })
-  }, [usthadLeaveVersion, customNotices])
+  }, [activeOnLeaveUsthadsMap])
 
   // Digital Library Kitab Uploader State
   const [localKitabUploads, setLocalKitabUploads] = useState<DigitalKitabItem[]>([])
@@ -3623,7 +3702,9 @@ export function UsthadDashboard() {
           id="usthad-leave"
           eyebrow={
             leaveSubTab === 'my-leave'
-              ? `Usthad Leave · ${liveBaseUsthad.staffId}`
+              ? canManageAllUsthadLeaves
+                ? 'Faculty Leaves · Institution-Wide'
+                : `Usthad Leave · ${liveBaseUsthad.staffId}`
               : hasInstitutionWideLeave
                 ? leaveClassFilter === 'ALL'
                   ? 'All Classes · Institution-Wide'
@@ -3659,9 +3740,11 @@ export function UsthadDashboard() {
               ) : null}
               <span className="text-xs font-semibold tabular-nums text-muted-foreground">
                 {leaveSubTab === 'my-leave'
-                  ? myActiveUsthadLeaveToday
-                    ? 'On Leave'
-                    : 'In Academy'
+                  ? canManageAllUsthadLeaves
+                    ? `${allActiveOnLeaveUsthads.length} on leave`
+                    : myActiveUsthadLeaveToday
+                      ? 'On Leave'
+                      : 'In Academy'
                   : hasStudentLeaveAuthority
                     ? `${leaveScopeOnLeave.length} on leave`
                     : 'Staff Only'}
@@ -3700,9 +3783,9 @@ export function UsthadDashboard() {
                 },
                 {
                   id: 'my-leave' as const,
-                  label: 'My Leave',
+                  label: canManageAllUsthadLeaves ? 'Usthads' : 'My Leave',
                   icon: ClipboardCheck,
-                  badge: 0,
+                  badge: canManageAllUsthadLeaves ? allActiveOnLeaveUsthads.length : 0,
                   redDot: Boolean(myActiveUsthadLeaveToday),
                 },
               ]
@@ -4402,7 +4485,7 @@ export function UsthadDashboard() {
             )
           )}
 
-          {/* TAB 4: USTHAD SELF-LEAVE REGISTRATION & PRINCIPAL-ONLY STAFF LEAVE MONITOR */}
+          {/* TAB 4: USTHAD SELF-LEAVE & FACULTY LEAVE HUB (Principal, Swadr & Staff Secretary manage ALL Usthads) */}
           {leaveSubTab === 'my-leave' && (() => {
             const myDateStr = `${myLeaveDate.day} ${myLeaveDate.month} ${myLeaveDate.year}`
             const myTimeStr = `${myLeaveTime.hour}:${myLeaveTime.minute} ${myLeaveTime.period}`
@@ -4422,7 +4505,11 @@ export function UsthadDashboard() {
                   )
                 : { blocked: false, remainingMinutes: 0, unlockAtFormatted: '' }
             const isUsthadOnLeaveNow = Boolean(myActiveUsthadLeaveToday || myHolidayStatus.isOnHolidayLeave)
-            const canViewAllStaffLeaves = Boolean(liveBaseUsthad.isPrincipalRole)
+            const canViewAllStaffLeaves = canManageAllUsthadLeaves
+            const targetFormUsthadHoliday = isManagingOtherUsthad
+              ? getUsthadOfficialHolidayStatus(effectiveMyLeaveTarget, undefined, customNotices)
+              : myHolidayStatus
+            const selfCanonicalId = getCanonicalUsthadId(liveBaseUsthad.id)
             const visibleUsthadLeaveLogEntries = canViewAllStaffLeaves
               ? allUsthadLeaveEntries
               : usthadLeaveEntries
@@ -4547,34 +4634,94 @@ export function UsthadDashboard() {
                 </div>
               )}
 
-              {/* Usthad Leave / Return Registration Form (Safe Explicit Confirmation) */}
-              {(!myHolidayStatus.isOnHolidayLeave || isReturningOtherUsthad) && (
+              {/* Usthad Leave / Return Registration Form (Full Faculty Access for Principal, Swadr & Staff Secretary) */}
+              {(canManageAllUsthadLeaves || !myHolidayStatus.isOnHolidayLeave) && (
                 <form
                   id="my-usthad-leave-form"
                   onSubmit={handleSubmitMyUsthadLeave}
                   className="flex min-w-0 flex-col gap-4 rounded-2xl bg-muted/40 p-4"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-sm font-semibold text-foreground">
-                      {isReturningOtherUsthad
-                        ? `Confirm Return · ${effectiveMyLeaveTarget.name}`
-                        : 'Register My Leave / Campus Return'}
-                    </h3>
-                    {isReturningOtherUsthad ? (
-                      <button
-                        type="button"
-                        onClick={() => setMyLeaveTargetUsthadId('')}
-                        className="rounded-full bg-popover px-3 py-1 text-[11px] font-semibold text-muted-foreground hover:text-foreground"
-                      >
-                        Back to My Leave
-                      </button>
+                    <div>
+                      <h3 className="text-sm font-semibold text-foreground">
+                        {canManageAllUsthadLeaves
+                          ? 'Record Usthad Leave / Return'
+                          : 'Register My Leave / Campus Return'}
+                      </h3>
+                      {canManageAllUsthadLeaves ? (
+                        <p className="mt-0.5 text-[11px] text-muted-foreground">
+                          Register leave or return for yourself or any Usthad (excludes Manager). Syncs live to their dashboard &amp; Firebase.
+                        </p>
+                      ) : null}
+                    </div>
+                    {canManageAllUsthadLeaves ? (
+                      targetFormUsthadHoliday.isOnHolidayLeave ? (
+                        <span className="inline-flex items-center rounded-full bg-red-600 px-2.5 py-0.5 text-[10px] font-bold text-white">
+                          On Leave · Official Holiday
+                        </span>
+                      ) : isTargetFormUsthadOnManualLeave ? (
+                        <span className="inline-flex items-center rounded-full bg-red-600 px-2.5 py-0.5 text-[10px] font-bold text-white">
+                          Currently On Leave
+                        </span>
+                      ) : null
                     ) : null}
                   </div>
 
-                  {isReturningOtherUsthad ? (
-                    <p className="rounded-xl bg-[#0095F6]/10 px-3 py-2 text-xs font-medium text-[#0077CC] dark:text-[#38BDF8]">
-                      Select the exact return date &amp; time for <strong>{effectiveMyLeaveTarget.name}</strong> (<span className="font-mono">{effectiveMyLeaveTarget.staffId}</span>) and tap Confirm below.
-                    </p>
+                  {canManageAllUsthadLeaves ? (
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="flex min-w-0 flex-col gap-1.5">
+                        <Label htmlFor="usthad-hub-faculty-select" className="text-xs">
+                          Usthad (All Faculty · {eligibleFacultyUsthads.length})
+                        </Label>
+                        <ThemeSelect
+                          id="usthad-hub-faculty-select"
+                          value={effectiveMyLeaveTargetCanonicalId}
+                          onChange={(e) => {
+                            const nextId = getCanonicalUsthadId(e.target.value)
+                            setMyLeaveTargetUsthadId(nextId === selfCanonicalId ? '' : nextId)
+                            const nextActive = activeOnLeaveUsthadsMap[nextId]
+                            setMyLeaveActionType(
+                              nextActive && !nextActive.isHolidayAuto ? 'return' : 'application',
+                            )
+                          }}
+                          className={fieldClassName}
+                        >
+                          {eligibleFacultyUsthads.map((u) => {
+                            const cid = getCanonicalUsthadId(u.id)
+                            const isSelfOption = cid === selfCanonicalId
+                            const isOut = Boolean(activeOnLeaveUsthadsMap[cid])
+                            const clsLabel =
+                              u.teachingBatches && u.teachingBatches.length > 0
+                                ? u.teachingBatches.join(', ')
+                                : u.className || 'Faculty'
+                            return (
+                              <option key={cid} value={cid}>
+                                {u.name}
+                                {isSelfOption ? ' (You)' : ''} ({u.staffId} · {clsLabel}
+                                {isOut ? ' · On Leave' : ''})
+                              </option>
+                            )
+                          })}
+                        </ThemeSelect>
+                      </div>
+
+                      <div className="flex min-w-0 flex-col gap-1.5">
+                        <Label htmlFor="usthad-hub-faculty-action" className="text-xs">
+                          Action
+                        </Label>
+                        <ThemeSelect
+                          id="usthad-hub-faculty-action"
+                          value={myLeaveActionType}
+                          onChange={(e) =>
+                            setMyLeaveActionType(e.target.value as 'application' | 'return')
+                          }
+                          className={fieldClassName}
+                        >
+                          <option value="application">Register Usthad Leave Outpass</option>
+                          <option value="return">Mark Usthad Returned to Academy</option>
+                        </ThemeSelect>
+                      </div>
+                    </div>
                   ) : (
                     <div className="grid grid-cols-2 gap-1.5 rounded-full bg-popover p-1">
                       <button
@@ -4606,218 +4753,243 @@ export function UsthadDashboard() {
                     </div>
                   )}
 
-                  <div className="grid min-w-0 gap-3 sm:grid-cols-2">
-                    <DateSelectGroup
-                      idPrefix="my-usthad-leave-date"
-                      label={myLeaveActionType === 'application' ? 'Departure date' : 'Return date'}
-                      value={myLeaveDate}
-                      disallowFuture
-                      onChange={(nextDate) => {
-                        setIsManualMyLeaveDateTime(true)
-                        setMyLeaveDate(nextDate)
-                      }}
-                    />
-                    <TimeSelectGroup
-                      idPrefix="my-usthad-leave-time"
-                      label={myLeaveActionType === 'application' ? 'Departure time' : 'Return time'}
-                      value={myLeaveTime}
-                      selectedDate={myLeaveDate}
-                      disallowFuture
-                      isManual={isManualMyLeaveDateTime}
-                      onResetToLive={() => {
-                        setIsManualMyLeaveDateTime(false)
-                        const live = getCurrentDateTime()
-                        setMyLeaveDate(live.date)
-                        setMyLeaveTime(live.time)
-                      }}
-                      onChange={(nextTime) => {
-                        setIsManualMyLeaveDateTime(true)
-                        setMyLeaveTime(nextTime)
-                      }}
-                    />
-                  </div>
-
-                  {isMySelectedFuture ? (
-                    <p className="rounded-xl bg-amber-500/12 px-3 py-2 text-xs font-medium text-amber-800 dark:text-amber-300">
-                      Future date or time is not allowed. Select current time or earlier.
-                    </p>
-                  ) : null}
-
-                  {myFormReturnCooldown.blocked ? (
-                    <p className="rounded-xl bg-amber-500/12 px-3 py-2 text-xs font-medium text-amber-800 dark:text-amber-300">
-                      Return unlocks 1 hour after leave departure — wait <strong>{myFormReturnCooldown.remainingMinutes} min</strong> (after {myFormReturnCooldown.unlockAtFormatted}).
-                    </p>
-                  ) : null}
-
-                  {myLeaveActionType === 'application' && !isReturningOtherUsthad ? (
+                  {targetFormUsthadHoliday.isOnHolidayLeave && !isTargetFormUsthadOnManualLeave ? (
+                    <div className="rounded-2xl bg-amber-500/12 p-3.5 text-xs text-foreground ring-1 ring-inset ring-amber-500/25">
+                      <p className="font-semibold text-amber-800 dark:text-amber-300">
+                        Official Holiday Active — All Assigned Classes Closed
+                      </p>
+                      <p className="mt-1 text-muted-foreground">
+                        {effectiveMyLeaveTarget.name}&apos;s scheduled classes are currently on Official Holiday (
+                        {targetFormUsthadHoliday.notice?.title || 'Academy Holiday'}).
+                      </p>
+                    </div>
+                  ) : (
                     <>
-                      <div className="flex min-w-0 flex-col gap-2">
-                        <Label className="text-xs">Select Leave Reason (Choose 1)</Label>
-                        <div role="radiogroup" className="grid grid-cols-1 gap-1.5">
-                          {[...USTHAD_LEAVE_REASONS, LEAVE_OTHER_OPTION].map((r) => {
-                            const isSelected = myLeaveReason === r
-                            return (
-                              <button
-                                key={r}
-                                type="button"
-                                role="radio"
-                                aria-checked={isSelected}
-                                onClick={() => {
-                                  setMyLeaveReason(r)
-                                  if (r !== LEAVE_OTHER_OPTION) setMyLeaveOtherReason('')
-                                }}
-                                className={cn(
-                                  'flex min-w-0 items-center justify-start gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-medium transition-all active:scale-[0.99]',
-                                  isSelected
-                                    ? 'bg-[#0095F6]/15 font-semibold text-[#0077CC] ring-1 ring-[#0095F6]/35 dark:text-[#38BDF8]'
-                                    : 'bg-popover text-muted-foreground hover:text-foreground',
-                                )}
-                              >
-                                <span
-                                  className={cn(
-                                    'flex size-4 shrink-0 items-center justify-center rounded-full border',
-                                    isSelected
-                                      ? 'border-[#0095F6] bg-[#0095F6] text-white'
-                                      : 'border-muted-foreground/40 bg-background',
-                                  )}
-                                >
-                                  {isSelected ? <Check className="size-2.5" aria-hidden="true" /> : null}
-                                </span>
-                                <span className="min-w-0 break-words">{r}</span>
-                              </button>
-                            )
-                          })}
-                        </div>
+                      <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+                        <DateSelectGroup
+                          idPrefix="my-usthad-leave-date"
+                          label={myLeaveActionType === 'application' ? 'Departure date' : 'Return date'}
+                          value={myLeaveDate}
+                          disallowFuture
+                          onChange={(nextDate) => {
+                            setIsManualMyLeaveDateTime(true)
+                            setMyLeaveDate(nextDate)
+                          }}
+                        />
+                        <TimeSelectGroup
+                          idPrefix="my-usthad-leave-time"
+                          label={myLeaveActionType === 'application' ? 'Departure time' : 'Return time'}
+                          value={myLeaveTime}
+                          selectedDate={myLeaveDate}
+                          disallowFuture
+                          isManual={isManualMyLeaveDateTime}
+                          onResetToLive={() => {
+                            setIsManualMyLeaveDateTime(false)
+                            const live = getCurrentDateTime()
+                            setMyLeaveDate(live.date)
+                            setMyLeaveTime(live.time)
+                          }}
+                          onChange={(nextTime) => {
+                            setIsManualMyLeaveDateTime(true)
+                            setMyLeaveTime(nextTime)
+                          }}
+                        />
                       </div>
 
-                      {myLeaveReason === LEAVE_OTHER_OPTION ? (
-                        <div className="flex min-w-0 flex-col gap-1.5 animate-in fade-in-0 slide-in-from-top-1 duration-200">
-                          <Label htmlFor="my-usthad-leave-other" className="text-xs">
-                            Type Specific Leave Reason
-                          </Label>
-                          <input
-                            id="my-usthad-leave-other"
-                            type="text"
-                            required
-                            autoFocus
-                            value={myLeaveOtherReason}
-                            onChange={(e) => setMyLeaveOtherReason(e.target.value)}
-                            placeholder="Enter specific reason for leave..."
-                            className={fieldClassName}
-                          />
-                        </div>
+                      {isMySelectedFuture ? (
+                        <p className="rounded-xl bg-amber-500/12 px-3 py-2 text-xs font-medium text-amber-800 dark:text-amber-300">
+                          Future date or time is not allowed. Select current time or earlier.
+                        </p>
                       ) : null}
+
+                      {myFormReturnCooldown.blocked ? (
+                        <p className="rounded-xl bg-amber-500/12 px-3 py-2 text-xs font-medium text-amber-800 dark:text-amber-300">
+                          Return unlocks 1 hour after leave departure — wait <strong>{myFormReturnCooldown.remainingMinutes} min</strong> (after {myFormReturnCooldown.unlockAtFormatted}).
+                        </p>
+                      ) : null}
+
+                      {myLeaveActionType === 'application' ? (
+                        <>
+                          <div className="flex min-w-0 flex-col gap-2">
+                            <Label className="text-xs">Select Leave Reason (Choose 1)</Label>
+                            <div role="radiogroup" className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                              {[...USTHAD_LEAVE_REASONS, LEAVE_OTHER_OPTION].map((r) => {
+                                const isSelected = myLeaveReason === r
+                                return (
+                                  <button
+                                    key={r}
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={isSelected}
+                                    onClick={() => {
+                                      setMyLeaveReason(r)
+                                      if (r !== LEAVE_OTHER_OPTION) setMyLeaveOtherReason('')
+                                    }}
+                                    className={cn(
+                                      'flex min-w-0 items-center justify-start gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-medium transition-all active:scale-[0.99]',
+                                      isSelected
+                                        ? 'bg-[#0095F6]/15 font-semibold text-[#0077CC] ring-1 ring-[#0095F6]/35 dark:text-[#38BDF8]'
+                                        : 'bg-popover text-muted-foreground hover:text-foreground',
+                                    )}
+                                  >
+                                    <span
+                                      className={cn(
+                                        'flex size-4 shrink-0 items-center justify-center rounded-full border',
+                                        isSelected
+                                          ? 'border-[#0095F6] bg-[#0095F6] text-white'
+                                          : 'border-muted-foreground/40 bg-background',
+                                      )}
+                                    >
+                                      {isSelected ? <Check className="size-2.5" aria-hidden="true" /> : null}
+                                    </span>
+                                    <span className="min-w-0 break-words">{r}</span>
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          </div>
+
+                          {myLeaveReason === LEAVE_OTHER_OPTION ? (
+                            <div className="flex min-w-0 flex-col gap-1.5 animate-in fade-in-0 slide-in-from-top-1 duration-200">
+                              <Label htmlFor="my-usthad-leave-other" className="text-xs">
+                                Type Specific Leave Reason
+                              </Label>
+                              <input
+                                id="my-usthad-leave-other"
+                                type="text"
+                                required
+                                autoFocus
+                                value={myLeaveOtherReason}
+                                onChange={(e) => setMyLeaveOtherReason(e.target.value)}
+                                placeholder="Enter specific reason for leave..."
+                                className={fieldClassName}
+                              />
+                            </div>
+                          ) : null}
+                        </>
+                      ) : null}
+
+                      {myLeaveToast ? (
+                        <p
+                          role="status"
+                          className="flex items-center gap-2 rounded-xl bg-emerald-500/15 px-3 py-2 text-xs font-medium text-emerald-700 dark:text-emerald-400"
+                        >
+                          <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
+                          <span className="min-w-0 break-words">{myLeaveToast}</span>
+                        </p>
+                      ) : null}
+
+                      <Button
+                        type="submit"
+                        disabled={
+                          isMySelectedFuture ||
+                          myFormReturnCooldown.blocked ||
+                          (myLeaveActionType === 'application' && isTargetFormUsthadOnManualLeave) ||
+                          (myLeaveActionType === 'return' && !isTargetFormUsthadOnManualLeave) ||
+                          (myLeaveActionType === 'application' &&
+                            myLeaveReason === LEAVE_OTHER_OPTION &&
+                            !myLeaveOtherReason.trim())
+                        }
+                        className={cn(
+                          'h-10 w-full rounded-full text-xs font-semibold disabled:opacity-50',
+                          myLeaveActionType === 'application'
+                            ? 'bg-[#0095F6] text-white hover:bg-[#0077CC]'
+                            : 'bg-emerald-600 text-white hover:bg-emerald-700',
+                        )}
+                      >
+                        {myFormReturnCooldown.blocked
+                          ? `Return Unlocks in ${myFormReturnCooldown.remainingMinutes} min`
+                          : myLeaveActionType === 'application'
+                            ? isTargetFormUsthadOnManualLeave
+                              ? isManagingOtherUsthad
+                                ? 'Usthad Already On Leave ✓'
+                                : 'Currently On Leave — Mark Return First'
+                              : isManagingOtherUsthad
+                                ? `Register Leave for ${effectiveMyLeaveTarget.shortName}`
+                                : 'Submit My Leave (Auto-Mark Classes Not Held)'
+                            : !isTargetFormUsthadOnManualLeave
+                              ? 'Already At Academy ✓'
+                              : isManagingOtherUsthad
+                                ? `Confirm Return for ${effectiveMyLeaveTarget.shortName}`
+                                : 'Confirm My Return to Academy'}
+                      </Button>
                     </>
-                  ) : null}
-
-                  {myLeaveToast ? (
-                    <p
-                      role="status"
-                      className="flex items-center gap-2 rounded-xl bg-emerald-500/15 px-3 py-2 text-xs font-medium text-emerald-700 dark:text-emerald-400"
-                    >
-                      <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
-                      <span className="min-w-0 break-words">{myLeaveToast}</span>
-                    </p>
-                  ) : null}
-
-                  <Button
-                    type="submit"
-                    disabled={
-                      isMySelectedFuture ||
-                      myFormReturnCooldown.blocked ||
-                      (myLeaveActionType === 'application' && Boolean(targetFormUsthadActiveLeave)) ||
-                      (myLeaveActionType === 'return' && !targetFormUsthadActiveLeave) ||
-                      (myLeaveActionType === 'application' &&
-                        myLeaveReason === LEAVE_OTHER_OPTION &&
-                        !myLeaveOtherReason.trim())
-                    }
-                    className={cn(
-                      'h-10 w-full rounded-full text-xs font-semibold disabled:opacity-50',
-                      myLeaveActionType === 'application'
-                        ? 'bg-[#0095F6] text-white hover:bg-[#0077CC]'
-                        : 'bg-emerald-600 text-white hover:bg-emerald-700',
-                    )}
-                  >
-                    {myFormReturnCooldown.blocked
-                      ? `Return Unlocks in ${myFormReturnCooldown.remainingMinutes} min`
-                      : myLeaveActionType === 'application'
-                        ? targetFormUsthadActiveLeave
-                          ? 'Currently On Leave — Mark Return First'
-                          : 'Submit My Leave (Auto-Mark Classes Not Held)'
-                        : !targetFormUsthadActiveLeave
-                          ? 'Already At Academy ✓'
-                          : isReturningOtherUsthad
-                            ? `Confirm Return for ${effectiveMyLeaveTarget.shortName}`
-                            : 'Confirm My Return to Academy'}
-                  </Button>
+                  )}
                 </form>
               )}
 
-              {/* Academy Usthads Currently On Leave — STRICTLY VISIBLE TO PRINCIPAL ONLY */}
-              {canViewAllStaffLeaves && allActiveOnLeaveUsthads.length > 0 && (
+              {/* Academy Usthads Currently On Leave — Principal, Swadr & Staff Secretary */}
+              {canViewAllStaffLeaves && (
                 <div className="min-w-0 border-t border-border/40 pt-4">
                   <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                     Usthads Currently On Leave ({allActiveOnLeaveUsthads.length})
                   </h4>
-                  <ul className="flex min-w-0 flex-col gap-2.5">
-                    {allActiveOnLeaveUsthads.map((info) => {
-                      const infoCooldown = !info.isHolidayAuto
-                        ? getLeaveReturnCooldownStatus({
-                            dateString: info.sinceDate,
-                            timeString: info.sinceTime,
-                            createdAtMs: info.createdAtMs,
-                          })
-                        : { blocked: false, remainingMinutes: 0, unlockAtFormatted: '' }
-                      return (
-                        <li
-                          key={info.usthadId}
-                          className="flex min-w-0 shrink-0 flex-col justify-between gap-2.5 rounded-2xl bg-muted/45 p-3.5 ring-1 ring-inset ring-border/60 sm:flex-row sm:items-center"
-                        >
-                          <div className="min-w-0 flex-1 space-y-0.5">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <p className="break-words text-sm font-bold text-foreground">
-                                {info.usthadName}
+                  {allActiveOnLeaveUsthads.length === 0 ? (
+                    <div className="flex items-center gap-2.5 rounded-2xl bg-emerald-500/12 p-3.5 text-xs text-emerald-700 dark:text-emerald-400">
+                      <UserCheck className="size-4 shrink-0" aria-hidden="true" />
+                      <span>All faculty Usthads are currently present at the academy.</span>
+                    </div>
+                  ) : (
+                    <ul className="flex min-w-0 flex-col gap-2.5">
+                      {allActiveOnLeaveUsthads.map((info) => {
+                        const infoCooldown = !info.isHolidayAuto
+                          ? getLeaveReturnCooldownStatus({
+                              dateString: info.sinceDate,
+                              timeString: info.sinceTime,
+                              createdAtMs: info.createdAtMs,
+                            })
+                          : { blocked: false, remainingMinutes: 0, unlockAtFormatted: '' }
+                        return (
+                          <li
+                            key={info.usthadId}
+                            className="flex min-w-0 shrink-0 flex-col justify-between gap-2.5 rounded-2xl bg-muted/45 p-3.5 ring-1 ring-inset ring-border/60 sm:flex-row sm:items-center"
+                          >
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <p className="break-words text-sm font-bold text-foreground">
+                                  {info.usthadName}
+                                </p>
+                                <span className="inline-flex shrink-0 items-center rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                                  {info.isHolidayAuto ? 'Holiday' : 'On Leave'}
+                                </span>
+                              </div>
+                              <p className="font-mono text-[11px] text-muted-foreground">
+                                {info.staffId}
                               </p>
-                              <span className="inline-flex shrink-0 items-center rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold text-white">
-                                On Leave
-                              </span>
+                              <p className="break-words text-xs text-muted-foreground">
+                                {info.reason} · Since {info.sinceDate} at {info.sinceTime}
+                              </p>
                             </div>
-                            <p className="font-mono text-[11px] text-muted-foreground">
-                              {info.staffId}
-                            </p>
-                            <p className="break-words text-xs text-muted-foreground">
-                              {info.reason} · Since {info.sinceDate} at {info.sinceTime}
-                            </p>
-                          </div>
-                          {info.isHolidayAuto ? (
-                            <span className="inline-flex shrink-0 items-center justify-center rounded-full bg-amber-500/15 px-3 py-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
-                              Official Holiday
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={infoCooldown.blocked}
-                              onClick={() => openSafeUsthadReturnForm(info.usthadId)}
-                              className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-full bg-emerald-600 px-3.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto sm:shrink-0"
-                            >
-                              <LogIn className="size-3.5" aria-hidden="true" />
-                              {infoCooldown.blocked
-                                ? `Unlocks in ${infoCooldown.remainingMinutes}m`
-                                : 'Mark Returned'}
-                            </button>
-                          )}
-                        </li>
-                      )
-                    })}
-                  </ul>
+                            {info.isHolidayAuto ? (
+                              <span className="inline-flex shrink-0 items-center justify-center rounded-full bg-amber-500/15 px-3 py-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                                Official Holiday
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={infoCooldown.blocked}
+                                onClick={() => openSafeUsthadReturnForm(info.usthadId)}
+                                className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-full bg-[#0095F6] px-3.5 text-xs font-semibold text-white transition-all hover:bg-[#0077CC] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto sm:shrink-0"
+                              >
+                                <LogIn className="size-3.5" aria-hidden="true" />
+                                {infoCooldown.blocked
+                                  ? `Unlocks in ${infoCooldown.remainingMinutes}m`
+                                  : 'Mark Returned'}
+                              </button>
+                            )}
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  )}
                 </div>
               )}
 
-              {/* Unified Paired Usthad Leave & Return Log (Principal sees all staff; others see ONLY their own) */}
+              {/* Unified Paired Usthad Leave & Return Log (Principal, Swadr & Staff Secretary see all staff; others see ONLY their own) */}
               <div className="min-w-0 border-t border-border/40 pt-4">
                 <div className="mb-2.5 flex items-center justify-between gap-2">
                   <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    {canViewAllStaffLeaves ? 'Staff Leave & Return Log' : 'My Leave & Return Log'}
+                    {canViewAllStaffLeaves ? 'Faculty Leave & Return Log' : 'My Leave & Return Log'}
                   </h4>
                   <span className="font-mono text-xs tabular-nums text-muted-foreground">
                     {pairedUsthadCycles.length} {pairedUsthadCycles.length === 1 ? 'record' : 'records'}
