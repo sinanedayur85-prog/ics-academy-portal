@@ -66,6 +66,10 @@ import {
   CampusNotificationBell,
 } from '@/components/campus-notifications'
 import { exportUsthadDailyAttendanceVectorPdf } from '@/components/dashboard/daily-attendance-pdf'
+import {
+  EditLeaveRecordModal,
+  type LeaveCycleEditPatch,
+} from '@/components/dashboard/edit-leave-modal'
 import { exportNoticeAsPdf, printOfficialNotice } from '@/components/dashboard/notice-pdf'
 import {
   ABSENT_REASONS,
@@ -967,6 +971,26 @@ export function UsthadDashboard() {
     setMyLeaveTime(live.time)
   }
 
+  const [editingLeaveTarget, setEditingLeaveTarget] = useState<
+    | {
+        kind: 'usthad'
+        usthadId: string
+        personName: string
+        personSubtitle: string
+        departure?: UsthadLeaveEntry | null
+        returnEntry?: UsthadLeaveEntry | null
+      }
+    | {
+        kind: 'student'
+        studentId: string
+        personName: string
+        personSubtitle: string
+        departure?: SavedLeaveEntry | null
+        returnEntry?: SavedLeaveEntry | null
+      }
+    | null
+  >(null)
+
   function handleDeleteMyUsthadLeaveEntry(entry: UsthadLeaveEntry) {
     const existing = loadUsthadLeaveRecordsLocal(entry.usthadId)
     saveUsthadLeaveRecordsLocalAndSync(
@@ -974,6 +998,36 @@ export function UsthadDashboard() {
       existing.filter((item) => item.id !== entry.id),
     )
     refreshUsthadLeaves()
+  }
+
+  function handleUpdateMyUsthadLeaveCycle(usthadId: string, patch: LeaveCycleEditPatch) {
+    const existing = loadUsthadLeaveRecordsLocal(usthadId)
+    const updated = existing.map((item) => {
+      if (patch.departure && item.id === patch.departure.id) {
+        return {
+          ...item,
+          dateString: patch.departure.dateString,
+          timeString: patch.departure.timeString,
+          reason: patch.departure.reason,
+          details: patch.departure.details,
+          createdAtMs: patch.departure.createdAtMs,
+        }
+      }
+      if (patch.returnEntry && item.id === patch.returnEntry.id) {
+        return {
+          ...item,
+          dateString: patch.returnEntry.dateString,
+          timeString: patch.returnEntry.timeString,
+          details: patch.returnEntry.details || item.details,
+          createdAtMs: patch.returnEntry.createdAtMs,
+        }
+      }
+      return item
+    })
+    saveUsthadLeaveRecordsLocalAndSync(usthadId, updated)
+    refreshUsthadLeaves()
+    setMyLeaveToast('Leave record updated & synced to Firebase.')
+    window.setTimeout(() => setMyLeaveToast(null), 4000)
   }
 
   // Students eligible for direct Leave / Return registration in the Leave tab:
@@ -1620,6 +1674,71 @@ export function UsthadDashboard() {
     }
   }
 
+  async function handleUpdateStudentLeaveCycle(studentId: string, patch: LeaveCycleEditPatch) {
+    const targetStudentClass = students.find((s) => s.id === studentId)?.className
+    const canManageTarget = targetStudentClass
+      ? canUsthadManageLeaveForClass(liveBaseUsthad, targetStudentClass, activeSemester)
+      : canManageLeaveForActiveClass
+    if (!canManageTarget) return
+
+    const existing = loadStudentLeaveEntriesFromStorage(studentId)
+    const cloudUpdates: SavedLeaveEntry[] = []
+    const updated = existing.map((item) => {
+      if (patch.departure && item.id === patch.departure.id) {
+        const next: SavedLeaveEntry = {
+          ...item,
+          dateString: patch.departure.dateString,
+          timeString: patch.departure.timeString,
+          reason: patch.departure.reason,
+          details: patch.departure.details,
+          createdAtMs: patch.departure.createdAtMs,
+        }
+        cloudUpdates.push(next)
+        return next
+      }
+      if (patch.returnEntry && item.id === patch.returnEntry.id) {
+        const next: SavedLeaveEntry = {
+          ...item,
+          dateString: patch.returnEntry.dateString,
+          timeString: patch.returnEntry.timeString,
+          details: patch.returnEntry.details || item.details,
+          createdAtMs: patch.returnEntry.createdAtMs,
+        }
+        cloudUpdates.push(next)
+        return next
+      }
+      return item
+    })
+    saveStudentLeaveEntriesToStorage(studentId, updated)
+    refreshClassLeaves()
+    setLeaveSavedToast('Student leave record updated & synced to Firebase.')
+    window.setTimeout(() => setLeaveSavedToast(null), 4000)
+
+    for (const entry of cloudUpdates) {
+      if (!entry.syncedToCloud) continue
+      const path = `leaveRecords/${entry.id}`
+      try {
+        await setDoc(
+          doc(db, 'leaveRecords', entry.id),
+          {
+            dateString: entry.dateString,
+            timeString: entry.timeString,
+            reason: entry.reason,
+            details: entry.details,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true },
+        )
+      } catch (error) {
+        try {
+          handleFirestoreError(error, OperationType.UPDATE, path)
+        } catch {
+          // Handled
+        }
+      }
+    }
+  }
+
   function getResolvedTargetClasses(): string[] | undefined {
     if (noticeTargetScope === 'all') return undefined
     if (noticeTargetScope === 'my-class') return [usthad.className]
@@ -2120,42 +2239,6 @@ export function UsthadDashboard() {
             </div>
           </div>
         </div>
-
-        {/* Live Usthad On Leave Banner — visible across all tabs with direct Self-Return action */}
-        {myActiveUsthadLeaveToday && !myActiveUsthadLeaveToday.isHolidayAuto && (
-          <div className="flex flex-col justify-between gap-3 rounded-2xl border border-red-500/35 bg-red-500/10 p-4 sm:flex-row sm:items-center">
-            <div className="min-w-0 flex-1 space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center rounded-full bg-red-600 px-2.5 py-0.5 text-[10px] font-bold tracking-wider text-white uppercase">
-                  On Leave
-                </span>
-                <p className="text-sm font-bold text-foreground">
-                  You are currently marked On Leave
-                </p>
-              </div>
-              <p className="break-words text-xs text-muted-foreground">
-                Reason: <strong className="text-foreground">{myActiveUsthadLeaveToday.reason}</strong> · Since{' '}
-                {myActiveUsthadLeaveToday.sinceDate} at {myActiveUsthadLeaveToday.sinceTime}.
-                {myActiveUsthadLeaveToday.details ? ` (${myActiveUsthadLeaveToday.details})` : ''} Tap below once you return to the academy.
-              </p>
-            </div>
-            <Button
-              type="button"
-              size="sm"
-              disabled={myReturnCooldown.blocked}
-              onClick={() => {
-                setMobileTab('leave')
-                openSafeUsthadReturnForm(liveBaseUsthad.id)
-              }}
-              className="h-9 w-full shrink-0 rounded-full bg-emerald-600 px-4 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 sm:w-auto"
-            >
-              <LogIn className="mr-1.5 size-3.5" aria-hidden="true" />
-              {myReturnCooldown.blocked
-                ? `Return Unlocks in ${myReturnCooldown.remainingMinutes} min`
-                : 'Mark Returned to Academy'}
-            </Button>
-          </div>
-        )}
 
         {/* 4-Column Class KPI Strip — Clickable Filters for Roster & Attendance */}
         <div
@@ -4070,6 +4153,18 @@ export function UsthadDashboard() {
                                   </div>
                                   <DeleteActionMenu
                                     ariaLabel="Options for leave record"
+                                    onEdit={() =>
+                                      setEditingLeaveTarget({
+                                        kind: 'student',
+                                        studentId: primary.studentId,
+                                        personName: primary.studentName,
+                                        personSubtitle: entryStudent
+                                          ? `${primary.admissionNo} · Class ${entryStudent.className}`
+                                          : primary.admissionNo,
+                                        departure: cycle.departure ?? null,
+                                        returnEntry: cycle.returnEntry ?? null,
+                                      })
+                                    }
                                     onConfirmDelete={() => {
                                       if (cycle.returnEntry) void handleDeleteLeaveLog(cycle.returnEntry)
                                       if (cycle.departure) void handleDeleteLeaveLog(cycle.departure)
@@ -4277,6 +4372,18 @@ export function UsthadDashboard() {
                                 {hasStudentLeaveAuthority ? (
                                   <DeleteActionMenu
                                     ariaLabel="Options for leave record"
+                                    onEdit={() =>
+                                      setEditingLeaveTarget({
+                                        kind: 'student',
+                                        studentId: primary.studentId,
+                                        personName: primary.studentName,
+                                        personSubtitle: entryStudent
+                                          ? `${primary.admissionNo} · Class ${entryStudent.className}`
+                                          : primary.admissionNo,
+                                        departure: cycle.departure ?? null,
+                                        returnEntry: cycle.returnEntry ?? null,
+                                      })
+                                    }
                                     onConfirmDelete={() => {
                                       if (cycle.returnEntry) void handleDeleteLeaveLog(cycle.returnEntry)
                                       if (cycle.departure) void handleDeleteLeaveLog(cycle.departure)
@@ -4417,7 +4524,12 @@ export function UsthadDashboard() {
                     </div>
                     <p className="break-words text-xs text-muted-foreground">
                       Reason: <strong className="text-foreground">{myActiveUsthadLeaveToday.reason}</strong> · Departed{' '}
-                      {myActiveUsthadLeaveToday.sinceDate} at {myActiveUsthadLeaveToday.sinceTime}. Scheduled classes are automatically marked <strong className="text-foreground">Not Held</strong> until you return.
+                      {myActiveUsthadLeaveToday.sinceDate} at {myActiveUsthadLeaveToday.sinceTime}
+                      {myActiveUsthadLeaveToday.details &&
+                      myActiveUsthadLeaveToday.details !== myActiveUsthadLeaveToday.reason
+                        ? ` (${myActiveUsthadLeaveToday.details})`
+                        : ''}
+                      . Scheduled classes are automatically marked <strong className="text-foreground">Not Held</strong> until you return.
                     </p>
                   </div>
                   <Button
@@ -4768,7 +4880,17 @@ export function UsthadDashboard() {
                             </div>
                           </div>
                           <DeleteActionMenu
-                            ariaLabel="Delete Usthad leave record"
+                            ariaLabel="Options for Usthad leave record"
+                            onEdit={() =>
+                              setEditingLeaveTarget({
+                                kind: 'usthad',
+                                usthadId: primary.usthadId,
+                                personName: primary.usthadName,
+                                personSubtitle: primary.staffId,
+                                departure: cycle.departure ?? null,
+                                returnEntry: cycle.returnEntry ?? null,
+                              })
+                            }
                             onConfirmDelete={() => {
                               if (cycle.returnEntry) handleDeleteMyUsthadLeaveEntry(cycle.returnEntry)
                               if (cycle.departure) handleDeleteMyUsthadLeaveEntry(cycle.departure)
@@ -5479,6 +5601,24 @@ export function UsthadDashboard() {
           />
         </Suspense>
       ) : null}
+
+      <EditLeaveRecordModal
+        open={Boolean(editingLeaveTarget)}
+        personName={editingLeaveTarget?.personName ?? ''}
+        personSubtitle={editingLeaveTarget?.personSubtitle}
+        reasonOptions={editingLeaveTarget?.kind === 'usthad' ? USTHAD_LEAVE_REASONS : leaveReasons}
+        departure={editingLeaveTarget?.departure ?? null}
+        returnEntry={editingLeaveTarget?.returnEntry ?? null}
+        onClose={() => setEditingLeaveTarget(null)}
+        onSave={async (patch) => {
+          if (!editingLeaveTarget) return
+          if (editingLeaveTarget.kind === 'usthad') {
+            handleUpdateMyUsthadLeaveCycle(editingLeaveTarget.usthadId, patch)
+          } else {
+            await handleUpdateStudentLeaveCycle(editingLeaveTarget.studentId, patch)
+          }
+        }}
+      />
 
       <ConfirmActionDialog
         open={confirmResetMonthOpen}

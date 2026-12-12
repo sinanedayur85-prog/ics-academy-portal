@@ -249,6 +249,7 @@ import {
   PrincipalLibraryHub,
   type PrincipalLibrarySubTab,
 } from '@/components/dashboard/principal-library-hub'
+import { type LeaveCycleEditPatch } from '@/components/dashboard/edit-leave-modal'
 import { PrincipalLeaveHub } from '@/components/dashboard/principal-leave-hub'
 
 function saveStudentLeaveEntriesToStorage(studentId: string, entries: SavedLeaveEntry[]) {
@@ -1630,6 +1631,68 @@ export function PrincipalDashboard() {
       } catch (error) {
         try {
           handleFirestoreError(error, OperationType.DELETE, path)
+        } catch {
+          // Handled
+        }
+      }
+    }
+  }
+
+  async function handleUpdatePrincipalLeaveCycle(
+    studentId: string,
+    patch: LeaveCycleEditPatch,
+  ) {
+    const existing = loadStudentLeaveEntriesFromStorage(studentId)
+    const cloudUpdates: SavedLeaveEntry[] = []
+    const updated = existing.map((item) => {
+      if (patch.departure && item.id === patch.departure.id) {
+        const next: SavedLeaveEntry = {
+          ...item,
+          dateString: patch.departure.dateString,
+          timeString: patch.departure.timeString,
+          reason: patch.departure.reason,
+          details: patch.departure.details,
+          createdAtMs: patch.departure.createdAtMs,
+        }
+        cloudUpdates.push(next)
+        return next
+      }
+      if (patch.returnEntry && item.id === patch.returnEntry.id) {
+        const next: SavedLeaveEntry = {
+          ...item,
+          dateString: patch.returnEntry.dateString,
+          timeString: patch.returnEntry.timeString,
+          details: patch.returnEntry.details || item.details,
+          createdAtMs: patch.returnEntry.createdAtMs,
+        }
+        cloudUpdates.push(next)
+        return next
+      }
+      return item
+    })
+    saveStudentLeaveEntriesToStorage(studentId, updated)
+    refreshAllCampusData()
+    setLeaveSavedToast('Leave record updated & synced to Firebase.')
+    window.setTimeout(() => setLeaveSavedToast(null), 4000)
+
+    for (const entry of cloudUpdates) {
+      if (!entry.syncedToCloud) continue
+      const path = `leaveRecords/${entry.id}`
+      try {
+        await setDoc(
+          doc(db, 'leaveRecords', entry.id),
+          {
+            dateString: entry.dateString,
+            timeString: entry.timeString,
+            reason: entry.reason,
+            details: entry.details,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true },
+        )
+      } catch (error) {
+        try {
+          handleFirestoreError(error, OperationType.UPDATE, path)
         } catch {
           // Handled
         }
@@ -5789,6 +5852,9 @@ export function PrincipalDashboard() {
             onResetLeaveDateTimeToLive={resetPrincipalLeaveDateTimeToLive}
             onSubmitLeaveForm={handleSubmitLeaveForm}
             onDeleteLeaveLog={(entry) => void handleDeletePrincipalLeaveLog(entry)}
+            onUpdateLeaveCycle={(studentId, patch) =>
+              handleUpdatePrincipalLeaveCycle(studentId, patch)
+            }
           />
         )}
 

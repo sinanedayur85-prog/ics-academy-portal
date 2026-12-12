@@ -382,6 +382,120 @@ pre {
   }
 }
 
+@keyframes ics-petal-stroke {
+  0% {
+    stroke-dashoffset: 1.02;
+    stroke-opacity: 1;
+  }
+  72% {
+    stroke-dashoffset: 0;
+    stroke-opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    stroke-opacity: 0;
+  }
+}
+
+@keyframes ics-petal-fill {
+  0%, 54% {
+    fill-opacity: 0;
+  }
+  100% {
+    fill-opacity: 1;
+  }
+}
+
+@keyframes ics-logo-settle {
+  0% {
+    transform: scale(0.94);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes ics-cursor-blink {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0;
+  }
+}
+
+@keyframes ics-letter-flow {
+  0% {
+    opacity: 0;
+    transform: translate3d(-12px, 10px, 0);
+  }
+  70% {
+    opacity: 1;
+    transform: translate3d(0, -2px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ics-sweep-line {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    transform: translate3d(0%, 0, 0);
+  }
+}
+
+.ics-logo-settle {
+  will-change: transform;
+  animation: ics-logo-settle 2.4s ease-out both;
+}
+
+.ics-petal-stroke {
+  stroke-dasharray: 1.02;
+  stroke-dashoffset: 1.02;
+  animation: ics-petal-stroke 1.05s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ics-petal-fill {
+  fill-opacity: 0;
+  animation: ics-petal-fill 0.96s ease-out both;
+}
+
+.ics-cursor-blink {
+  animation: ics-cursor-blink 0.52s linear infinite;
+}
+
+.ics-letter-flow {
+  display: inline-block;
+  will-change: transform, opacity;
+  animation: ics-letter-flow 0.62s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ics-sweep-line {
+  will-change: transform;
+  animation: ics-sweep-line 1.05s cubic-bezier(0.22, 1, 0.36, 1) 2.25s both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ics-logo-settle,
+  .ics-petal-stroke,
+  .ics-petal-fill,
+  .ics-cursor-blink,
+  .ics-letter-flow,
+  .ics-sweep-line {
+    animation: none !important;
+    opacity: 1 !important;
+    fill-opacity: 1 !important;
+    transform: none !important;
+  }
+  .ics-petal-stroke {
+    stroke-opacity: 0 !important;
+  }
+}
+
 @media print {
   @page {
     size: A4 portrait;

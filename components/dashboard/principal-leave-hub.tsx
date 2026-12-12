@@ -16,6 +16,7 @@ import {
   ALL_ACADEMY_CLASS_NAMES,
   LEAVE_OTHER_OPTION,
   OFFICIAL_CLASS_USTHADS,
+  USTHAD_LEAVE_REASONS,
   USTHAD_LEAVE_RECORDS_UPDATED_EVENT,
   getActiveLeaveSortTimestampMs,
   getCanonicalUsthadId,
@@ -38,6 +39,10 @@ import {
   type Student,
   type UsthadLeaveEntry,
 } from '@/components/dashboard/data'
+import {
+  EditLeaveRecordModal,
+  type LeaveCycleEditPatch,
+} from '@/components/dashboard/edit-leave-modal'
 import { LeavePermissionControls } from '@/components/dashboard/leave-permission-controls'
 import {
   DateSelectGroup,
@@ -124,6 +129,7 @@ export interface PrincipalLeaveHubProps {
   onResetLeaveDateTimeToLive: () => void
   onSubmitLeaveForm: (event: FormEvent<HTMLFormElement>) => void
   onDeleteLeaveLog: (entry: SavedLeaveEntry) => void
+  onUpdateLeaveCycle?: (studentId: string, patch: LeaveCycleEditPatch) => void | Promise<void>
 }
 
 export function PrincipalLeaveHub({
@@ -150,10 +156,30 @@ export function PrincipalLeaveHub({
   onResetLeaveDateTimeToLive,
   onSubmitLeaveForm,
   onDeleteLeaveLog,
+  onUpdateLeaveCycle,
 }: PrincipalLeaveHubProps) {
   const [leaveSubTab, setLeaveSubTab] = useState<PrincipalLeaveSubTab>('grant')
   const [leaveClassFilter, setLeaveClassFilter] = useState<string>('ALL')
   const [usthadLeaveVersion, setUsthadLeaveVersion] = useState(0)
+  const [editingLeaveTarget, setEditingLeaveTarget] = useState<
+    | {
+        kind: 'usthad'
+        usthadId: string
+        personName: string
+        personSubtitle: string
+        departure?: UsthadLeaveEntry | null
+        returnEntry?: UsthadLeaveEntry | null
+      }
+    | {
+        kind: 'student'
+        studentId: string
+        personName: string
+        personSubtitle: string
+        departure?: SavedLeaveEntry | null
+        returnEntry?: SavedLeaveEntry | null
+      }
+    | null
+  >(null)
 
   // All non-Manager Usthads in ICS Academy (Principal, Swadr, Class & Subject Usthads)
   const eligibleUsthads = useMemo(() => {
@@ -408,6 +434,37 @@ export function PrincipalLeaveHub({
     setUsthadLeaveVersion((v) => v + 1)
   }
 
+  function handleUpdateUsthadLeaveCycle(usthadId: string, patch: LeaveCycleEditPatch) {
+    const cid = getCanonicalUsthadId(usthadId)
+    const existing = loadUsthadLeaveRecordsLocal(cid)
+    const updated = existing.map((item) => {
+      if (patch.departure && item.id === patch.departure.id) {
+        return {
+          ...item,
+          dateString: patch.departure.dateString,
+          timeString: patch.departure.timeString,
+          reason: patch.departure.reason,
+          details: patch.departure.details,
+          createdAtMs: patch.departure.createdAtMs,
+        }
+      }
+      if (patch.returnEntry && item.id === patch.returnEntry.id) {
+        return {
+          ...item,
+          dateString: patch.returnEntry.dateString,
+          timeString: patch.returnEntry.timeString,
+          details: patch.returnEntry.details || item.details,
+          createdAtMs: patch.returnEntry.createdAtMs,
+        }
+      }
+      return item
+    })
+    saveUsthadLeaveRecordsLocalAndSync(cid, updated)
+    setUsthadLeaveVersion((v) => v + 1)
+    setUsthadSavedToast('Usthad leave record updated & synced to Firebase!')
+    window.setTimeout(() => setUsthadSavedToast(null), 4000)
+  }
+
   function openSafeStudentReturnForm(targetStudent: Student) {
     if (
       leaveClassFilter !== 'ALL' &&
@@ -618,6 +675,21 @@ export function PrincipalLeaveHub({
                   </div>
                   <DeleteActionMenu
                     ariaLabel="Options for leave record"
+                    onEdit={
+                      onUpdateLeaveCycle
+                        ? () =>
+                            setEditingLeaveTarget({
+                              kind: 'student',
+                              studentId: primary.studentId,
+                              personName: primary.studentName,
+                              personSubtitle: entryStudent
+                                ? `${primary.admissionNo} · Class ${entryStudent.className}`
+                                : primary.admissionNo,
+                              departure: cycle.departure ?? null,
+                              returnEntry: cycle.returnEntry ?? null,
+                            })
+                        : undefined
+                    }
                     onConfirmDelete={() => {
                       if (cycle.returnEntry) onDeleteLeaveLog(cycle.returnEntry)
                       if (cycle.departure) onDeleteLeaveLog(cycle.departure)
@@ -1341,6 +1413,16 @@ export function PrincipalLeaveHub({
                       </div>
                       <DeleteActionMenu
                         ariaLabel={`Options for ${primary.usthadName} leave record`}
+                        onEdit={() =>
+                          setEditingLeaveTarget({
+                            kind: 'usthad',
+                            usthadId: primary.usthadId,
+                            personName: primary.usthadName,
+                            personSubtitle: primary.staffId,
+                            departure: cycle.departure ?? null,
+                            returnEntry: cycle.returnEntry ?? null,
+                          })
+                        }
                         onConfirmDelete={() => {
                           if (cycle.returnEntry) handleDeleteUsthadLeaveEntry(cycle.returnEntry)
                           if (cycle.departure) handleDeleteUsthadLeaveEntry(cycle.departure)
@@ -1354,6 +1436,24 @@ export function PrincipalLeaveHub({
           </div>
         </div>
       )}
+
+      <EditLeaveRecordModal
+        open={Boolean(editingLeaveTarget)}
+        personName={editingLeaveTarget?.personName ?? ''}
+        personSubtitle={editingLeaveTarget?.personSubtitle}
+        reasonOptions={editingLeaveTarget?.kind === 'usthad' ? USTHAD_LEAVE_REASONS : leaveReasons}
+        departure={editingLeaveTarget?.departure ?? null}
+        returnEntry={editingLeaveTarget?.returnEntry ?? null}
+        onClose={() => setEditingLeaveTarget(null)}
+        onSave={async (patch) => {
+          if (!editingLeaveTarget) return
+          if (editingLeaveTarget.kind === 'usthad') {
+            handleUpdateUsthadLeaveCycle(editingLeaveTarget.usthadId, patch)
+          } else if (onUpdateLeaveCycle) {
+            await onUpdateLeaveCycle(editingLeaveTarget.studentId, patch)
+          }
+        }}
+      />
     </Panel>
   )
 }

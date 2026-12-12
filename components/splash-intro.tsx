@@ -1,22 +1,22 @@
 'use client'
 
-import { useEffect, useState } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { useEffect, useRef, useState } from 'react'
 import { peekPendingNotificationHref } from '@/lib/mobile-pdf'
 import { cn } from '@/lib/utils'
 
-// Model 4 (4.5s) duration + brief hold before entering the app
-const SPLASH_DURATION_MS = 4800
 const TITLE_TEXT = 'ICS ACADEMY'
 const SUBTITLE_LETTERS = 'MANHAPPATTA'.split('')
 
-// Model 4 timing constants (4.5s Smooth Detailed Sketch & Deliberate Typing)
-const PETAL_DRAW_SEC = 1.25
-const PETAL_STEP_DELAY_SEC = 0.46
-const TITLE_START_MS = 680
-const TITLE_CHAR_MS = 115
+// Crisp Model 4 choreography (petal sketch -> typewriter -> flowing subtitle -> sweep bar)
+const PETAL_STEP_DELAY_SEC = 0.38
+const TITLE_START_MS = 560
+const TITLE_CHAR_MS = 95
 const SUBTITLE_FLOW_START_SEC =
-  (TITLE_START_MS + TITLE_TEXT.length * TITLE_CHAR_MS + 120) / 1000
+  (TITLE_START_MS + TITLE_TEXT.length * TITLE_CHAR_MS + 90) / 1000
+// Moment when all visual motion finishes cleanly and rests on the finished brand lockup
+const ANIMATION_COMPLETE_MS = 3450
+const MAX_HOLD_MS = 9500
+const FADE_OUT_MS = 320
 
 // Exact vector paths from BrandLogoMark (Zero background shadow/glow)
 const LOGO_PATHS = [
@@ -46,8 +46,15 @@ const LOGO_PATHS = [
   },
 ]
 
-export function SplashIntro() {
-  const [visible, setVisible] = useState<boolean>(() => {
+interface SplashIntroProps {
+  /** Signals that the underlying portal/dashboard has finished rendering and is ready to reveal */
+  ready?: boolean
+  /** Fired once the visual Model 4 animation completes (or user skips) so heavy dashboard mounting never blocks the animation */
+  onAnimationComplete?: () => void
+}
+
+export function SplashIntro({ ready = true, onAnimationComplete }: SplashIntroProps) {
+  const [mounted, setMounted] = useState<boolean>(() => {
     if (typeof window === 'undefined') return true
     const loggedIn = window.localStorage.getItem('isAuthenticated') === 'true'
     if (loggedIn && peekPendingNotificationHref()) {
@@ -55,203 +62,197 @@ export function SplashIntro() {
     }
     return true
   })
+  const [animDone, setAnimDone] = useState(false)
+  const [dismissed, setDismissed] = useState(false)
   const [typedTitleCount, setTypedTitleCount] = useState(0)
   const [isTypingTitle, setIsTypingTitle] = useState(false)
+  const notifiedCompleteRef = useRef(false)
+  const onAnimationCompleteRef = useRef(onAnimationComplete)
+  onAnimationCompleteRef.current = onAnimationComplete
+
+  function signalAnimComplete() {
+    if (notifiedCompleteRef.current) return
+    notifiedCompleteRef.current = true
+    setAnimDone(true)
+    onAnimationCompleteRef.current?.()
+  }
 
   useEffect(() => {
-    const dismissOnNotif = () => setVisible(false)
+    if (!mounted) {
+      signalAnimComplete()
+      return
+    }
+    const dismissOnNotif = () => {
+      signalAnimComplete()
+      setDismissed(true)
+      setMounted(false)
+    }
     window.addEventListener('ics-notification-open', dismissOnNotif)
     window.addEventListener('ics-notification-navigate', dismissOnNotif)
 
-    const timer = window.setTimeout(() => {
-      setVisible(false)
-    }, SPLASH_DURATION_MS)
+    const animTimer = window.setTimeout(() => {
+      signalAnimComplete()
+    }, ANIMATION_COMPLETE_MS)
+
+    const maxTimer = window.setTimeout(() => {
+      signalAnimComplete()
+      setDismissed(true)
+    }, MAX_HOLD_MS)
 
     return () => {
-      window.clearTimeout(timer)
+      window.clearTimeout(animTimer)
+      window.clearTimeout(maxTimer)
       window.removeEventListener('ics-notification-open', dismissOnNotif)
       window.removeEventListener('ics-notification-navigate', dismissOnNotif)
     }
-  }, [])
+  }, [mounted])
 
-  // Keyboard Typewriter animation ONLY for "ICS ACADEMY" (Model 4 timing)
+  // Keyboard Typewriter animation ONLY for "ICS ACADEMY" using a single requestAnimationFrame loop (zero timer drift!)
   useEffect(() => {
-    if (!visible) return
+    if (!mounted) return
+    let rafId = 0
+    const startTs = performance.now()
+    const totalTitleMs = TITLE_TEXT.length * TITLE_CHAR_MS
+    let lastCount = 0
+    let lastTyping = false
 
-    const timeouts: number[] = []
-
-    timeouts.push(
-      window.setTimeout(() => {
-        setIsTypingTitle(true)
-      }, TITLE_START_MS),
-    )
-
-    for (let i = 1; i <= TITLE_TEXT.length; i++) {
-      timeouts.push(
-        window.setTimeout(() => {
-          setTypedTitleCount(i)
-        }, TITLE_START_MS + i * TITLE_CHAR_MS),
-      )
+    const tick = (now: number) => {
+      const elapsed = now - startTs
+      if (elapsed >= TITLE_START_MS) {
+        const sinceStart = elapsed - TITLE_START_MS
+        const nextCount = Math.min(TITLE_TEXT.length, Math.floor(sinceStart / TITLE_CHAR_MS) + 1)
+        const nextTyping = sinceStart < totalTitleMs + 160
+        if (nextCount !== lastCount) {
+          lastCount = nextCount
+          setTypedTitleCount(nextCount)
+        }
+        if (nextTyping !== lastTyping) {
+          lastTyping = nextTyping
+          setIsTypingTitle(nextTyping)
+        }
+        if (!nextTyping && nextCount >= TITLE_TEXT.length) {
+          return
+        }
+      }
+      rafId = window.requestAnimationFrame(tick)
     }
 
-    const titleDoneMs = TITLE_START_MS + TITLE_TEXT.length * TITLE_CHAR_MS + 180
-    timeouts.push(
-      window.setTimeout(() => {
-        setIsTypingTitle(false)
-      }, titleDoneMs),
-    )
+    rafId = window.requestAnimationFrame(tick)
+    return () => window.cancelAnimationFrame(rafId)
+  }, [mounted])
 
-    return () => {
-      timeouts.forEach((t) => window.clearTimeout(t))
+  useEffect(() => {
+    if (animDone && ready) {
+      setDismissed(true)
     }
-  }, [visible])
+  }, [animDone, ready])
+
+  useEffect(() => {
+    if (!dismissed || !mounted) return
+    const unmountTimer = window.setTimeout(() => setMounted(false), FADE_OUT_MS + 40)
+    return () => window.clearTimeout(unmountTimer)
+  }, [dismissed, mounted])
+
+  if (!mounted) return null
 
   const visibleTitle = TITLE_TEXT.slice(0, typedTitleCount)
 
   return (
-    <AnimatePresence>
-      {visible && (
-        <motion.div
-          key="ics-splash-intro"
-          initial={{ opacity: 1 }}
-          exit={{
-            opacity: 0,
-            scale: 1.01,
-            transition: { duration: 0.45, ease: [0.22, 1, 0.36, 1] },
-          }}
-          onClick={() => setVisible(false)}
-          role="status"
-          aria-label="Loading ICS Academy Manhappatta"
-          className="fixed inset-0 z-[120] flex flex-col items-center justify-center overflow-hidden bg-black text-white select-none"
-        >
-          <div className="relative z-10 flex flex-col items-center px-6">
-            {/* 1. Model 4 (4.5s) Step-by-Step Petal Sketch & Fill (Zero background light / shadow) */}
-            <div className="relative flex h-24 w-24 items-center justify-center sm:h-28 sm:w-28">
-              <motion.svg
-                xmlns="http://www.w3.org/2000/svg"
-                viewBox="0 0 381 512"
-                fill="none"
-                shapeRendering="geometricPrecision"
-                initial={{ scale: 0.94 }}
-                animate={{ scale: 1 }}
-                transition={{ duration: 2.9, ease: 'easeOut' }}
-                className="h-20 w-auto sm:h-24"
-              >
-                {LOGO_PATHS.map((p, i) => {
-                  const stepDelay = i * PETAL_STEP_DELAY_SEC
-                  return (
-                    <g key={p.id}>
-                      {/* Crisp Brand Color Fill */}
-                      <motion.path
-                        d={p.d}
-                        fill={p.color}
-                        initial={{ fillOpacity: 0 }}
-                        animate={{ fillOpacity: [0, 0, 1] }}
-                        transition={{
-                          duration: PETAL_DRAW_SEC * 0.92,
-                          times: [0, 0.56, 1],
-                          delay: stepDelay,
-                          ease: 'easeOut',
-                        }}
-                      />
-                      {/* Crisp Vector Sketch Outline */}
-                      <motion.path
-                        d={p.d}
-                        stroke={p.strokeColor}
-                        strokeWidth={8}
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        fill="none"
-                        initial={{ pathLength: 0, strokeOpacity: 0 }}
-                        animate={{
-                          pathLength: [0, 1, 1],
-                          strokeOpacity: [1, 1, 0],
-                        }}
-                        transition={{
-                          duration: PETAL_DRAW_SEC,
-                          times: [0, 0.72, 1],
-                          delay: stepDelay,
-                          ease: [0.22, 1, 0.36, 1],
-                        }}
-                      />
-                    </g>
-                  )
-                })}
-              </motion.svg>
-            </div>
-
-            {/* 2. Exact Home Screen Header Wordmark Alignment (BrandWordmark layout + El Messiri font-brand) */}
-            <div className="mt-4 inline-flex w-max flex-col font-brand antialiased">
-              {/* Top Line: "ICS ACADEMY" with Keyboard Typewriter Animation */}
-              <span className="relative -ml-[0.078em] block text-3xl leading-none font-bold text-white sm:text-5xl">
-                {/* Invisible full text preserves exact width so MANHAPPATTA below aligns edge-to-edge */}
-                <span className="invisible select-none" aria-hidden="true">
-                  {TITLE_TEXT}
-                </span>
-                <span className="absolute inset-y-0 left-0 flex items-center whitespace-pre">
-                  <span>{visibleTitle}</span>
-                  {isTypingTitle && (
-                    <motion.span
-                      animate={{ opacity: [1, 0, 1] }}
-                      transition={{ duration: 0.5, repeat: Infinity, ease: 'linear' }}
-                      className="ml-1 inline-block h-7 w-[2.5px] bg-[#89C53F] sm:h-10"
-                    />
-                  )}
-                </span>
-              </span>
-
-              {/* Bottom Line: "MANHAPPATTA" in ICS Font (font-display), edge-to-edge aligned like Header, with Flowing Animation */}
-              <span
-                aria-label="MANHAPPATTA"
-                className="mt-[2.4px] flex w-full justify-between text-[17px] leading-none font-semibold text-[#00AFD9] sm:text-[27px]"
-              >
-                {SUBTITLE_LETTERS.map((letter, index, letters) => (
-                  <motion.span
-                    key={index}
-                    initial={{
-                      opacity: 0,
-                      x: -14,
-                      y: 12,
-                      filter: 'blur(5px)',
-                    }}
-                    animate={{
-                      opacity: 1,
-                      x: 0,
-                      y: [12, -2, 0],
-                      filter: 'blur(0px)',
-                    }}
-                    transition={{
-                      duration: 0.75,
-                      delay: SUBTITLE_FLOW_START_SEC + index * 0.055,
-                      ease: [0.22, 1, 0.36, 1],
-                    }}
-                    className={cn(
-                      index === 0 && '-ml-[0.078em]',
-                      index === letters.length - 1 && 'mr-[0.03em]',
-                    )}
-                  >
-                    {letter}
-                  </motion.span>
-                ))}
-              </span>
-            </div>
-
-            {/* 3. Clean Horizontal Sweep Line Underneath */}
-            <div className="relative mt-6 h-[2px] w-48 overflow-hidden rounded-full bg-white/10 sm:w-64">
-              <motion.div
-                initial={{ x: '-100%' }}
-                animate={{ x: '0%' }}
-                transition={{
-                  duration: 1.3,
-                  delay: 2.7,
-                  ease: [0.22, 1, 0.36, 1],
-                }}
-                className="relative h-full w-full rounded-full bg-gradient-to-r from-[#009245] via-[#89C53F] to-[#00AFD9]"
-              />
-            </div>
-          </div>
-        </motion.div>
+    <div
+      onClick={() => {
+        signalAnimComplete()
+        if (ready) setDismissed(true)
+      }}
+      role="presentation"
+      aria-hidden={dismissed}
+      className={cn(
+        'fixed inset-0 z-[120] flex flex-col items-center justify-center overflow-hidden bg-black text-white select-none transition-[opacity,transform] duration-[320ms] ease-[cubic-bezier(0.22,1,0.36,1)]',
+        dismissed ? 'pointer-events-none scale-[1.01] opacity-0' : 'scale-100 opacity-100',
       )}
-    </AnimatePresence>
+    >
+      <div className="relative z-10 flex flex-col items-center px-6">
+        {/* 1. Model 4 Step-by-Step Petal Sketch & Fill (Pure CSS GPU-smooth, zero Framer JS lock) */}
+        <div className="relative flex h-24 w-24 items-center justify-center sm:h-28 sm:w-28">
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            viewBox="0 0 381 512"
+            fill="none"
+            shapeRendering="geometricPrecision"
+            className="ics-logo-settle h-20 w-auto sm:h-24"
+            aria-hidden="true"
+          >
+            {LOGO_PATHS.map((p, i) => {
+              const stepDelay = `${(i * PETAL_STEP_DELAY_SEC).toFixed(2)}s`
+              return (
+                <g key={p.id}>
+                  {/* Crisp Brand Color Fill */}
+                  <path
+                    d={p.d}
+                    fill={p.color}
+                    className="ics-petal-fill"
+                    style={{ animationDelay: stepDelay }}
+                  />
+                  {/* Crisp Vector Sketch Outline (normalized pathLength=1 for pure CSS stroke-dashoffset) */}
+                  <path
+                    d={p.d}
+                    pathLength={1}
+                    stroke={p.strokeColor}
+                    strokeWidth={8}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    fill="none"
+                    className="ics-petal-stroke"
+                    style={{ animationDelay: stepDelay }}
+                  />
+                </g>
+              )
+            })}
+          </svg>
+        </div>
+
+        {/* 2. Exact Home Screen Header Wordmark Alignment (BrandWordmark layout + El Messiri font-brand) */}
+        <div className="mt-4 inline-flex w-max flex-col font-brand antialiased">
+          {/* Top Line: "ICS ACADEMY" with Keyboard Typewriter Animation */}
+          <span className="relative -ml-[0.078em] block text-3xl leading-none font-bold text-white sm:text-5xl">
+            <span className="invisible select-none" aria-hidden="true">
+              {TITLE_TEXT}
+            </span>
+            <span className="absolute inset-y-0 left-0 flex items-center whitespace-pre">
+              <span>{visibleTitle}</span>
+              {isTypingTitle && (
+                <span className="ics-cursor-blink ml-1 inline-block h-7 w-[2.5px] bg-[#89C53F] sm:h-10" />
+              )}
+            </span>
+          </span>
+
+          {/* Bottom Line: "MANHAPPATTA" edge-to-edge aligned with GPU-composited flowing letter reveal (zero blur lag) */}
+          <span
+            aria-label="MANHAPPATTA"
+            className="mt-[2.4px] flex w-full justify-between text-[17px] leading-none font-semibold text-[#00AFD9] sm:text-[27px]"
+          >
+            {SUBTITLE_LETTERS.map((letter, index, letters) => (
+              <span
+                key={index}
+                className={cn(
+                  'ics-letter-flow',
+                  index === 0 && '-ml-[0.078em]',
+                  index === letters.length - 1 && 'mr-[0.03em]',
+                )}
+                style={{
+                  animationDelay: `${(SUBTITLE_FLOW_START_SEC + index * 0.048).toFixed(3)}s`,
+                }}
+              >
+                {letter}
+              </span>
+            ))}
+          </span>
+        </div>
+
+        {/* 3. Clean Horizontal Sweep Line Underneath */}
+        <div className="relative mt-6 h-[2px] w-48 overflow-hidden rounded-full bg-white/10 sm:w-64">
+          <div className="ics-sweep-line relative h-full w-full rounded-full bg-gradient-to-r from-[#009245] via-[#89C53F] to-[#00AFD9]" />
+        </div>
+      </div>
+    </div>
   )
 }

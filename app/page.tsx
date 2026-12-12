@@ -1,7 +1,7 @@
 'use client'
 
 import { Suspense, lazy, useEffect, useState } from 'react'
-import { ChevronDown, Loader2 } from 'lucide-react'
+import { ChevronDown } from 'lucide-react'
 import { AppUpdateBanner } from '@/components/app-update-manager'
 import { CampusMarqueeRibbon } from '@/components/campus-motion'
 import { CampusNotificationBar } from '@/components/campus-notifications'
@@ -21,47 +21,62 @@ import { UsthadClassAlarmManager } from '@/components/usthad-class-alarm'
 import { clearPortalSessionToken, ensurePortalSessionToken } from '@/lib/portal-session-client'
 import { cn } from '@/lib/utils'
 
-const CampusCallProvider = lazy(() =>
+const loadCampusCallProvider = () =>
   import('@/components/dashboard/campus-call-provider').then((m) => ({
     default: m.CampusCallProvider,
-  })),
-)
-const DashboardShell = lazy(() =>
+  }))
+const loadDashboardShell = () =>
   import('@/components/dashboard/dashboard-shell').then((m) => ({
     default: m.DashboardShell,
-  })),
-)
-const UsthadDashboard = lazy(() =>
+  }))
+const loadUsthadDashboard = () =>
   import('@/components/dashboard/usthad-dashboard').then((m) => ({
     default: m.UsthadDashboard,
-  })),
-)
-const PrincipalDashboard = lazy(() =>
+  }))
+const loadPrincipalDashboard = () =>
   import('@/components/dashboard/principal-dashboard').then((m) => ({
     default: m.PrincipalDashboard,
-  })),
-)
-const InstitutionManagerDashboard = lazy(() =>
+  }))
+const loadInstitutionManagerDashboard = () =>
   import('@/components/dashboard/institution-manager-dashboard').then((m) => ({
     default: m.InstitutionManagerDashboard,
-  })),
-)
+  }))
 
-function DashboardLoadingFallback() {
-  return (
-    <div className="flex min-h-svh flex-col items-center justify-center gap-3 bg-background text-foreground">
-      <Loader2 className="size-7 animate-spin text-[#0095F6]" aria-hidden="true" />
-      <p className="text-xs font-medium tracking-wide text-muted-foreground">
-        Loading ICS Academy Portal...
-      </p>
-    </div>
-  )
+const CampusCallProvider = lazy(loadCampusCallProvider)
+const DashboardShell = lazy(loadDashboardShell)
+const UsthadDashboard = lazy(loadUsthadDashboard)
+const PrincipalDashboard = lazy(loadPrincipalDashboard)
+const InstitutionManagerDashboard = lazy(loadInstitutionManagerDashboard)
+
+function SilentPortalFallback() {
+  return <div className="min-h-svh bg-background" aria-hidden="true" />
+}
+
+function PortalReadySignal({ onReady }: { onReady: () => void }) {
+  useEffect(() => {
+    const raf = window.requestAnimationFrame(() => onReady())
+    return () => window.cancelAnimationFrame(raf)
+  }, [onReady])
+  return null
 }
 
 const AUTH_STORAGE_KEY = 'isAuthenticated'
 const AUTH_ROLE_STORAGE_KEY = 'authRole'
 
 type PortalAuthRole = 'student' | 'class-leader' | 'usthad' | 'principal' | 'institution'
+
+function preloadDashboardForRole(role: PortalAuthRole) {
+  void loadCampusCallProvider()
+  if (role === 'institution') {
+    void loadInstitutionManagerDashboard()
+  } else if (role === 'principal') {
+    void loadPrincipalDashboard()
+  } else if (role === 'usthad') {
+    void loadUsthadDashboard()
+  } else {
+    void loadDashboardShell()
+  }
+}
 
 function syncServerSessionForCurrentIdentity(role: PortalAuthRole) {
   try {
@@ -82,6 +97,8 @@ export default function Page() {
   const [hasMounted, setHasMounted] = useState(false)
   const [isLoggedIn, setIsLoggedIn] = useState(false)
   const [authRole, setAuthRole] = useState<PortalAuthRole>('student')
+  const [splashAnimDone, setSplashAnimDone] = useState(false)
+  const [portalReady, setPortalReady] = useState(false)
   const [showEnglishPortal, setShowEnglishPortal] = useState(false)
 
   useEffect(() => {
@@ -97,13 +114,14 @@ export default function Page() {
             : storedRole === 'class-leader'
               ? 'class-leader'
               : 'student'
+
+    if (!authenticated) {
+      setPortalReady(true)
+    }
+
     setIsLoggedIn(authenticated)
     setAuthRole(resolvedRole)
     setHasMounted(true)
-
-    if (authenticated) {
-      syncServerSessionForCurrentIdentity(resolvedRole)
-    }
 
     function handleLogout() {
       window.localStorage.removeItem(AUTH_STORAGE_KEY)
@@ -115,10 +133,9 @@ export default function Page() {
       window.localStorage.removeItem('loggedInUsthadId')
       window.localStorage.removeItem('loggedInManagerId')
       clearPortalSessionToken()
-      // Note: 'ics_device_bound_identity_v1' is intentionally preserved on the phone
-      // so the device continues receiving notifications meant for the Primary Phone Owner even while logged out!
       setIsLoggedIn(false)
       setAuthRole('student')
+      setPortalReady(true)
       window.dispatchEvent(new CustomEvent('ics-auth-updated'))
       window.scrollTo({ top: 0 })
     }
@@ -133,6 +150,7 @@ export default function Page() {
       if (custom.detail?.usthadId) {
         window.localStorage.setItem('loggedInUsthadId', custom.detail.usthadId)
       }
+      preloadDashboardForRole(nextRole)
       window.localStorage.setItem(AUTH_STORAGE_KEY, 'true')
       window.localStorage.setItem(AUTH_ROLE_STORAGE_KEY, nextRole)
       setAuthRole(nextRole)
@@ -141,23 +159,44 @@ export default function Page() {
       window.scrollTo({ top: 0 })
     }
 
-    const stopProfilePhotoSync = startCampusProfilePhotosSync()
-    ensureGovernanceRtdbSync()
-    ensureLiveCampusFirestoreSync()
     window.addEventListener('ics-logout', handleLogout)
     window.addEventListener('ics-switch-role', handleSwitchRole)
     return () => {
-      stopProfilePhotoSync()
       window.removeEventListener('ics-logout', handleLogout)
       window.removeEventListener('ics-switch-role', handleSwitchRole)
     }
   }, [])
 
+  // Start heavy dashboard preload & Firebase sync ONLY after the Model 4 splash animation
+  // finishes cleanly so the phone main thread is 100% free during the animation (zero hang!)
+  useEffect(() => {
+    if (!hasMounted || !splashAnimDone) return
+
+    if (isLoggedIn) {
+      preloadDashboardForRole(authRole)
+      syncServerSessionForCurrentIdentity(authRole)
+    }
+
+    let stopProfilePhotoSync: (() => void) | null = null
+    const syncTimer = window.setTimeout(() => {
+      stopProfilePhotoSync = startCampusProfilePhotosSync()
+      ensureGovernanceRtdbSync()
+      ensureLiveCampusFirestoreSync()
+    }, 120)
+
+    return () => {
+      window.clearTimeout(syncTimer)
+      stopProfilePhotoSync?.()
+    }
+  }, [hasMounted, splashAnimDone, isLoggedIn, authRole])
+
   function completeRoleLogin(role: PortalAuthRole) {
+    preloadDashboardForRole(role)
     window.localStorage.setItem(AUTH_STORAGE_KEY, 'true')
     window.localStorage.setItem(AUTH_ROLE_STORAGE_KEY, role)
     setAuthRole(role)
     setIsLoggedIn(true)
+    setSplashAnimDone(true)
     syncServerSessionForCurrentIdentity(role)
     window.dispatchEvent(new CustomEvent('ics-auth-updated'))
     window.scrollTo({ top: 0 })
@@ -184,37 +223,57 @@ export default function Page() {
     completeRoleLogin('institution')
   }
 
-  // Wait for client mount before rendering persistent auth state to prevent hydration mismatch
   if (!hasMounted) {
-    return <div className="min-h-svh bg-background" aria-hidden="true" />
+    return (
+      <>
+        <SplashIntro
+          ready={false}
+          onAnimationComplete={() => setSplashAnimDone(true)}
+        />
+        <div className="min-h-svh bg-background" aria-hidden="true" />
+      </>
+    )
   }
 
   if (isLoggedIn) {
     return (
-      <Suspense fallback={<DashboardLoadingFallback />}>
-        <CampusCallProvider authRole={authRole}>
-          <SplashIntro />
-          <AppUpdateBanner />
-          <UsthadClassAlarmManager />
-          <Suspense fallback={<DashboardLoadingFallback />}>
-            {authRole === 'institution' ? (
-              <InstitutionManagerDashboard />
-            ) : authRole === 'principal' ? (
-              <PrincipalDashboard />
-            ) : authRole === 'usthad' ? (
-              <UsthadDashboard />
-            ) : (
-              <DashboardShell isClassLeader={authRole === 'class-leader'} />
-            )}
+      <>
+        <SplashIntro
+          ready={portalReady}
+          onAnimationComplete={() => setSplashAnimDone(true)}
+        />
+        {splashAnimDone ? (
+          <Suspense fallback={<SilentPortalFallback />}>
+            <CampusCallProvider authRole={authRole}>
+              <AppUpdateBanner />
+              <UsthadClassAlarmManager />
+              <Suspense fallback={<SilentPortalFallback />}>
+                <PortalReadySignal onReady={() => setPortalReady(true)} />
+                {authRole === 'institution' ? (
+                  <InstitutionManagerDashboard />
+                ) : authRole === 'principal' ? (
+                  <PrincipalDashboard />
+                ) : authRole === 'usthad' ? (
+                  <UsthadDashboard />
+                ) : (
+                  <DashboardShell isClassLeader={authRole === 'class-leader'} />
+                )}
+              </Suspense>
+            </CampusCallProvider>
           </Suspense>
-        </CampusCallProvider>
-      </Suspense>
+        ) : (
+          <SilentPortalFallback />
+        )}
+      </>
     )
   }
 
   return (
     <>
-      <SplashIntro />
+      <SplashIntro
+        ready={portalReady}
+        onAnimationComplete={() => setSplashAnimDone(true)}
+      />
       <AppUpdateBanner />
       <CampusNotificationBar />
       <UsthadClassAlarmManager />
