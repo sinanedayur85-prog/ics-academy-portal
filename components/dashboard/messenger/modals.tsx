@@ -187,7 +187,7 @@ export function ForwardToModal({
               type="search"
               value={forwardSearchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="Search groups, teachers, or students..."
+              placeholder="Search groups, Usthads, or students..."
               className="h-10 w-full rounded-full border-0 bg-muted pl-9 pr-4 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none dark:bg-[#141A1F]"
             />
           </div>

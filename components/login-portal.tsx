@@ -118,7 +118,7 @@ const principalRole: Role = {
   id: 'principal',
   tier: 'Admin',
   title: 'Principal',
-  description: 'Manage all classes, teachers & holidays.',
+  description: 'Manage all classes, Usthads & holidays.',
   idLabel: 'Principal ID',
   idPlaceholder: 'e.g. ADM-001',
   icon: Crown,
@@ -151,7 +151,7 @@ export const englishSchoolRoles: Role[] = [
     ...principalRole,
     tier: 'Admin',
     tone: 'lime',
-    description: 'Manage all classes, teachers & holidays.',
+    description: 'Manage all classes, Usthads & holidays.',
   },
 ]
 

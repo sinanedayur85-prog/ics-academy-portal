@@ -4498,7 +4498,7 @@ export function CampusMessenger({
                       { id: 'all', label: 'All' },
                       { id: 'groups', label: 'Groups' },
                       ...(actor.isStaff ? [{ id: 'staff', label: 'Staff' } as const] : []),
-                      { id: 'usthads', label: 'Teachers' },
+                      { id: 'usthads', label: 'Usthads' },
                       { id: 'students', label: 'Students' },
                       { id: 'calls', label: 'Calls' },
                     ] as const

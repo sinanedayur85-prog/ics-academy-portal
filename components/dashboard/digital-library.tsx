@@ -307,7 +307,7 @@ export const CURATED_KITABS: DigitalKitabItem[] = [
     storagePath: 'kitabs/aqeedah/bidayat-al-hidayah.pdf',
     pdfUrl: '',
     summary:
-      'Practical spiritual manual detailing the daily rule of a student of sacred knowledge, purification of the heart from ostentation, and etiquette with teachers and peers.',
+      'Practical spiritual manual detailing the daily rule of a student of sacred knowledge, purification of the heart from ostentation, and etiquette with Usthads and peers.',
     createdAtMs: 1761640000000,
     excerpt: {
       chapterTitle: 'Muqaddimah — Adab of Seeking Sacred Knowledge',

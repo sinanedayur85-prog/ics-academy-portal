@@ -184,7 +184,7 @@ const GUIDE_CHAPTERS_BY_ROLE: Record<GuideRole, GuideChapter[]> = {
       purpose:
         'Manage Class Usthads, Class Leaders, student admissions, monthly attendance, timetables, and Parent PDF reports.',
       voiceScript:
-        'Third, the Directory tab. Switch between Teachers, Class Leaders, Students, and Timetable using the top tabs. Update Class Usthad assignments, add or edit student records, adjust monthly attendance, and download signed Parent PDF reports with one tap.',
+        'Third, the Directory tab. Switch between Usthads, Class Leaders, Students, and Timetable using the top tabs. Update Class Usthad assignments, add or edit student records, adjust monthly attendance, and download signed Parent PDF reports with one tap.',
       icon: Users,
       hotspots: [
         {
@@ -193,7 +193,7 @@ const GUIDE_CHAPTERS_BY_ROLE: Record<GuideRole, GuideChapter[]> = {
           buttonLabel: 'Directory Tabs',
           title: 'Switch Sections',
           action:
-            'Move seamlessly between Teachers, Class Leaders, Students, and Timetable Editor.',
+            'Move seamlessly between Usthads, Class Leaders, Students, and Timetable Editor.',
           tone: 'lime',
           xPercent: 32,
           yPercent: 22,

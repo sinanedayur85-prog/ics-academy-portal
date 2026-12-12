@@ -3317,7 +3317,7 @@ export function PrincipalDashboard() {
                 )}
               >
                 <GraduationCap className="size-4.5 shrink-0" aria-hidden="true" />
-                <span className="truncate text-[10px] font-bold sm:text-xs">Teachers</span>
+                <span className="truncate text-[10px] font-bold sm:text-xs">Usthads</span>
               </button>
 
               <button

@@ -4062,7 +4062,7 @@ export function UsthadAcademicHub({
                     </h4>
                     <p className="text-xs text-muted-foreground">
                       {role === 'principal'
-                        ? `Full syllabus overview across all teachers in Class ${normClass}.`
+                        ? `Full syllabus overview across all Usthads in Class ${normClass}.`
                         : `Class Usthad View: review all subjects taught by every Usthad in Class ${normClass}. Your own teaching subjects are highlighted.`}
                     </p>
                   </div>

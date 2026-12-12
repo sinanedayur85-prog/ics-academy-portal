@@ -20,7 +20,7 @@ const poppins = Poppins({
 export const metadata: Metadata = {
   title: 'ICS Academy Manhappatta — Unified Digital Campus',
   description:
-    'A unified digital campus for ICS Academy Manhappatta. Students, class leaders, teachers and the principal sign in to one secure portal.',
+    'A unified digital campus for ICS Academy Manhappatta. Students, class leaders, Usthads and the principal sign in to one secure portal.',
   generator: 'v0.app',
   applicationName: 'ICS Academy',
   manifest: '/manifest.json',
