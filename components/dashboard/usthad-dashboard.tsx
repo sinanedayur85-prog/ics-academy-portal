@@ -191,18 +191,19 @@ import {
 } from '@/components/dashboard/leave-register'
 import { Panel, fieldClassName } from '@/components/dashboard/panel'
 import { ProfileInitialsAvatar, UsthadSwitcher } from '@/components/dashboard/student-switcher'
+import { lazyWithRetry } from '@/lib/lazy-retry'
 
-const UsthadAcademicHub = lazy(() =>
+const UsthadAcademicHub = lazyWithRetry(() =>
   import('@/components/dashboard/campus-academic-hub').then((m) => ({
     default: m.UsthadAcademicHub,
   })),
 )
-const CampusMessenger = lazy(() =>
+const CampusMessenger = lazyWithRetry(() =>
   import('@/components/dashboard/campus-messenger').then((m) => ({
     default: m.CampusMessenger,
   })),
 )
-const ParentReportModal = lazy(() =>
+const ParentReportModal = lazyWithRetry(() =>
   import('@/components/dashboard/parent-report-modal').then((m) => ({
     default: m.ParentReportModal,
   })),
@@ -233,6 +234,10 @@ import {
 } from '@/components/dashboard/shared-dashboard-helpers'
 import { UsthadLibraryHub } from '@/components/dashboard/usthad-library-hub'
 import {
+  INSTAGRAM_VIOLET_ACTIVE_PILL_CLASS,
+  INSTAGRAM_VIOLET_ACTIVE_SIDEBAR_CLASS,
+  INSTAGRAM_VIOLET_ACTIVE_TEXT_CLASS,
+  INSTAGRAM_VIOLET_BADGE_CLASS,
   formatBadgeCount,
   useNavBadges,
   type NavBadgeSection,
@@ -410,6 +415,7 @@ export function UsthadDashboard() {
   const [mobileTab, setMobileTab] = useState<
     'roster' | 'attendance' | 'leave' | 'chat' | 'notices' | 'library'
   >('roster')
+  const [activeSidebarHref, setActiveSidebarHref] = useState<string>('#class-roster')
   const { badges: navBadges, markSectionSeen } = useNavBadges({
     actorId: liveBaseUsthad.id,
     role: 'usthad',
@@ -641,9 +647,12 @@ export function UsthadDashboard() {
         scrollTargetId = 'usthad-leave'
       } else if (hash === 'campus-chat') {
         setMobileTab('chat')
+        setActiveSidebarHref('#campus-chat')
+        markSectionSeenRef.current('chat')
       } else if (hash === 'usthad-notices' || hash === 'notices') {
         markSectionSeenRef.current('notices')
         setMobileTab('notices')
+        setActiveSidebarHref('#usthad-notices')
         scrollTargetId = 'usthad-notices'
       } else if (hash === 'usthad-library' || hash === 'library') {
         setMobileTab('library')
@@ -2193,15 +2202,18 @@ export function UsthadDashboard() {
             Usthad Portal
           </p>
           {usthadNavItems.map((item) => {
+            const isChatItem = item.href === '#campus-chat'
+            const isActive = isChatItem && activeSidebarHref === item.href
             const leaveAlertCount = canManageLeaveForActiveClass
               ? leaveScopeOnLeave.length
               : myActiveUsthadLeaveToday
                 ? 1
                 : 0
             let badgeCount = 0
-            let badgeTone: 'emerald' | 'red' = 'emerald'
+            let badgeTone: 'violet' | 'red' | 'emerald' = 'emerald'
             if (item.href === '#campus-chat') {
               badgeCount = navBadges.chat
+              badgeTone = 'violet'
             } else if (item.href === '#usthad-notices') {
               badgeCount = navBadges.notices
             } else if (item.href === '#academic-hub') {
@@ -2221,26 +2233,50 @@ export function UsthadDashboard() {
               '#usthad-attendance': 'attendance',
               '#usthad-leave': 'leave',
               '#usthad-notices': 'notices',
+              '#campus-chat': 'chat',
             }
             return (
               <a
                 key={item.href}
                 href={item.href}
                 onClick={() => {
+                  setActiveSidebarHref(item.href)
                   const section = seenSectionMap[item.href]
                   if (section) markSectionSeen(section)
                 }}
-                className="group flex items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-sm font-medium text-muted-foreground transition-all duration-150 hover:bg-muted hover:text-foreground active:scale-[0.98]"
+                className={cn(
+                  'group flex items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-sm transition-all duration-150 active:scale-[0.98]',
+                  isActive
+                    ? INSTAGRAM_VIOLET_ACTIVE_SIDEBAR_CLASS
+                    : 'font-medium text-muted-foreground hover:bg-muted hover:text-foreground',
+                )}
               >
                 <span className="flex min-w-0 items-center gap-3">
-                  <item.icon className="size-4.5 shrink-0 transition-colors group-hover:text-[#0095F6]" strokeWidth={1.85} aria-hidden="true" />
+                  <item.icon
+                    className={cn(
+                      'size-4.5 shrink-0 transition-colors',
+                      isActive
+                        ? 'text-white'
+                        : isChatItem
+                          ? 'group-hover:text-[#8B5CF6]'
+                          : 'group-hover:text-[#0095F6]',
+                    )}
+                    strokeWidth={isActive ? 2.25 : 1.85}
+                    aria-hidden="true"
+                  />
                   <span className="truncate">{item.label}</span>
                 </span>
                 {badgeCount > 0 ? (
                   <span
                     className={cn(
-                      'flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 font-mono text-[11px] font-bold leading-none text-white tabular-nums shadow-xs',
-                      badgeTone === 'red' ? 'bg-red-600' : 'bg-emerald-500',
+                      'flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 font-mono text-[11px] font-bold leading-none tabular-nums',
+                      isActive
+                        ? 'bg-white/25 text-white ring-1 ring-white/40'
+                        : badgeTone === 'violet'
+                          ? INSTAGRAM_VIOLET_BADGE_CLASS
+                          : badgeTone === 'red'
+                            ? 'bg-red-600 text-white shadow-xs'
+                            : 'bg-emerald-500 text-white shadow-xs',
                     )}
                   >
                     {formatBadgeCount(badgeCount)}
@@ -6037,7 +6073,7 @@ export function UsthadDashboard() {
               label: string
               icon: typeof Users
               badge: number
-              tone: 'emerald' | 'red'
+              tone: 'violet' | 'red' | 'emerald'
             }> = [
               { id: 'roster', label: 'Students', icon: Users, badge: navBadges.academic, tone: 'emerald' },
               { id: 'attendance', label: 'Attend', icon: CalendarCheck, badge: navBadges.attendance, tone: 'emerald' },
@@ -6048,12 +6084,13 @@ export function UsthadDashboard() {
                 badge: leaveAlertCount > 0 ? leaveAlertCount : navBadges.leave,
                 tone: leaveAlertCount > 0 ? 'red' : 'emerald',
               },
-              { id: 'chat', label: 'Chat', icon: MessageCircle, badge: navBadges.chat, tone: 'emerald' },
+              { id: 'chat', label: 'Chat', icon: MessageCircle, badge: navBadges.chat, tone: 'violet' },
               { id: 'notices', label: 'Notices', icon: Megaphone, badge: navBadges.notices, tone: 'emerald' },
               { id: 'library', label: 'Library', icon: Library, badge: 0, tone: 'emerald' },
             ]
             return tabs.map((tab) => {
               const active = mobileTab === tab.id
+              const isChatTab = tab.id === 'chat'
               return (
                 <button
                   key={tab.id}
@@ -6064,6 +6101,7 @@ export function UsthadDashboard() {
                     else if (tab.id === 'attendance') markSectionSeen('attendance')
                     else if (tab.id === 'leave') markSectionSeen('leave')
                     else if (tab.id === 'notices') markSectionSeen('notices')
+                    else if (tab.id === 'chat') markSectionSeen('chat')
                     if (typeof window !== 'undefined') {
                       window.scrollTo({ top: 0, behavior: 'smooth' })
                     }
@@ -6076,7 +6114,10 @@ export function UsthadDashboard() {
                   <span
                     className={cn(
                       'relative flex h-8 w-11 items-center justify-center rounded-full transition-all duration-150',
-                      active && 'bg-foreground/10 dark:bg-white/12',
+                      active &&
+                        (isChatTab
+                          ? INSTAGRAM_VIOLET_ACTIVE_PILL_CLASS
+                          : 'bg-foreground/10 dark:bg-white/12'),
                     )}
                   >
                     <tab.icon
@@ -6087,8 +6128,12 @@ export function UsthadDashboard() {
                     {tab.badge > 0 ? (
                       <span
                         className={cn(
-                          'absolute -top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 font-mono text-[9.5px] font-bold leading-none text-white tabular-nums shadow-xs',
-                          tab.tone === 'red' ? 'bg-red-500' : 'bg-emerald-500',
+                          'absolute -top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 font-mono text-[9.5px] font-bold leading-none tabular-nums',
+                          tab.tone === 'violet'
+                            ? cn(INSTAGRAM_VIOLET_BADGE_CLASS, 'ring-2 ring-background dark:ring-black')
+                            : tab.tone === 'red'
+                              ? 'bg-red-500 text-white'
+                              : 'bg-emerald-500 text-white shadow-xs',
                         )}
                       >
                         {formatBadgeCount(tab.badge)}
@@ -6098,7 +6143,11 @@ export function UsthadDashboard() {
                   <span
                     className={cn(
                       'text-[10px] leading-none',
-                      active ? 'font-bold text-foreground' : 'font-medium',
+                      active
+                        ? isChatTab
+                          ? INSTAGRAM_VIOLET_ACTIVE_TEXT_CLASS
+                          : 'font-bold text-foreground'
+                        : 'font-medium',
                     )}
                   >
                     {tab.label}

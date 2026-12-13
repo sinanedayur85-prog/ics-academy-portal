@@ -206,18 +206,19 @@ import { LibraryBooks } from '@/components/dashboard/library-books'
 import { NoticeBoard } from '@/components/dashboard/notice-board'
 import { Panel } from '@/components/dashboard/panel'
 import { PrincipalSwitcher, ProfileInitialsAvatar } from '@/components/dashboard/student-switcher'
+import { lazyWithRetry } from '@/lib/lazy-retry'
 
-const UsthadAcademicHub = lazy(() =>
+const UsthadAcademicHub = lazyWithRetry(() =>
   import('@/components/dashboard/campus-academic-hub').then((m) => ({
     default: m.UsthadAcademicHub,
   })),
 )
-const CampusMessenger = lazy(() =>
+const CampusMessenger = lazyWithRetry(() =>
   import('@/components/dashboard/campus-messenger').then((m) => ({
     default: m.CampusMessenger,
   })),
 )
-const ParentReportModal = lazy(() =>
+const ParentReportModal = lazyWithRetry(() =>
   import('@/components/dashboard/parent-report-modal').then((m) => ({
     default: m.ParentReportModal,
   })),
@@ -253,7 +254,14 @@ import {
 } from '@/components/dashboard/principal-library-hub'
 import { type LeaveCycleEditPatch } from '@/components/dashboard/edit-leave-modal'
 import { PrincipalLeaveHub } from '@/components/dashboard/principal-leave-hub'
-import { formatBadgeCount, useNavBadges } from '@/components/dashboard/use-nav-badges'
+import {
+  INSTAGRAM_VIOLET_ACTIVE_PILL_CLASS,
+  INSTAGRAM_VIOLET_ACTIVE_SIDEBAR_CLASS,
+  INSTAGRAM_VIOLET_ACTIVE_TEXT_CLASS,
+  INSTAGRAM_VIOLET_BADGE_CLASS,
+  formatBadgeCount,
+  useNavBadges,
+} from '@/components/dashboard/use-nav-badges'
 
 function saveStudentLeaveEntriesToStorage(studentId: string, entries: SavedLeaveEntry[]) {
   saveStudentLeaveEntriesShared(studentId, entries, 50)
@@ -272,7 +280,7 @@ export function PrincipalDashboard() {
   const [configVersion, setConfigVersion] = useState<number>(0)
 
   const { badges: navBadges, markSectionSeen } = useNavBadges({
-    actorId: principal.id,
+    actorId: getCanonicalUsthadId(principal.usthadId || 'usthad-07'),
     role: 'principal',
     isChatOpen: activeTab === 'chat',
   })
@@ -284,6 +292,7 @@ export function PrincipalDashboard() {
     if (tab === 'notices') markSectionSeen('notices')
     else if (tab === 'monitor') markSectionSeen(['attendance', 'academic'])
     else if (tab === 'leave') markSectionSeen('leave')
+    else if (tab === 'chat') markSectionSeen('chat')
   }
 
   // Deep-link already-logged-in Principal directly to the exact tab/section when tapping a notification
@@ -295,6 +304,7 @@ export function PrincipalDashboard() {
       if (!hash) return
       if (hash === 'campus-chat') {
         setActiveTab('chat')
+        markSectionSeenRef.current('chat')
       } else if (hash === 'notices' || hash === 'usthad-notices') {
         setActiveTab('notices')
         markSectionSeenRef.current('notices')
@@ -2082,6 +2092,7 @@ export function PrincipalDashboard() {
           </p>
           {principalNavItems.map((item) => {
             const isActive = activeTab === item.id
+            const isChatItem = item.id === 'chat'
             const monitorNewUpdates = navBadges.attendance + navBadges.academic
             return (
               <button
@@ -2091,7 +2102,9 @@ export function PrincipalDashboard() {
                 className={cn(
                   'group flex items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-left text-sm transition-all duration-150 active:scale-[0.98]',
                   isActive
-                    ? 'bg-[#0095F6]/15 font-semibold text-foreground dark:bg-[#141A1F]'
+                    ? isChatItem
+                      ? INSTAGRAM_VIOLET_ACTIVE_SIDEBAR_CLASS
+                      : 'bg-[#0095F6]/15 font-semibold text-foreground dark:bg-[#141A1F]'
                     : 'text-muted-foreground hover:bg-muted hover:text-foreground',
                 )}
               >
@@ -2099,7 +2112,13 @@ export function PrincipalDashboard() {
                   <item.icon
                     className={cn(
                       'size-4.5 transition-colors',
-                      isActive ? 'text-[#0077CC] dark:text-[#0095F6]' : 'group-hover:text-[#0095F6]',
+                      isActive
+                        ? isChatItem
+                          ? 'text-white'
+                          : 'text-[#0077CC] dark:text-[#0095F6]'
+                        : isChatItem
+                          ? 'group-hover:text-[#8B5CF6]'
+                          : 'group-hover:text-[#0095F6]',
                     )}
                     strokeWidth={isActive ? 2.3 : 1.85}
                     aria-hidden="true"
@@ -2125,7 +2144,14 @@ export function PrincipalDashboard() {
                   </span>
                 ) : null}
                 {item.id === 'chat' && navBadges.chat > 0 ? (
-                  <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-emerald-500 px-1.5 font-mono text-[11px] font-bold leading-none text-white tabular-nums shadow-xs">
+                  <span
+                    className={cn(
+                      'flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 font-mono text-[11px] font-bold leading-none tabular-nums',
+                      isActive
+                        ? 'bg-white/25 text-white ring-1 ring-white/40'
+                        : INSTAGRAM_VIOLET_BADGE_CLASS,
+                    )}
+                  >
                     {formatBadgeCount(navBadges.chat)}
                   </span>
                 ) : null}
@@ -6512,7 +6538,7 @@ export function PrincipalDashboard() {
               label: string
               icon: typeof Building2
               badge: number
-              tone: 'emerald' | 'red'
+              tone: 'violet' | 'red' | 'emerald'
             }> = [
               {
                 id: 'monitor',
@@ -6529,12 +6555,13 @@ export function PrincipalDashboard() {
                 badge: campusMetrics.onLeaveNow > 0 ? campusMetrics.onLeaveNow : navBadges.leave,
                 tone: campusMetrics.onLeaveNow > 0 ? 'red' : 'emerald',
               },
-              { id: 'chat', label: 'Chat', icon: MessageCircle, badge: navBadges.chat, tone: 'emerald' },
+              { id: 'chat', label: 'Chat', icon: MessageCircle, badge: navBadges.chat, tone: 'violet' },
               { id: 'notices', label: 'Notices', icon: Megaphone, badge: navBadges.notices, tone: 'emerald' },
               { id: 'library', label: 'Library', icon: Library, badge: 0, tone: 'emerald' },
             ]
             return tabs.map((tab) => {
               const active = activeTab === tab.id
+              const isChatTab = tab.id === 'chat'
               return (
                 <button
                   key={tab.id}
@@ -6553,7 +6580,10 @@ export function PrincipalDashboard() {
                   <span
                     className={cn(
                       'relative flex h-8 w-11 items-center justify-center rounded-full transition-all duration-150',
-                      active && 'bg-foreground/10 dark:bg-white/12',
+                      active &&
+                        (isChatTab
+                          ? INSTAGRAM_VIOLET_ACTIVE_PILL_CLASS
+                          : 'bg-foreground/10 dark:bg-white/12'),
                     )}
                   >
                     <tab.icon
@@ -6564,8 +6594,12 @@ export function PrincipalDashboard() {
                     {tab.badge > 0 ? (
                       <span
                         className={cn(
-                          'absolute -top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 font-mono text-[9.5px] font-bold leading-none text-white tabular-nums shadow-xs',
-                          tab.tone === 'red' ? 'bg-red-500' : 'bg-emerald-500',
+                          'absolute -top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 font-mono text-[9.5px] font-bold leading-none tabular-nums',
+                          tab.tone === 'violet'
+                            ? cn(INSTAGRAM_VIOLET_BADGE_CLASS, 'ring-2 ring-background dark:ring-black')
+                            : tab.tone === 'red'
+                              ? 'bg-red-500 text-white'
+                              : 'bg-emerald-500 text-white shadow-xs',
                         )}
                       >
                         {formatBadgeCount(tab.badge)}
@@ -6575,7 +6609,11 @@ export function PrincipalDashboard() {
                   <span
                     className={cn(
                       'text-[10px] leading-none',
-                      active ? 'font-bold text-foreground' : 'font-medium',
+                      active
+                        ? isChatTab
+                          ? INSTAGRAM_VIOLET_ACTIVE_TEXT_CLASS
+                          : 'font-bold text-foreground'
+                        : 'font-medium',
                     )}
                   >
                     {tab.label}

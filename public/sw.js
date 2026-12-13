@@ -1,5 +1,5 @@
 // ICS Academy Service Worker for Instant Black Launch, Offline Support & Real-Time Web Push (Android + iOS Home Screen PWA)
-const CACHE_NAME = 'ics-academy-pwa-v39';
+const CACHE_NAME = 'ics-academy-pwa-v40';
 const RTDB_BASE_URL = 'https://ics-academy-push-default-rtdb.asia-southeast1.firebasedatabase.app';
 const PRECACHE_URLS = [
   '/',
@@ -104,9 +104,13 @@ self.addEventListener('fetch', (event) => {
 
   if (
     url.pathname.startsWith('/api/') ||
-    url.pathname.startsWith('/@vite/') ||
+    url.pathname.startsWith('/@') ||
     url.pathname.startsWith('/src/') ||
-    url.pathname.startsWith('/node_modules/')
+    url.pathname.startsWith('/components/') ||
+    url.pathname.startsWith('/lib/') ||
+    url.pathname.startsWith('/app/') ||
+    url.pathname.startsWith('/node_modules/') ||
+    /\.(?:ts|tsx|jsx|mts|cts)$/i.test(url.pathname)
   ) {
     return;
   }
@@ -180,7 +184,10 @@ self.addEventListener('fetch', (event) => {
         }
         return res;
       })
-      .catch(() => caches.match(event.request)),
+      .catch(async () => {
+        const cached = await caches.match(event.request);
+        return cached || Response.error();
+      }),
   );
 });
 

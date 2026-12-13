@@ -1,6 +1,6 @@
 'use client'
 
-import { Suspense, lazy, useEffect, useState } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { AppUpdateBanner } from '@/components/app-update-manager'
 import { CampusMarqueeRibbon } from '@/components/campus-motion'
@@ -19,6 +19,7 @@ import { SiteHeader } from '@/components/site-header'
 import { SplashIntro } from '@/components/splash-intro'
 import { UsthadClassAlarmManager } from '@/components/usthad-class-alarm'
 import { clearPortalSessionToken, ensurePortalSessionToken } from '@/lib/portal-session-client'
+import { lazyWithRetry } from '@/lib/lazy-retry'
 import { cn } from '@/lib/utils'
 
 const loadCampusCallProvider = () =>
@@ -42,11 +43,11 @@ const loadInstitutionManagerDashboard = () =>
     default: m.InstitutionManagerDashboard,
   }))
 
-const CampusCallProvider = lazy(loadCampusCallProvider)
-const DashboardShell = lazy(loadDashboardShell)
-const UsthadDashboard = lazy(loadUsthadDashboard)
-const PrincipalDashboard = lazy(loadPrincipalDashboard)
-const InstitutionManagerDashboard = lazy(loadInstitutionManagerDashboard)
+const CampusCallProvider = lazyWithRetry(loadCampusCallProvider)
+const DashboardShell = lazyWithRetry(loadDashboardShell)
+const UsthadDashboard = lazyWithRetry(loadUsthadDashboard)
+const PrincipalDashboard = lazyWithRetry(loadPrincipalDashboard)
+const InstitutionManagerDashboard = lazyWithRetry(loadInstitutionManagerDashboard)
 
 function SilentPortalFallback() {
   return <div className="min-h-svh bg-background" aria-hidden="true" />

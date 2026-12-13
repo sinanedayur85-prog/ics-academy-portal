@@ -112,8 +112,13 @@ import {
 } from '@/lib/mobile-pdf'
 import { rtdb, sanitizeRtdbKey } from '@/src/lib/firebase'
 import {
+  INSTAGRAM_VIOLET_ACTIVE_PILL_CLASS,
+  INSTAGRAM_VIOLET_BADGE_CLASS,
   formatBadgeCount,
+  loadChatLocalReadMap,
+  normalizeBadgeActorKey,
   publishMessengerUnreadSummary,
+  saveChatLocalReadMap,
 } from '@/components/dashboard/use-nav-badges'
 import { cn } from '@/lib/utils'
 import {
@@ -1279,6 +1284,51 @@ export function CampusMessenger({
     [actor.id, localStarredIds, isMessageHiddenForMe],
   )
 
+  const [locallyReadRoomAtMs, setLocallyReadRoomAtMs] = useState<Record<string, number>>(() =>
+    loadChatLocalReadMap(actor.id),
+  )
+
+  useEffect(() => {
+    setLocallyReadRoomAtMs(loadChatLocalReadMap(actor.id))
+  }, [actor.id])
+
+  const markRoomLocallyRead = useCallback(
+    (roomId: string, upToMs?: number) => {
+      if (!roomId || !actor.id) return
+      const targetMs = Math.max(Date.now(), Number(upToMs) || 0)
+      setLocallyReadRoomAtMs((prev) => {
+        if ((prev[roomId] || 0) >= targetMs) return prev
+        const next = { ...prev, [roomId]: targetMs }
+        saveChatLocalReadMap(actor.id, next)
+        return next
+      })
+    },
+    [actor.id],
+  )
+
+  const isMyActorId = useCallback(
+    (candidateId?: string | null) => {
+      if (!candidateId) return false
+      const clean = String(candidateId).trim()
+      if (!clean) return false
+      const myCanonical = normalizeBadgeActorKey(actor.id)
+      return clean === actor.id || normalizeBadgeActorKey(clean) === myCanonical
+    },
+    [actor.id],
+  )
+
+  const isMessageUnreadForMe = useCallback(
+    (msg: ChatMessage) => {
+      if (isMessageHiddenForMe(msg)) return false
+      if (isMyActorId(msg.senderId)) return false
+      if (Array.isArray(msg.readBy) && msg.readBy.some((id) => isMyActorId(id))) return false
+      const localReadAt = locallyReadRoomAtMs[msg.roomId] || 0
+      if (localReadAt > 0 && (msg.createdAtMs || 0) <= localReadAt) return false
+      return true
+    },
+    [isMessageHiddenForMe, isMyActorId, locallyReadRoomAtMs],
+  )
+
   useEffect(() => {
     const unreadRoomIds: string[] = []
     let unreadMessages = 0
@@ -1287,8 +1337,7 @@ export function CampusMessenger({
       if (!msgs || msgs.length === 0) continue
       let roomUnread = 0
       for (const m of msgs) {
-        if (isMessageHiddenForMe(m)) continue
-        if (m.senderId !== actor.id && !m.readBy.includes(actor.id)) {
+        if (isMessageUnreadForMe(m)) {
           roomUnread += 1
         }
       }
@@ -1302,7 +1351,7 @@ export function CampusMessenger({
       unreadMessages,
       roomIds: unreadRoomIds,
     })
-  }, [allRooms, messagesByRoom, actor.id, isMessageHiddenForMe])
+  }, [allRooms, messagesByRoom, actor.id, isMessageUnreadForMe])
 
   const updateChatSetting = <K extends keyof ChatUserSettings>(
     key: K,
@@ -2314,9 +2363,12 @@ export function CampusMessenger({
 
     const rId = activeRoom.roomId
     const list = messagesByRoom[rId] ?? []
+    const latestMsgMs = list.reduce((max, m) => Math.max(max, m.createdAtMs || 0), 0)
+    markRoomLocallyRead(rId, latestMsgMs)
+
     const toUpdate = list.filter(
       (m) =>
-        m.senderId !== actor.id &&
+        !isMyActorId(m.senderId) &&
         (!(m.deliveredTo ?? []).includes(actor.id) ||
           !m.deliveredAtMap?.[actor.id] ||
           (chatSettings.sendReadReceipts &&
@@ -2393,6 +2445,8 @@ export function CampusMessenger({
     isConversationPaneOpen,
     sendChatActionToServer,
     chatSettings.sendReadReceipts,
+    markRoomLocallyRead,
+    isMyActorId,
   ])
 
   // Scroll to bottom when messages change in active room
@@ -4516,12 +4570,8 @@ export function CampusMessenger({
 
             {(() => {
               const totalUnreadChatsCount = allRooms.reduce((acc, r) => {
-                const rMsgs = (messagesByRoom[r.roomId] ?? []).filter(
-                  (m) => !isMessageHiddenForMe(m),
-                )
-                const hasUnread = rMsgs.some(
-                  (m) => m.senderId !== actor.id && !m.readBy.includes(actor.id),
-                )
+                const rMsgs = messagesByRoom[r.roomId] ?? []
+                const hasUnread = rMsgs.some((m) => isMessageUnreadForMe(m))
                 return acc + (hasUnread ? 1 : 0)
               }, 0)
 
@@ -4552,24 +4602,35 @@ export function CampusMessenger({
                           }
                         }}
                         className={cn(
-                          'inline-flex h-8 items-center gap-1.5 rounded-xl px-3.5 text-[12.5px] font-semibold transition-colors whitespace-nowrap shrink-0',
+                          'inline-flex h-8 items-center gap-1.5 rounded-xl px-3.5 text-[12.5px] font-semibold transition-all whitespace-nowrap shrink-0',
                           active
-                            ? 'bg-zinc-950 text-white dark:bg-white dark:text-black'
+                            ? INSTAGRAM_VIOLET_ACTIVE_PILL_CLASS
                             : 'bg-[#efefef] text-zinc-700 hover:bg-zinc-200 dark:bg-[#262626] dark:text-zinc-200 dark:hover:bg-[#323232]',
                         )}
                       >
                         {showAllUnread && (
-                          <span className="size-1.5 rounded-full bg-[#4f5bd5]" aria-hidden="true" />
+                          <span
+                            className={cn(
+                              'size-1.5 rounded-full',
+                              active ? 'bg-white' : 'bg-[#8B5CF6]',
+                            )}
+                            aria-hidden="true"
+                          />
                         )}
                         {tab.id === 'calls' && <Phone className="size-3" aria-hidden="true" />}
                         <span>{tab.label}</span>
                         {showAllUnread && (
-                          <span className="font-poppins text-[11.5px] opacity-80 tabular-nums">
+                          <span className="font-poppins text-[11.5px] opacity-90 tabular-nums">
                             {totalUnreadChatsCount}
                           </span>
                         )}
                         {showMissedBadge && (
-                          <span className="ml-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 font-poppins text-[9px] font-bold text-white tabular-nums">
+                          <span
+                            className={cn(
+                              'ml-0.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 font-poppins text-[9px] font-bold tabular-nums',
+                              active ? 'bg-white/25 text-white' : INSTAGRAM_VIOLET_BADGE_CLASS,
+                            )}
+                          >
                             {unreadMissedCallsCount > 99 ? '99+' : unreadMissedCallsCount}
                           </span>
                         )}
@@ -4976,9 +5037,7 @@ export function CampusMessenger({
                   (m) => !isMessageHiddenForMe(m),
                 )
                 const lastMsg = roomMsgs[roomMsgs.length - 1]
-                const unreadCount = roomMsgs.filter(
-                  (m) => m.senderId !== actor.id && !m.readBy.includes(actor.id),
-                ).length
+                const unreadCount = roomMsgs.filter((m) => isMessageUnreadForMe(m)).length
                 const roomMeta = roomsMeta[room.roomId]
                 const roomTyping = getRoomTypingText(room.roomId)
                 const peerPresence =
@@ -5206,10 +5265,13 @@ export function CampusMessenger({
                       </div>
                     </div>
 
-                    {/* Green Unread Message Count Badge on Far Right */}
+                    {/* Instagram Violet Gradient Unread Message Count Badge on Far Right */}
                     {unreadCount > 0 && (
                       <span
-                        className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-emerald-500 px-1.5 font-mono text-[11px] font-bold leading-none text-white tabular-nums shadow-xs"
+                        className={cn(
+                          'flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 font-mono text-[11px] font-bold leading-none tabular-nums',
+                          INSTAGRAM_VIOLET_BADGE_CLASS,
+                        )}
                         aria-label={`${unreadCount} unread messages`}
                       >
                         {formatBadgeCount(unreadCount)}

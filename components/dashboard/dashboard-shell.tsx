@@ -1,6 +1,6 @@
 'use client'
 
-import { Suspense, lazy, useEffect, useRef, useState } from 'react'
+import { Suspense, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import {
   BookMarked,
@@ -45,29 +45,34 @@ import { StudentAvatar, StudentSwitcher } from '@/components/dashboard/student-s
 import { Timetable } from '@/components/dashboard/timetable'
 import { ThemeToggle } from '@/components/theme-toggle'
 import {
+  INSTAGRAM_VIOLET_ACTIVE_PILL_CLASS,
+  INSTAGRAM_VIOLET_ACTIVE_SIDEBAR_CLASS,
+  INSTAGRAM_VIOLET_ACTIVE_TEXT_CLASS,
+  INSTAGRAM_VIOLET_BADGE_CLASS,
   formatBadgeCount,
   useNavBadges,
   type NavBadgeSection,
 } from '@/components/dashboard/use-nav-badges'
 import { parseNotificationHref, type ParsedNotificationTarget } from '@/lib/mobile-pdf'
+import { lazyWithRetry } from '@/lib/lazy-retry'
 import { cn } from '@/lib/utils'
 
-const StudentAcademicHub = lazy(() =>
+const StudentAcademicHub = lazyWithRetry(() =>
   import('@/components/dashboard/campus-academic-hub').then((m) => ({
     default: m.StudentAcademicHub,
   })),
 )
-const CampusMessenger = lazy(() =>
+const CampusMessenger = lazyWithRetry(() =>
   import('@/components/dashboard/campus-messenger').then((m) => ({
     default: m.CampusMessenger,
   })),
 )
-const DigitalLibrary = lazy(() =>
+const DigitalLibrary = lazyWithRetry(() =>
   import('@/components/dashboard/digital-library').then((m) => ({
     default: m.DigitalLibrary,
   })),
 )
-const GeminiChatbot = lazy(() =>
+const GeminiChatbot = lazyWithRetry(() =>
   import('@/components/dashboard/gemini-chatbot').then((m) => ({
     default: m.GeminiChatbot,
   })),
@@ -184,6 +189,7 @@ export function DashboardShell({ isClassLeader = false }: DashboardShellProps) {
     (typeof window !== 'undefined' && window.localStorage.getItem('loggedInLeaderRoleTitle')) ||
     leaderInfo.roleTitle
   const navItems = isClassLeader ? classLeaderNavItems : studentNavItems
+  const [activeSidebarHref, setActiveSidebarHref] = useState<string>('#notices')
   const { badges: navBadges, markSectionSeen } = useNavBadges({
     actorId: student.id,
     role: isClassLeader ? 'class-leader' : 'student',
@@ -203,12 +209,14 @@ export function DashboardShell({ isClassLeader = false }: DashboardShellProps) {
   }
 
   const markHrefSeen = (href: string) => {
+    setActiveSidebarHref(href)
     const map: Record<string, NavBadgeSection> = {
       '#notices': 'notices',
       '#academic-hub': 'academic',
       '#attendance': 'attendance',
       '#class-attendance': 'attendance',
       '#leave': 'leave',
+      '#campus-chat': 'chat',
     }
     const section = map[href]
     if (section) markSectionSeen(section)
@@ -223,21 +231,28 @@ export function DashboardShell({ isClassLeader = false }: DashboardShellProps) {
       if (!hash) return
       if (hash === 'notices' || hash === 'usthad-notices' || hash === 'academic-hub') {
         setMobileTab('home')
+        setActiveSidebarHref(hash === 'academic-hub' ? '#academic-hub' : '#notices')
         markSectionSeenRef.current(hash === 'academic-hub' ? 'academic' : 'notices')
       } else if (hash === 'attendance' || hash === 'usthad-attendance') {
         setMobileTab('attendance')
         setMobileAttendanceSubTab('personal')
+        setActiveSidebarHref('#attendance')
         markSectionSeenRef.current('attendance')
       } else if (hash === 'class-attendance') {
         setMobileTab('attendance')
         setMobileAttendanceSubTab('class-leader')
+        setActiveSidebarHref('#class-attendance')
         markSectionSeenRef.current('attendance')
       } else if (hash === 'campus-chat') {
         setMobileTab('campus-chat')
+        setActiveSidebarHref('#campus-chat')
+        markSectionSeenRef.current('chat')
       } else if (hash === 'gemini-chatbot') {
         setMobileTab('chatbot')
+        setActiveSidebarHref('#gemini-chatbot')
       } else if (hash === 'leave' || hash === 'usthad-leave') {
         setMobileTab('leave')
+        setActiveSidebarHref('#leave')
         markSectionSeenRef.current('leave')
       } else if (
         hash === 'digital-library' ||
@@ -299,6 +314,8 @@ export function DashboardShell({ isClassLeader = false }: DashboardShellProps) {
       markSectionSeen('attendance')
     } else if (tab === 'leave') {
       markSectionSeen('leave')
+    } else if (tab === 'campus-chat') {
+      markSectionSeen('chat')
     }
     if (mobileScrollRef.current) {
       mobileScrollRef.current.scrollTo({ top: 0, behavior: 'smooth' })
@@ -346,19 +363,45 @@ export function DashboardShell({ isClassLeader = false }: DashboardShellProps) {
           </p>
           {navItems.map((item) => {
             const badgeCount = getSidebarBadgeCount(item.href)
+            const isChatItem = item.href === '#campus-chat'
+            const isActive = isChatItem && activeSidebarHref === item.href
             return (
               <a
                 key={item.href}
                 href={item.href}
                 onClick={() => markHrefSeen(item.href)}
-                className="group flex items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-sm font-medium text-muted-foreground transition-all duration-150 hover:bg-card hover:text-foreground active:scale-[0.98]"
+                className={cn(
+                  'group flex items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-sm transition-all duration-150 active:scale-[0.98]',
+                  isActive
+                    ? INSTAGRAM_VIOLET_ACTIVE_SIDEBAR_CLASS
+                    : 'font-medium text-muted-foreground hover:bg-card hover:text-foreground',
+                )}
               >
                 <span className="flex min-w-0 items-center gap-3.5">
-                  <item.icon className="size-[19px] shrink-0 stroke-[1.85] transition-colors group-hover:text-[#0095F6]" aria-hidden="true" />
+                  <item.icon
+                    className={cn(
+                      'size-[19px] shrink-0 transition-colors',
+                      isActive
+                        ? 'stroke-[2.25] text-white'
+                        : isChatItem
+                          ? 'stroke-[1.85] group-hover:text-[#8B5CF6]'
+                          : 'stroke-[1.85] group-hover:text-[#0095F6]',
+                    )}
+                    aria-hidden="true"
+                  />
                   <span className="truncate">{item.label}</span>
                 </span>
                 {badgeCount > 0 ? (
-                  <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-emerald-500 px-1.5 font-mono text-[11px] font-bold leading-none text-white tabular-nums shadow-xs">
+                  <span
+                    className={cn(
+                      'flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 font-mono text-[11px] font-bold leading-none tabular-nums',
+                      isActive
+                        ? 'bg-white/25 text-white ring-1 ring-white/40'
+                        : isChatItem
+                          ? INSTAGRAM_VIOLET_BADGE_CLASS
+                          : 'bg-emerald-500 text-white shadow-xs',
+                    )}
+                  >
                     {formatBadgeCount(badgeCount)}
                   </span>
                 ) : null}
@@ -840,7 +883,7 @@ export function DashboardShell({ isClassLeader = false }: DashboardShellProps) {
             <span className={cn('text-[10.5px] leading-none', mobileTab === 'attendance' ? 'font-bold' : 'font-medium')}>Attendance</span>
           </button>
 
-          {/* Campus Messenger */}
+          {/* Campus Messenger (Instagram Violet Gradient) */}
           <button
             type="button"
             onClick={() => selectMobileTab('campus-chat')}
@@ -854,20 +897,25 @@ export function DashboardShell({ isClassLeader = false }: DashboardShellProps) {
             <span
               className={cn(
                 'relative flex h-8 w-12 items-center justify-center rounded-full transition-all',
-                mobileTab === 'campus-chat' && 'bg-foreground/10 dark:bg-white/12',
+                mobileTab === 'campus-chat' && INSTAGRAM_VIOLET_ACTIVE_PILL_CLASS,
               )}
             >
               <MessageCircle className={cn('size-[20px]', mobileTab === 'campus-chat' ? 'stroke-[2.4]' : 'stroke-[1.85]')} aria-hidden="true" />
               {navBadges.chat > 0 ? (
-                <span className="absolute -top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-500 px-1 font-mono text-[9.5px] font-bold leading-none text-white tabular-nums shadow-xs">
+                <span
+                  className={cn(
+                    'absolute -top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 font-mono text-[9.5px] font-bold leading-none tabular-nums ring-2 ring-background dark:ring-black',
+                    INSTAGRAM_VIOLET_BADGE_CLASS,
+                  )}
+                >
                   {formatBadgeCount(navBadges.chat)}
                 </span>
               ) : null}
             </span>
-            <span className={cn('text-[10.5px] leading-none', mobileTab === 'campus-chat' ? 'font-bold' : 'font-medium')}>Chat</span>
+            <span className={cn('text-[10.5px] leading-none', mobileTab === 'campus-chat' ? INSTAGRAM_VIOLET_ACTIVE_TEXT_CLASS : 'font-medium')}>Chat</span>
           </button>
 
-          {/* AI Chat Tab (Instagram Purple-Blue Gradient) */}
+          {/* AI Chat Tab (Original Instagram Purple-Blue Gradient) */}
           <button
             type="button"
             onClick={() => selectMobileTab('chatbot')}
