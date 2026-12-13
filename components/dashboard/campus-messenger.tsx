@@ -111,6 +111,10 @@ import {
   type ParsedNotificationTarget,
 } from '@/lib/mobile-pdf'
 import { rtdb, sanitizeRtdbKey } from '@/src/lib/firebase'
+import {
+  formatBadgeCount,
+  publishMessengerUnreadSummary,
+} from '@/components/dashboard/use-nav-badges'
 import { cn } from '@/lib/utils'
 import {
   type CampusMessengerProps,
@@ -1274,6 +1278,31 @@ export function CampusMessenger({
     },
     [actor.id, localStarredIds, isMessageHiddenForMe],
   )
+
+  useEffect(() => {
+    const unreadRoomIds: string[] = []
+    let unreadMessages = 0
+    for (const room of allRooms) {
+      const msgs = messagesByRoom[room.roomId]
+      if (!msgs || msgs.length === 0) continue
+      let roomUnread = 0
+      for (const m of msgs) {
+        if (isMessageHiddenForMe(m)) continue
+        if (m.senderId !== actor.id && !m.readBy.includes(actor.id)) {
+          roomUnread += 1
+        }
+      }
+      if (roomUnread > 0) {
+        unreadRoomIds.push(room.roomId)
+        unreadMessages += roomUnread
+      }
+    }
+    publishMessengerUnreadSummary(actor.id, {
+      unreadRooms: unreadRoomIds.length,
+      unreadMessages,
+      roomIds: unreadRoomIds,
+    })
+  }, [allRooms, messagesByRoom, actor.id, isMessageHiddenForMe])
 
   const updateChatSetting = <K extends keyof ChatUserSettings>(
     key: K,
@@ -5177,12 +5206,14 @@ export function CampusMessenger({
                       </div>
                     </div>
 
-                    {/* Instagram Blue Unread Dot on Far Right */}
+                    {/* Green Unread Message Count Badge on Far Right */}
                     {unreadCount > 0 && (
                       <span
-                        className="size-2.5 shrink-0 rounded-full bg-[#4f5bd5]"
+                        className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-emerald-500 px-1.5 font-mono text-[11px] font-bold leading-none text-white tabular-nums shadow-xs"
                         aria-label={`${unreadCount} unread messages`}
-                      />
+                      >
+                        {formatBadgeCount(unreadCount)}
+                      </span>
                     )}
                     </button>
                   </div>

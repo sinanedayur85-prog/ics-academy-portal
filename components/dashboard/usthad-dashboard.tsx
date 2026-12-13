@@ -232,6 +232,11 @@ import {
   saveStudentLeaveEntriesToStorage,
 } from '@/components/dashboard/shared-dashboard-helpers'
 import { UsthadLibraryHub } from '@/components/dashboard/usthad-library-hub'
+import {
+  formatBadgeCount,
+  useNavBadges,
+  type NavBadgeSection,
+} from '@/components/dashboard/use-nav-badges'
 
 const RADIUS = 48
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS
@@ -405,6 +410,15 @@ export function UsthadDashboard() {
   const [mobileTab, setMobileTab] = useState<
     'roster' | 'attendance' | 'leave' | 'chat' | 'notices' | 'library'
   >('roster')
+  const { badges: navBadges, markSectionSeen } = useNavBadges({
+    actorId: liveBaseUsthad.id,
+    role: 'usthad',
+    className: activeClassName,
+    assignedClasses: allTeachingClasses,
+    isChatOpen: mobileTab === 'chat',
+  })
+  const markSectionSeenRef = useRef(markSectionSeen)
+  markSectionSeenRef.current = markSectionSeen
   const [leaveSubTab, setLeaveSubTab] = useState<'grant' | 'permissions' | 'on-leave' | 'my-leave'>(
     () =>
       hasInstitutionWideLeaveAuthority(baseUsthad) || getAssignedClassesForUsthad(baseUsthad).length > 0
@@ -594,7 +608,9 @@ export function UsthadDashboard() {
       } else if (hash === 'academic-hub') {
         setMobileTab('roster')
         setMobileRosterSubTab('academic-hub')
+        markSectionSeenRef.current('academic')
       } else if (hash === 'usthad-attendance' || hash === 'class-attendance' || hash === 'attendance') {
+        markSectionSeenRef.current('attendance')
         if (parsed?.targetClass && parsed?.periodIndex) {
           openSpecificPeriodAttendance(
             parsed.targetClass,
@@ -609,6 +625,7 @@ export function UsthadDashboard() {
         }
         scrollTargetId = 'usthad-attendance-top'
       } else if (hash === 'usthad-leave' || hash === 'leave') {
+        markSectionSeenRef.current('leave')
         const sem = getActiveSemester()
         const liveBatches = getUsthadLeaveAuthorizedClasses(baseUsthad, sem)
         if (liveBatches.length > 0) {
@@ -625,6 +642,7 @@ export function UsthadDashboard() {
       } else if (hash === 'campus-chat') {
         setMobileTab('chat')
       } else if (hash === 'usthad-notices' || hash === 'notices') {
+        markSectionSeenRef.current('notices')
         setMobileTab('notices')
         scrollTargetId = 'usthad-notices'
       } else if (hash === 'usthad-library' || hash === 'library') {
@@ -2174,16 +2192,63 @@ export function UsthadDashboard() {
           <p className="px-3 pb-2 text-[0.7rem] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
             Usthad Portal
           </p>
-          {usthadNavItems.map((item) => (
+          {usthadNavItems.map((item) => {
+            const leaveAlertCount = canManageLeaveForActiveClass
+              ? leaveScopeOnLeave.length
+              : myActiveUsthadLeaveToday
+                ? 1
+                : 0
+            let badgeCount = 0
+            let badgeTone: 'emerald' | 'red' = 'emerald'
+            if (item.href === '#campus-chat') {
+              badgeCount = navBadges.chat
+            } else if (item.href === '#usthad-notices') {
+              badgeCount = navBadges.notices
+            } else if (item.href === '#academic-hub') {
+              badgeCount = navBadges.academic
+            } else if (item.href === '#usthad-attendance') {
+              badgeCount = navBadges.attendance
+            } else if (item.href === '#usthad-leave') {
+              if (leaveAlertCount > 0) {
+                badgeCount = leaveAlertCount
+                badgeTone = 'red'
+              } else {
+                badgeCount = navBadges.leave
+              }
+            }
+            const seenSectionMap: Record<string, NavBadgeSection> = {
+              '#academic-hub': 'academic',
+              '#usthad-attendance': 'attendance',
+              '#usthad-leave': 'leave',
+              '#usthad-notices': 'notices',
+            }
+            return (
               <a
                 key={item.href}
                 href={item.href}
-                className="group flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-medium text-muted-foreground transition-all duration-150 hover:bg-muted hover:text-foreground active:scale-[0.98]"
+                onClick={() => {
+                  const section = seenSectionMap[item.href]
+                  if (section) markSectionSeen(section)
+                }}
+                className="group flex items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-sm font-medium text-muted-foreground transition-all duration-150 hover:bg-muted hover:text-foreground active:scale-[0.98]"
               >
-                <item.icon className="size-4.5 transition-colors group-hover:text-[#0095F6]" strokeWidth={1.85} aria-hidden="true" />
-                {item.label}
+                <span className="flex min-w-0 items-center gap-3">
+                  <item.icon className="size-4.5 shrink-0 transition-colors group-hover:text-[#0095F6]" strokeWidth={1.85} aria-hidden="true" />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {badgeCount > 0 ? (
+                  <span
+                    className={cn(
+                      'flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 font-mono text-[11px] font-bold leading-none text-white tabular-nums shadow-xs',
+                      badgeTone === 'red' ? 'bg-red-600' : 'bg-emerald-500',
+                    )}
+                  >
+                    {formatBadgeCount(badgeCount)}
+                  </span>
+                ) : null}
               </a>
-            ))}
+            )
+          })}
         </nav>
 
         <div className="p-4">
@@ -5961,69 +6026,87 @@ export function UsthadDashboard() {
         className="z-50 shrink-0 border-t border-border/50 bg-background/95 pb-[var(--safe-bottom)] backdrop-blur-xl lg:hidden"
       >
         <div className="mx-auto grid h-[60px] max-w-xl grid-cols-6 items-center px-1">
-          {(
-            [
-              { id: 'roster', label: 'Students', icon: Users, badge: 0 },
-              { id: 'attendance', label: 'Attend', icon: CalendarCheck, badge: 0 },
+          {(() => {
+            const leaveAlertCount = canManageLeaveForActiveClass
+              ? leaveScopeOnLeave.length
+              : myActiveUsthadLeaveToday
+                ? 1
+                : 0
+            const tabs: ReadonlyArray<{
+              id: 'roster' | 'attendance' | 'leave' | 'chat' | 'notices' | 'library'
+              label: string
+              icon: typeof Users
+              badge: number
+              tone: 'emerald' | 'red'
+            }> = [
+              { id: 'roster', label: 'Students', icon: Users, badge: navBadges.academic, tone: 'emerald' },
+              { id: 'attendance', label: 'Attend', icon: CalendarCheck, badge: navBadges.attendance, tone: 'emerald' },
               {
-                id: 'leave' as const,
+                id: 'leave',
                 label: 'Leave',
                 icon: ClipboardList,
-                badge: canManageLeaveForActiveClass
-                  ? leaveScopeOnLeave.length
-                  : myActiveUsthadLeaveToday
-                    ? 1
-                    : 0,
+                badge: leaveAlertCount > 0 ? leaveAlertCount : navBadges.leave,
+                tone: leaveAlertCount > 0 ? 'red' : 'emerald',
               },
-              { id: 'chat', label: 'Chat', icon: MessageCircle, badge: 0 },
-              { id: 'notices', label: 'Notices', icon: Megaphone, badge: 0 },
-              { id: 'library', label: 'Library', icon: Library, badge: 0 },
-            ] as const
-          ).map((tab) => {
-            const active = mobileTab === tab.id
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => {
-                  setMobileTab(tab.id)
-                  if (typeof window !== 'undefined') {
-                    window.scrollTo({ top: 0, behavior: 'smooth' })
-                  }
-                }}
-                className={cn(
-                  'flex flex-col items-center justify-center gap-1 py-1 transition-all duration-150 active:scale-95',
-                  active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                <span
+              { id: 'chat', label: 'Chat', icon: MessageCircle, badge: navBadges.chat, tone: 'emerald' },
+              { id: 'notices', label: 'Notices', icon: Megaphone, badge: navBadges.notices, tone: 'emerald' },
+              { id: 'library', label: 'Library', icon: Library, badge: 0, tone: 'emerald' },
+            ]
+            return tabs.map((tab) => {
+              const active = mobileTab === tab.id
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setMobileTab(tab.id)
+                    if (tab.id === 'roster') markSectionSeen('academic')
+                    else if (tab.id === 'attendance') markSectionSeen('attendance')
+                    else if (tab.id === 'leave') markSectionSeen('leave')
+                    else if (tab.id === 'notices') markSectionSeen('notices')
+                    if (typeof window !== 'undefined') {
+                      window.scrollTo({ top: 0, behavior: 'smooth' })
+                    }
+                  }}
                   className={cn(
-                    'relative flex h-8 w-11 items-center justify-center rounded-full transition-all duration-150',
-                    active && 'bg-foreground/10 dark:bg-white/12',
+                    'flex flex-col items-center justify-center gap-1 py-1 transition-all duration-150 active:scale-95',
+                    active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
                   )}
                 >
-                  <tab.icon
-                    className="size-[20px]"
-                    strokeWidth={active ? 2.4 : 1.75}
-                    aria-hidden="true"
-                  />
-                  {tab.badge > 0 ? (
-                    <span className="absolute -top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 font-mono text-[9.5px] font-bold text-white tabular-nums">
-                      {tab.badge}
-                    </span>
-                  ) : null}
-                </span>
-                <span
-                  className={cn(
-                    'text-[10px] leading-none',
-                    active ? 'font-bold text-foreground' : 'font-medium',
-                  )}
-                >
-                  {tab.label}
-                </span>
-              </button>
-            )
-          })}
+                  <span
+                    className={cn(
+                      'relative flex h-8 w-11 items-center justify-center rounded-full transition-all duration-150',
+                      active && 'bg-foreground/10 dark:bg-white/12',
+                    )}
+                  >
+                    <tab.icon
+                      className="size-[20px]"
+                      strokeWidth={active ? 2.4 : 1.75}
+                      aria-hidden="true"
+                    />
+                    {tab.badge > 0 ? (
+                      <span
+                        className={cn(
+                          'absolute -top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 font-mono text-[9.5px] font-bold leading-none text-white tabular-nums shadow-xs',
+                          tab.tone === 'red' ? 'bg-red-500' : 'bg-emerald-500',
+                        )}
+                      >
+                        {formatBadgeCount(tab.badge)}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span
+                    className={cn(
+                      'text-[10px] leading-none',
+                      active ? 'font-bold text-foreground' : 'font-medium',
+                    )}
+                  >
+                    {tab.label}
+                  </span>
+                </button>
+              )
+            })
+          })()}
         </div>
       </nav>
 

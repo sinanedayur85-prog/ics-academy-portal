@@ -253,6 +253,7 @@ import {
 } from '@/components/dashboard/principal-library-hub'
 import { type LeaveCycleEditPatch } from '@/components/dashboard/edit-leave-modal'
 import { PrincipalLeaveHub } from '@/components/dashboard/principal-leave-hub'
+import { formatBadgeCount, useNavBadges } from '@/components/dashboard/use-nav-badges'
 
 function saveStudentLeaveEntriesToStorage(studentId: string, entries: SavedLeaveEntry[]) {
   saveStudentLeaveEntriesShared(studentId, entries, 50)
@@ -270,6 +271,21 @@ export function PrincipalDashboard() {
   const [selectedDate, setSelectedDate] = useState<string>(getTodayDateString)
   const [configVersion, setConfigVersion] = useState<number>(0)
 
+  const { badges: navBadges, markSectionSeen } = useNavBadges({
+    actorId: principal.id,
+    role: 'principal',
+    isChatOpen: activeTab === 'chat',
+  })
+  const markSectionSeenRef = useRef(markSectionSeen)
+  markSectionSeenRef.current = markSectionSeen
+
+  const selectExecutiveTab = (tab: ExecutiveTab) => {
+    setActiveTab(tab)
+    if (tab === 'notices') markSectionSeen('notices')
+    else if (tab === 'monitor') markSectionSeen(['attendance', 'academic'])
+    else if (tab === 'leave') markSectionSeen('leave')
+  }
+
   // Deep-link already-logged-in Principal directly to the exact tab/section when tapping a notification
   useEffect(() => {
     const applyTargetHash = (rawHref?: string | null) => {
@@ -281,8 +297,10 @@ export function PrincipalDashboard() {
         setActiveTab('chat')
       } else if (hash === 'notices' || hash === 'usthad-notices') {
         setActiveTab('notices')
+        markSectionSeenRef.current('notices')
       } else if (hash === 'leave' || hash === 'usthad-leave' || hash === 'principal-leave') {
         setActiveTab('leave')
+        markSectionSeenRef.current('leave')
       } else if (
         hash === 'attendance' ||
         hash === 'class-attendance' ||
@@ -290,6 +308,7 @@ export function PrincipalDashboard() {
         hash === 'academic-hub'
       ) {
         setActiveTab('monitor')
+        markSectionSeenRef.current(['attendance', 'academic'])
       } else if (hash === 'timetable' || hash === 'usthad-timetable') {
         setActiveTab('library')
         setLibrarySubTab('timetable')
@@ -2063,11 +2082,12 @@ export function PrincipalDashboard() {
           </p>
           {principalNavItems.map((item) => {
             const isActive = activeTab === item.id
+            const monitorNewUpdates = navBadges.attendance + navBadges.academic
             return (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => selectExecutiveTab(item.id)}
                 className={cn(
                   'group flex items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-left text-sm transition-all duration-150 active:scale-[0.98]',
                   isActive
@@ -2086,16 +2106,34 @@ export function PrincipalDashboard() {
                   />
                   <span>{item.label}</span>
                 </span>
-                {item.id === 'monitor' && campusMetrics.periodsNotHeld > 0 && (
+                {item.id === 'monitor' && campusMetrics.periodsNotHeld > 0 ? (
                   <span className="rounded-full bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-red-500">
                     {campusMetrics.periodsNotHeld}
                   </span>
-                )}
-                {item.id === 'leave' && campusMetrics.onLeaveNow > 0 && (
+                ) : item.id === 'monitor' && monitorNewUpdates > 0 ? (
+                  <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-emerald-500 px-1.5 font-mono text-[11px] font-bold leading-none text-white tabular-nums shadow-xs">
+                    {formatBadgeCount(monitorNewUpdates)}
+                  </span>
+                ) : null}
+                {item.id === 'leave' && campusMetrics.onLeaveNow > 0 ? (
                   <span className="rounded-full bg-red-600 px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-white">
                     {campusMetrics.onLeaveNow}
                   </span>
-                )}
+                ) : item.id === 'leave' && navBadges.leave > 0 ? (
+                  <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-emerald-500 px-1.5 font-mono text-[11px] font-bold leading-none text-white tabular-nums shadow-xs">
+                    {formatBadgeCount(navBadges.leave)}
+                  </span>
+                ) : null}
+                {item.id === 'chat' && navBadges.chat > 0 ? (
+                  <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-emerald-500 px-1.5 font-mono text-[11px] font-bold leading-none text-white tabular-nums shadow-xs">
+                    {formatBadgeCount(navBadges.chat)}
+                  </span>
+                ) : null}
+                {item.id === 'notices' && navBadges.notices > 0 ? (
+                  <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-emerald-500 px-1.5 font-mono text-[11px] font-bold leading-none text-white tabular-nums shadow-xs">
+                    {formatBadgeCount(navBadges.notices)}
+                  </span>
+                ) : null}
               </button>
             )
           })}
@@ -6467,70 +6505,85 @@ export function PrincipalDashboard() {
         className="z-50 shrink-0 border-t border-border/50 bg-background/95 pb-[var(--safe-bottom)] backdrop-blur-xl lg:hidden"
       >
         <div className="mx-auto grid h-[60px] max-w-xl grid-cols-6 items-center px-1">
-          {(
-            [
+          {(() => {
+            const monitorNewUpdates = navBadges.attendance + navBadges.academic
+            const tabs: ReadonlyArray<{
+              id: ExecutiveTab
+              label: string
+              icon: typeof Building2
+              badge: number
+              tone: 'emerald' | 'red'
+            }> = [
               {
                 id: 'monitor',
                 label: 'Monitor',
                 icon: Building2,
-                badge: campusMetrics.periodsNotHeld,
+                badge: campusMetrics.periodsNotHeld > 0 ? campusMetrics.periodsNotHeld : monitorNewUpdates,
+                tone: campusMetrics.periodsNotHeld > 0 ? 'red' : 'emerald',
               },
-              { id: 'people', label: 'Directory', icon: Users, badge: 0 },
+              { id: 'people', label: 'Directory', icon: Users, badge: 0, tone: 'emerald' },
               {
                 id: 'leave',
                 label: 'Leave',
                 icon: ClipboardList,
-                badge: campusMetrics.onLeaveNow,
+                badge: campusMetrics.onLeaveNow > 0 ? campusMetrics.onLeaveNow : navBadges.leave,
+                tone: campusMetrics.onLeaveNow > 0 ? 'red' : 'emerald',
               },
-              { id: 'chat', label: 'Chat', icon: MessageCircle, badge: 0 },
-              { id: 'notices', label: 'Notices', icon: Megaphone, badge: 0 },
-              { id: 'library', label: 'Library', icon: Library, badge: 0 },
-            ] as const
-          ).map((tab) => {
-            const active = activeTab === tab.id
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => {
-                  setActiveTab(tab.id)
-                  if (typeof window !== 'undefined') {
-                    window.scrollTo({ top: 0, behavior: 'smooth' })
-                  }
-                }}
-                className={cn(
-                  'flex flex-col items-center justify-center gap-1 py-1 transition-all duration-150 active:scale-95',
-                  active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                <span
+              { id: 'chat', label: 'Chat', icon: MessageCircle, badge: navBadges.chat, tone: 'emerald' },
+              { id: 'notices', label: 'Notices', icon: Megaphone, badge: navBadges.notices, tone: 'emerald' },
+              { id: 'library', label: 'Library', icon: Library, badge: 0, tone: 'emerald' },
+            ]
+            return tabs.map((tab) => {
+              const active = activeTab === tab.id
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    selectExecutiveTab(tab.id)
+                    if (typeof window !== 'undefined') {
+                      window.scrollTo({ top: 0, behavior: 'smooth' })
+                    }
+                  }}
                   className={cn(
-                    'relative flex h-8 w-11 items-center justify-center rounded-full transition-all duration-150',
-                    active && 'bg-foreground/10 dark:bg-white/12',
+                    'flex flex-col items-center justify-center gap-1 py-1 transition-all duration-150 active:scale-95',
+                    active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
                   )}
                 >
-                  <tab.icon
-                    className="size-[20px]"
-                    strokeWidth={active ? 2.4 : 1.75}
-                    aria-hidden="true"
-                  />
-                  {tab.badge > 0 ? (
-                    <span className="absolute -top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 font-mono text-[9.5px] font-bold text-white tabular-nums">
-                      {tab.badge}
-                    </span>
-                  ) : null}
-                </span>
-                <span
-                  className={cn(
-                    'text-[10px] leading-none',
-                    active ? 'font-bold text-foreground' : 'font-medium',
-                  )}
-                >
-                  {tab.label}
-                </span>
-              </button>
-            )
-          })}
+                  <span
+                    className={cn(
+                      'relative flex h-8 w-11 items-center justify-center rounded-full transition-all duration-150',
+                      active && 'bg-foreground/10 dark:bg-white/12',
+                    )}
+                  >
+                    <tab.icon
+                      className="size-[20px]"
+                      strokeWidth={active ? 2.4 : 1.75}
+                      aria-hidden="true"
+                    />
+                    {tab.badge > 0 ? (
+                      <span
+                        className={cn(
+                          'absolute -top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 font-mono text-[9.5px] font-bold leading-none text-white tabular-nums shadow-xs',
+                          tab.tone === 'red' ? 'bg-red-500' : 'bg-emerald-500',
+                        )}
+                      >
+                        {formatBadgeCount(tab.badge)}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span
+                    className={cn(
+                      'text-[10px] leading-none',
+                      active ? 'font-bold text-foreground' : 'font-medium',
+                    )}
+                  >
+                    {tab.label}
+                  </span>
+                </button>
+              )
+            })
+          })()}
         </div>
       </nav>
 

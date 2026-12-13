@@ -44,6 +44,11 @@ import { NoticeBoard } from '@/components/dashboard/notice-board'
 import { StudentAvatar, StudentSwitcher } from '@/components/dashboard/student-switcher'
 import { Timetable } from '@/components/dashboard/timetable'
 import { ThemeToggle } from '@/components/theme-toggle'
+import {
+  formatBadgeCount,
+  useNavBadges,
+  type NavBadgeSection,
+} from '@/components/dashboard/use-nav-badges'
 import { parseNotificationHref, type ParsedNotificationTarget } from '@/lib/mobile-pdf'
 import { cn } from '@/lib/utils'
 
@@ -179,6 +184,35 @@ export function DashboardShell({ isClassLeader = false }: DashboardShellProps) {
     (typeof window !== 'undefined' && window.localStorage.getItem('loggedInLeaderRoleTitle')) ||
     leaderInfo.roleTitle
   const navItems = isClassLeader ? classLeaderNavItems : studentNavItems
+  const { badges: navBadges, markSectionSeen } = useNavBadges({
+    actorId: student.id,
+    role: isClassLeader ? 'class-leader' : 'student',
+    className: student.className,
+    isChatOpen: mobileTab === 'campus-chat',
+  })
+  const markSectionSeenRef = useRef(markSectionSeen)
+  markSectionSeenRef.current = markSectionSeen
+
+  const getSidebarBadgeCount = (href: string): number => {
+    if (href === '#campus-chat') return navBadges.chat
+    if (href === '#notices') return navBadges.notices
+    if (href === '#academic-hub') return navBadges.academic
+    if (href === '#attendance') return navBadges.attendance
+    if (href === '#leave') return navBadges.leave
+    return 0
+  }
+
+  const markHrefSeen = (href: string) => {
+    const map: Record<string, NavBadgeSection> = {
+      '#notices': 'notices',
+      '#academic-hub': 'academic',
+      '#attendance': 'attendance',
+      '#class-attendance': 'attendance',
+      '#leave': 'leave',
+    }
+    const section = map[href]
+    if (section) markSectionSeen(section)
+  }
 
   // Automatically sync hash navigation & Android/Web notification taps directly to the exact tab & section
   useEffect(() => {
@@ -189,18 +223,22 @@ export function DashboardShell({ isClassLeader = false }: DashboardShellProps) {
       if (!hash) return
       if (hash === 'notices' || hash === 'usthad-notices' || hash === 'academic-hub') {
         setMobileTab('home')
+        markSectionSeenRef.current(hash === 'academic-hub' ? 'academic' : 'notices')
       } else if (hash === 'attendance' || hash === 'usthad-attendance') {
         setMobileTab('attendance')
         setMobileAttendanceSubTab('personal')
+        markSectionSeenRef.current('attendance')
       } else if (hash === 'class-attendance') {
         setMobileTab('attendance')
         setMobileAttendanceSubTab('class-leader')
+        markSectionSeenRef.current('attendance')
       } else if (hash === 'campus-chat') {
         setMobileTab('campus-chat')
       } else if (hash === 'gemini-chatbot') {
         setMobileTab('chatbot')
       } else if (hash === 'leave' || hash === 'usthad-leave') {
         setMobileTab('leave')
+        markSectionSeenRef.current('leave')
       } else if (
         hash === 'digital-library' ||
         hash === 'usthad-kitabs' ||
@@ -255,6 +293,13 @@ export function DashboardShell({ isClassLeader = false }: DashboardShellProps) {
 
   const selectMobileTab = (tab: MobileTabId) => {
     setMobileTab(tab)
+    if (tab === 'home') {
+      markSectionSeen(['notices', 'academic'])
+    } else if (tab === 'attendance') {
+      markSectionSeen('attendance')
+    } else if (tab === 'leave') {
+      markSectionSeen('leave')
+    }
     if (mobileScrollRef.current) {
       mobileScrollRef.current.scrollTo({ top: 0, behavior: 'smooth' })
     }
@@ -299,16 +344,27 @@ export function DashboardShell({ isClassLeader = false }: DashboardShellProps) {
           <p className="px-3 pb-2 text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
             {isClassLeader ? "Da'wa College • Class Leader" : "Da'wa College"}
           </p>
-          {navItems.map((item) => (
-            <a
-              key={item.href}
-              href={item.href}
-              className="group flex items-center gap-3.5 rounded-2xl px-3.5 py-2.5 text-sm font-medium text-muted-foreground transition-all duration-150 hover:bg-card hover:text-foreground active:scale-[0.98]"
-            >
-              <item.icon className="size-[19px] stroke-[1.85] transition-colors group-hover:text-[#0095F6]" aria-hidden="true" />
-              {item.label}
-            </a>
-          ))}
+          {navItems.map((item) => {
+            const badgeCount = getSidebarBadgeCount(item.href)
+            return (
+              <a
+                key={item.href}
+                href={item.href}
+                onClick={() => markHrefSeen(item.href)}
+                className="group flex items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-sm font-medium text-muted-foreground transition-all duration-150 hover:bg-card hover:text-foreground active:scale-[0.98]"
+              >
+                <span className="flex min-w-0 items-center gap-3.5">
+                  <item.icon className="size-[19px] shrink-0 stroke-[1.85] transition-colors group-hover:text-[#0095F6]" aria-hidden="true" />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {badgeCount > 0 ? (
+                  <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-emerald-500 px-1.5 font-mono text-[11px] font-bold leading-none text-white tabular-nums shadow-xs">
+                    {formatBadgeCount(badgeCount)}
+                  </span>
+                ) : null}
+              </a>
+            )
+          })}
         </nav>
 
         <div className="p-3">
@@ -742,11 +798,16 @@ export function DashboardShell({ isClassLeader = false }: DashboardShellProps) {
           >
             <span
               className={cn(
-                'flex h-8 w-12 items-center justify-center rounded-full transition-all',
+                'relative flex h-8 w-12 items-center justify-center rounded-full transition-all',
                 mobileTab === 'home' && 'bg-foreground/10 dark:bg-white/12',
               )}
             >
               <Megaphone className={cn('size-[20px]', mobileTab === 'home' ? 'stroke-[2.4]' : 'stroke-[1.85]')} aria-hidden="true" />
+              {navBadges.notices + navBadges.academic > 0 ? (
+                <span className="absolute -top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-500 px-1 font-mono text-[9.5px] font-bold leading-none text-white tabular-nums shadow-xs">
+                  {formatBadgeCount(navBadges.notices + navBadges.academic)}
+                </span>
+              ) : null}
             </span>
             <span className={cn('text-[10.5px] leading-none', mobileTab === 'home' ? 'font-bold' : 'font-medium')}>Notices</span>
           </button>
@@ -768,7 +829,11 @@ export function DashboardShell({ isClassLeader = false }: DashboardShellProps) {
               )}
             >
               <CalendarCheck className={cn('size-[20px]', mobileTab === 'attendance' ? 'stroke-[2.4]' : 'stroke-[1.85]')} aria-hidden="true" />
-              {isClassLeader ? (
+              {navBadges.attendance > 0 ? (
+                <span className="absolute -top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-500 px-1 font-mono text-[9.5px] font-bold leading-none text-white tabular-nums shadow-xs">
+                  {formatBadgeCount(navBadges.attendance)}
+                </span>
+              ) : isClassLeader ? (
                 <span className="absolute top-1 right-2 size-2 rounded-full bg-[#0095F6]" />
               ) : null}
             </span>
@@ -793,7 +858,11 @@ export function DashboardShell({ isClassLeader = false }: DashboardShellProps) {
               )}
             >
               <MessageCircle className={cn('size-[20px]', mobileTab === 'campus-chat' ? 'stroke-[2.4]' : 'stroke-[1.85]')} aria-hidden="true" />
-              <span className="absolute top-1 right-2 size-2 rounded-full bg-[#0095F6]" />
+              {navBadges.chat > 0 ? (
+                <span className="absolute -top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-500 px-1 font-mono text-[9.5px] font-bold leading-none text-white tabular-nums shadow-xs">
+                  {formatBadgeCount(navBadges.chat)}
+                </span>
+              ) : null}
             </span>
             <span className={cn('text-[10.5px] leading-none', mobileTab === 'campus-chat' ? 'font-bold' : 'font-medium')}>Chat</span>
           </button>
@@ -846,16 +915,22 @@ export function DashboardShell({ isClassLeader = false }: DashboardShellProps) {
               )}
             >
               <ClipboardList className={cn('size-[20px]', mobileTab === 'leave' ? 'stroke-[2.4]' : 'stroke-[1.85]')} aria-hidden="true" />
-              <span
-                className={cn(
-                  'absolute top-1 right-2 size-2 rounded-full',
-                  isAcademyClosed
-                    ? 'bg-amber-500 animate-pulse'
-                    : isOnLeave
-                      ? 'bg-red-500 animate-pulse'
-                      : 'bg-emerald-500',
-                )}
-              />
+              {navBadges.leave > 0 ? (
+                <span className="absolute -top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-500 px-1 font-mono text-[9.5px] font-bold leading-none text-white tabular-nums shadow-xs">
+                  {formatBadgeCount(navBadges.leave)}
+                </span>
+              ) : (
+                <span
+                  className={cn(
+                    'absolute top-1 right-2 size-2 rounded-full',
+                    isAcademyClosed
+                      ? 'bg-amber-500 animate-pulse'
+                      : isOnLeave
+                        ? 'bg-red-500 animate-pulse'
+                        : 'bg-emerald-500',
+                  )}
+                />
+              )}
             </span>
             <span className={cn('text-[10.5px] leading-none', mobileTab === 'leave' ? 'font-bold' : 'font-medium')}>Leave</span>
           </button>

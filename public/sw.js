@@ -346,6 +346,26 @@ self.addEventListener('push', (event) => {
         isApplePushEndpoint = false;
       }
 
+      // Notify open tabs immediately so in-app green unread badges update in real time
+      try {
+        for (const client of openClients) {
+          if (client && typeof client.postMessage === 'function') {
+            client.postMessage({
+              type: 'ICS_PUSH_RECEIVED',
+              payload: {
+                id: payload.notificationId,
+                type: payload.type,
+                href: payload.href,
+                roomId: payload.roomId,
+                createdAtMs: payload.createdAtMs || Date.now(),
+              },
+            });
+          }
+        }
+      } catch {
+        // Ignore postMessage errors
+      }
+
       // Skip system banner only on non-Apple browsers when actively focused inside the app AND not a call/alarm/test alert
       if (
         !isApplePushEndpoint &&
@@ -360,7 +380,9 @@ self.addEventListener('push', (event) => {
 
       try {
         if (self.navigator && typeof self.navigator.setAppBadge === 'function') {
-          await self.navigator.setAppBadge(1);
+          const existingNotifs = await self.registration.getNotifications().catch(() => []);
+          const nextBadgeCount = Math.min(99, (Array.isArray(existingNotifs) ? existingNotifs.length : 0) + 1);
+          await self.navigator.setAppBadge(nextBadgeCount);
         }
       } catch {
         // Ignore badge unsupported
