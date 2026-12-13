@@ -46,7 +46,7 @@ const COLLECTION_NAME = 'campusProfilePhotos'
 const RTDB_PROFILE_PHOTOS_PATH = 'campusChatMeta/__profilePhotos'
 const STORAGE_KEY = 'ics_campus_profile_photos_v1'
 const LAST_SYNC_MS_KEY = 'ics_campus_profile_photos_sync_ms_v1'
-const PROFILE_PHOTO_SYNC_TTL_MS = 15 * 60 * 1000
+const PROFILE_PHOTO_SYNC_TTL_MS = 60 * 60 * 1000
 export const PROFILE_PHOTOS_UPDATED_EVENT = 'ics-profile-photos-updated'
 const MAX_AVATAR_URL_LENGTH = 245_000
 

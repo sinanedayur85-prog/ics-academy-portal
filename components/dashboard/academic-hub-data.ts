@@ -669,14 +669,13 @@ export async function upsertCampusAcademicRecord(record: CampusAcademicRecord): 
     updatedAtMs: stamped.updatedAtMs,
     json: JSON.stringify(stamped),
   }
-  void Promise.allSettled([
-    rtdbSet(rtdbRef(rtdb, rtdbPath), rtdbEnvelope),
+  void rtdbSet(rtdbRef(rtdb, rtdbPath), rtdbEnvelope).catch(() =>
     fetch(`${RTDB_DATABASE_URL}/${rtdbPath}.json`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(rtdbEnvelope),
-    }),
-  ])
+    }).catch(() => {}),
+  )
 
   // 3. Sync to Firestore `/campusAcademicRecords/{id}`
   // Try updateDoc first so `createdAt` immutability rule is preserved on existing records; fallback to setDoc with createdAt: serverTimestamp()
@@ -782,27 +781,12 @@ function emitSharedAcademicRecords() {
 function ensureSharedAcademicListener() {
   if (typeof window === 'undefined') return
 
-  if (!sharedAcademicRtdbHydrated) {
-    sharedAcademicRtdbHydrated = true
-    void fetch(`${RTDB_DATABASE_URL}/${RTDB_ACADEMIC_RECORDS_PATH}.json`, {
-      method: 'GET',
-      cache: 'no-store',
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((raw) => {
-        const list = parseRtdbAcademicMap(
-          raw as Record<string, { json?: string; updatedAtMs?: number }> | null,
-        )
-        if (list.length > 0) mergeIncomingAcademicRecords(list)
-      })
-      .catch(() => {})
-  }
-
   if (!sharedAcademicRtdbUnsub) {
     try {
       sharedAcademicRtdbUnsub = onValue(
         rtdbRef(rtdb, RTDB_ACADEMIC_RECORDS_PATH),
         (snapshot) => {
+          sharedAcademicRtdbHydrated = true
           const list = parseRtdbAcademicMap(
             snapshot.val() as Record<string, { json?: string; updatedAtMs?: number }> | null,
           )
@@ -813,6 +797,25 @@ function ensureSharedAcademicListener() {
     } catch {
       // Ignore RTDB listener error
     }
+  }
+
+  if (!sharedAcademicRtdbHydrated) {
+    window.setTimeout(() => {
+      if (sharedAcademicRtdbHydrated) return
+      sharedAcademicRtdbHydrated = true
+      void fetch(`${RTDB_DATABASE_URL}/${RTDB_ACADEMIC_RECORDS_PATH}.json`, {
+        method: 'GET',
+        cache: 'no-store',
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((raw) => {
+          const list = parseRtdbAcademicMap(
+            raw as Record<string, { json?: string; updatedAtMs?: number }> | null,
+          )
+          if (list.length > 0) mergeIncomingAcademicRecords(list)
+        })
+        .catch(() => {})
+    }, 3500)
   }
 
   if (sharedAcademicUnsub) return

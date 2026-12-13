@@ -404,9 +404,11 @@ export function useStudentLeavePermission(student: {
 
     const rtdbKey = sanitizeRtdbKey(student.id)
     const rtdbPath = `${RTDB_LEAVE_PERMISSIONS_PATH}/${rtdbKey}`
+    let rtdbDelivered = false
     const unsubRtdb = onValue(
       rtdbRef(rtdb, rtdbPath),
       (snap) => {
+        rtdbDelivered = true
         const val = snap.val() as Record<string, unknown> | null
         if (val && typeof val === 'object') {
           applyRemotePerm(val)
@@ -414,14 +416,17 @@ export function useStudentLeavePermission(student: {
       },
       () => {},
     )
-    void fetch(`${RTDB_DATABASE_URL}/${rtdbPath}.json`, { method: 'GET', cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((val) => {
-        if (val && typeof val === 'object') {
-          applyRemotePerm(val as Record<string, unknown>)
-        }
-      })
-      .catch(() => {})
+    const restFallbackTimer = window.setTimeout(() => {
+      if (rtdbDelivered) return
+      void fetch(`${RTDB_DATABASE_URL}/${rtdbPath}.json`, { method: 'GET', cache: 'no-store' })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((val) => {
+          if (val && typeof val === 'object') {
+            applyRemotePerm(val as Record<string, unknown>)
+          }
+        })
+        .catch(() => {})
+    }, 3500)
 
     const docRef = doc(db, COLLECTION_NAME, student.id)
     const unsub = onSnapshot(
@@ -443,6 +448,7 @@ export function useStudentLeavePermission(student: {
     )
 
     return () => {
+      window.clearTimeout(restFallbackTimer)
       window.removeEventListener(UPDATE_EVENT, syncLocal)
       window.removeEventListener('storage', syncLocal)
       unsub()
@@ -484,9 +490,11 @@ export function useAllLeavePermissions(): Record<string, StudentLeavePermission>
       }
     }
 
+    let allRtdbDelivered = false
     const unsubRtdb = onValue(
       rtdbRef(rtdb, RTDB_LEAVE_PERMISSIONS_PATH),
       (snap) => {
+        allRtdbDelivered = true
         const val = snap.val() as Record<string, Record<string, unknown>> | null
         if (val && typeof val === 'object') {
           mergeRemoteMap(Object.entries(val))
@@ -494,17 +502,20 @@ export function useAllLeavePermissions(): Record<string, StudentLeavePermission>
       },
       () => {},
     )
-    void fetch(`${RTDB_DATABASE_URL}/${RTDB_LEAVE_PERMISSIONS_PATH}.json`, {
-      method: 'GET',
-      cache: 'no-store',
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((val) => {
-        if (val && typeof val === 'object') {
-          mergeRemoteMap(Object.entries(val as Record<string, Record<string, unknown>>))
-        }
+    const allRestFallbackTimer = window.setTimeout(() => {
+      if (allRtdbDelivered) return
+      void fetch(`${RTDB_DATABASE_URL}/${RTDB_LEAVE_PERMISSIONS_PATH}.json`, {
+        method: 'GET',
+        cache: 'no-store',
       })
-      .catch(() => {})
+        .then((res) => (res.ok ? res.json() : null))
+        .then((val) => {
+          if (val && typeof val === 'object') {
+            mergeRemoteMap(Object.entries(val as Record<string, Record<string, unknown>>))
+          }
+        })
+        .catch(() => {})
+    }, 3500)
 
     const q = query(collection(db, COLLECTION_NAME), where('campusId', '==', 'ics-academy'))
     const unsub = onSnapshot(
@@ -527,6 +538,7 @@ export function useAllLeavePermissions(): Record<string, StudentLeavePermission>
     )
 
     return () => {
+      window.clearTimeout(allRestFallbackTimer)
       window.removeEventListener(UPDATE_EVENT, syncLocal)
       window.removeEventListener('storage', syncLocal)
       unsub()

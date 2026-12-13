@@ -7,11 +7,13 @@ import {
   onDisconnect,
   onValue,
   orderByChild,
+  orderByKey,
   query as rtdbQuery,
   ref as rtdbRef,
   remove as rtdbRemove,
   serverTimestamp as rtdbServerTimestamp,
   set as rtdbSet,
+  startAt,
   update as rtdbUpdate,
 } from 'firebase/database'
 import {
@@ -1968,14 +1970,17 @@ export function CampusMessenger({
     }
 
     try {
-      const metaRef = rtdbRef(rtdb, 'campusChatMeta')
+      // Server-side key filter excludes internal __* system nodes (__liveConfig, __periodAttendance,
+      // __studentLeaves, __usthadLeaves, __academicRecords, __profilePhotos, __calls, etc.)
+      // because ASCII '_' (95) < 'a' (97), while all chat room IDs start with batch_group__/direct__/staff_group__.
+      const metaRef = rtdbQuery(rtdbRef(rtdb, 'campusChatMeta'), orderByKey(), startAt('a'))
       const unsubMeta = onValue(
         metaRef,
         (snapshot) => {
           const fsMeta: Record<string, ChatRoomMeta> = {}
           snapshot.forEach((childSnap) => {
-            if (childSnap.key === '__calls') return
-            if (childSnap.key) knownMetaIdsRef.current.add(childSnap.key)
+            if (!childSnap.key || childSnap.key.startsWith('__')) return
+            knownMetaIdsRef.current.add(childSnap.key)
             const raw = childSnap.val() as Record<string, unknown> | null
             if (!raw || typeof raw.roomId !== 'string') return
             const adminIds = extractActorIdsFromRtdb(raw.adminActorIdsMap, raw.adminActorIds)
@@ -2158,7 +2163,7 @@ export function CampusMessenger({
         typingMode: isRecordingVoice ? 'recording' : 'idle',
       })
       const now = Date.now()
-      if (forceRtdb || now - lastRtdbPresenceMs >= 15_000) {
+      if (forceRtdb || now - lastRtdbPresenceMs >= 45_000) {
         lastRtdbPresenceMs = now
         void syncPresenceToFirestore({
           isOnline: true,
@@ -2174,7 +2179,7 @@ export function CampusMessenger({
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
       void pullChatStateFromServer()
       sendPresenceHeartbeat(false)
-    }, 15_000)
+    }, 45_000)
 
     const handleVisibilityOrLeave = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {

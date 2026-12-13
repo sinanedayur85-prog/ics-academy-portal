@@ -187,6 +187,8 @@ function mergeIncomingLibraryChanges(incomingMap: ChangeMap): void {
   }
 }
 
+let rtdbLibraryHydrated = false
+
 function ensureLibraryRtdbSync(): void {
   if (typeof window === 'undefined' || rtdbLibrarySubscribed) return
   rtdbLibrarySubscribed = true
@@ -194,6 +196,7 @@ function ensureLibraryRtdbSync(): void {
     onValue(
       rtdbRef(rtdb, RTDB_LIBRARY_CHANGES_PATH),
       (snapshot) => {
+        rtdbLibraryHydrated = true
         const val = snapshot.val() as Record<string, Record<string, unknown>> | null
         if (!val || typeof val !== 'object') return
         const parsedMap: ChangeMap = {}
@@ -240,23 +243,25 @@ async function refreshLibraryChangesIfStale() {
 
   fetchInFlight = true
   try {
-    // Hydrate via RTDB REST in parallel with Firestore so 429 Firestore quota never blocks library sync
-    const rtdbFetch = fetch(`${RTDB_DATABASE_URL}/${RTDB_LIBRARY_CHANGES_PATH}.json`, {
-      method: 'GET',
-      cache: 'no-store',
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((val) => {
-        if (!val || typeof val !== 'object') return
-        const parsedMap: ChangeMap = {}
-        for (const [k, raw] of Object.entries(val as Record<string, Record<string, unknown>>)) {
-          if (!raw || typeof raw !== 'object') continue
-          const parsed = parseSnapshotDoc(k, raw)
-          if (parsed) parsedMap[parsed.id] = parsed
-        }
-        mergeIncomingLibraryChanges(parsedMap)
-      })
-      .catch(() => {})
+    const rtdbFetch = rtdbLibraryHydrated
+      ? Promise.resolve()
+      : fetch(`${RTDB_DATABASE_URL}/${RTDB_LIBRARY_CHANGES_PATH}.json`, {
+          method: 'GET',
+          cache: 'no-store',
+        })
+          .then((res) => (res.ok ? res.json() : null))
+          .then((val) => {
+            rtdbLibraryHydrated = true
+            if (!val || typeof val !== 'object') return
+            const parsedMap: ChangeMap = {}
+            for (const [k, raw] of Object.entries(val as Record<string, Record<string, unknown>>)) {
+              if (!raw || typeof raw !== 'object') continue
+              const parsed = parseSnapshotDoc(k, raw)
+              if (parsed) parsedMap[parsed.id] = parsed
+            }
+            mergeIncomingLibraryChanges(parsedMap)
+          })
+          .catch(() => {})
 
     const q = query(collection(db, COLLECTION_NAME), where('campusId', '==', CAMPUS_ID))
     const [snapshot] = await Promise.all([getDocs(q), rtdbFetch])

@@ -6108,17 +6108,17 @@ async function writeCampusLiveConfigToRtdb(
       json: JSON.stringify(cleaned),
     }
     const path = `${RTDB_LIVE_CONFIG_PATH}/${sanitizeRtdbKey(configId)}`
-    const [sdkRes, restRes] = await Promise.allSettled([
-      rtdbSet(rtdbRef(rtdb, path), envelope),
-      fetch(`${RTDB_DATABASE_URL}/${path}.json`, {
+    try {
+      await rtdbSet(rtdbRef(rtdb, path), envelope)
+      return true
+    } catch {
+      const restRes = await fetch(`${RTDB_DATABASE_URL}/${path}.json`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(envelope),
-      }),
-    ])
-    const sdkOk = sdkRes.status === 'fulfilled'
-    const restOk = restRes.status === 'fulfilled' && Boolean(restRes.value?.ok)
-    return sdkOk || restOk
+      })
+      return Boolean(restRes?.ok)
+    }
   } catch {
     return false
   }
@@ -6248,14 +6248,15 @@ async function writePeriodAttendanceToRtdb(
       updatedAtMs,
       json: JSON.stringify(stripUndefinedForFirestore(sub)),
     }
-    await Promise.allSettled([
-      rtdbSet(rtdbRef(rtdb, path), envelope),
-      fetch(`${RTDB_DATABASE_URL}/${path}.json`, {
+    try {
+      await rtdbSet(rtdbRef(rtdb, path), envelope)
+    } catch {
+      await fetch(`${RTDB_DATABASE_URL}/${path}.json`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(envelope),
-      }),
-    ])
+      })
+    }
   } catch {
     // Ignore offline RTDB errors
   }
@@ -6634,7 +6635,7 @@ function applyRtdbPeriodAttendanceSnapshot(
 export async function fetchLiveCampusConfigFromRtdbRest(force = false): Promise<boolean> {
   if (typeof window === 'undefined' || isTestCloudSyncDisabled()) return false
   const now = Date.now()
-  if (!force && liveCampusRtdbHydrated && now - lastLiveCampusConfigRestMs < 8_000) return true
+  if (!force && liveCampusRtdbHydrated && now - lastLiveCampusConfigRestMs < 60_000) return true
   if (liveCampusConfigRestInFlight) return liveCampusConfigRestInFlight
   lastLiveCampusConfigRestMs = now
   liveCampusConfigRestInFlight = (async () => {
@@ -6665,7 +6666,7 @@ export async function fetchLiveCampusConfigFromRtdbRest(force = false): Promise<
 export async function fetchPeriodAttendanceFromRtdbRest(force = false): Promise<boolean> {
   if (typeof window === 'undefined' || isTestCloudSyncDisabled()) return false
   const now = Date.now()
-  if (!force && periodAttendanceRtdbHydrated && now - lastPeriodAttendanceRestMs < 8_000) return true
+  if (!force && periodAttendanceRtdbHydrated && now - lastPeriodAttendanceRestMs < 60_000) return true
   if (periodAttendanceRestInFlight) return periodAttendanceRestInFlight
   lastPeriodAttendanceRestMs = now
   periodAttendanceRestInFlight = (async () => {
@@ -6702,12 +6703,6 @@ export async function fetchPeriodAttendanceFromRtdbRest(force = false): Promise<
 export function ensureLiveCampusRtdbSync(): void {
   if (typeof window === 'undefined' || isTestCloudSyncDisabled()) return
 
-  if (!liveCampusRtdbHydrated) {
-    void fetchLiveCampusConfigFromRtdbRest()
-  }
-  if (!periodAttendanceRtdbHydrated) {
-    void fetchPeriodAttendanceFromRtdbRest()
-  }
   void flushPendingLiveConfigWritesToFirebase()
 
   if (!liveCampusRtdbVisibilityHooked) {
@@ -6715,14 +6710,22 @@ export function ensureLiveCampusRtdbSync(): void {
     const rehydrateOnResume = () => {
       if (document.visibilityState === 'visible') {
         void flushPendingLiveConfigWritesToFirebase()
-        void fetchLiveCampusConfigFromRtdbRest()
-        void fetchPeriodAttendanceFromRtdbRest()
+        if (!liveCampusRtdbSubscribed || !liveCampusRtdbHydrated) {
+          void fetchLiveCampusConfigFromRtdbRest()
+        }
+        if (!periodAttendanceRtdbSubscribed || !periodAttendanceRtdbHydrated) {
+          void fetchPeriodAttendanceFromRtdbRest()
+        }
       }
     }
     window.addEventListener('online', () => {
       void flushPendingLiveConfigWritesToFirebase()
-      void fetchLiveCampusConfigFromRtdbRest(true)
-      void fetchPeriodAttendanceFromRtdbRest(true)
+      if (!liveCampusRtdbSubscribed || !liveCampusRtdbHydrated) {
+        void fetchLiveCampusConfigFromRtdbRest(true)
+      }
+      if (!periodAttendanceRtdbSubscribed || !periodAttendanceRtdbHydrated) {
+        void fetchPeriodAttendanceFromRtdbRest(true)
+      }
     })
     document.addEventListener('visibilitychange', rehydrateOnResume)
   }
@@ -6744,6 +6747,13 @@ export function ensureLiveCampusRtdbSync(): void {
           void fetchLiveCampusConfigFromRtdbRest(true)
         },
       )
+      if (!liveCampusRtdbHydrated) {
+        window.setTimeout(() => {
+          if (!liveCampusRtdbHydrated) {
+            void fetchLiveCampusConfigFromRtdbRest()
+          }
+        }, 3500)
+      }
     } catch {
       liveCampusRtdbSubscribed = false
       void fetchLiveCampusConfigFromRtdbRest(true)
@@ -6773,6 +6783,13 @@ export function ensureLiveCampusRtdbSync(): void {
           void fetchPeriodAttendanceFromRtdbRest(true)
         },
       )
+      if (!periodAttendanceRtdbHydrated) {
+        window.setTimeout(() => {
+          if (!periodAttendanceRtdbHydrated) {
+            void fetchPeriodAttendanceFromRtdbRest()
+          }
+        }, 3500)
+      }
     } catch {
       periodAttendanceRtdbSubscribed = false
       void fetchPeriodAttendanceFromRtdbRest(true)
@@ -7346,7 +7363,7 @@ function applyStudentLeavesSnapshotToLocal(
 export async function fetchStudentLeavesFromRtdbRest(force = false): Promise<boolean> {
   if (typeof window === 'undefined') return false
   const now = Date.now()
-  if (!force && studentLeavesHydratedFromCloud && now - lastStudentLeavesRestFetchMs < 8_000) {
+  if (!force && studentLeavesHydratedFromCloud && now - lastStudentLeavesRestFetchMs < 60_000) {
     if (latestRemoteStudentLeavesRaw) {
       applyStudentLeavesSnapshotToLocal(latestRemoteStudentLeavesRaw)
     }
@@ -7424,14 +7441,13 @@ export function saveStudentLeaveRecordsLocalAndSync(
       entries: cleanEntries,
     }
     const rtdbKey = sanitizeRtdbKey(safeId)
-    void Promise.allSettled([
-      rtdbSet(rtdbRef(rtdb, `${RTDB_STUDENT_LEAVES_PATH}/${rtdbKey}`), payload),
+    void rtdbSet(rtdbRef(rtdb, `${RTDB_STUDENT_LEAVES_PATH}/${rtdbKey}`), payload).catch(() =>
       fetch(`${RTDB_DATABASE_URL}/${RTDB_STUDENT_LEAVES_PATH}/${encodeURIComponent(rtdbKey)}.json`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
-      }),
-    ])
+      }).catch(() => {}),
+    )
   } catch {
     // Ignore RTDB write errors when offline
   }
@@ -7446,20 +7462,19 @@ export function ensureStudentLeavesRtdbSync(): void {
     applyStudentLeavesSnapshotToLocal(latestRemoteStudentLeavesRaw)
   }
 
-  // Always ensure an immediate HTTPS REST hydration runs if WebSocket hasn't delivered cloud records yet
-  if (!studentLeavesHydratedFromCloud) {
-    void fetchStudentLeavesFromRtdbRest()
-  }
-
   if (!studentLeavesVisibilityHooked) {
     studentLeavesVisibilityHooked = true
     const rehydrateOnResume = () => {
       if (document.visibilityState === 'visible') {
-        void fetchStudentLeavesFromRtdbRest()
+        if (!studentLeavesRtdbSyncStarted || !studentLeavesHydratedFromCloud) {
+          void fetchStudentLeavesFromRtdbRest()
+        }
       }
     }
     window.addEventListener('online', () => {
-      void fetchStudentLeavesFromRtdbRest(true)
+      if (!studentLeavesRtdbSyncStarted || !studentLeavesHydratedFromCloud) {
+        void fetchStudentLeavesFromRtdbRest(true)
+      }
     })
     document.addEventListener('visibilitychange', rehydrateOnResume)
   }
@@ -7481,6 +7496,13 @@ export function ensureStudentLeavesRtdbSync(): void {
         void fetchStudentLeavesFromRtdbRest(true)
       },
     )
+    if (!studentLeavesHydratedFromCloud) {
+      window.setTimeout(() => {
+        if (!studentLeavesHydratedFromCloud) {
+          void fetchStudentLeavesFromRtdbRest()
+        }
+      }, 3500)
+    }
   } catch {
     studentLeavesRtdbSyncStarted = false
     void fetchStudentLeavesFromRtdbRest(true)
@@ -7644,8 +7666,9 @@ export interface ActiveUsthadLeaveInfo {
 }
 
 export const USTHAD_LEAVE_RECORDS_UPDATED_EVENT = 'ics-usthad-leave-records-updated'
-const RTDB_USTHAD_LEAVES_PATH = 'campusUsthadLeaves'
+const RTDB_USTHAD_LEAVES_PATH = 'campusChatMeta/__usthadLeaves'
 let usthadLeavesRtdbSyncStarted = false
+let usthadLeavesBackfillCompleted = false
 
 function getUsthadLeaveStorageKey(usthadId: string): string {
   const canonical = getCanonicalUsthadId(usthadId)
@@ -7689,13 +7712,57 @@ let latestRemoteUsthadLeavesRaw: Record<
 > | null = null
 let usthadLeavesVisibilityHooked = false
 
+function backfillLocalOnlyUsthadLeavesToCloud(
+  raw: Record<string, { usthadId?: string; updatedAtMs?: number; entries?: unknown }> | null,
+): void {
+  if (typeof window === 'undefined' || usthadLeavesBackfillCompleted || isTestCloudSyncDisabled()) {
+    return
+  }
+  usthadLeavesBackfillCompleted = true
+  const remoteCanonicalKeys = new Set<string>()
+  if (raw && typeof raw === 'object') {
+    for (const [key, payload] of Object.entries(raw)) {
+      if (!payload || typeof payload !== 'object') continue
+      const canonical = getCanonicalUsthadId(payload.usthadId || key)
+      if (canonical) remoteCanonicalKeys.add(canonical)
+    }
+  }
+  const checked = new Set<string>()
+  const candidateIds: string[] = OFFICIAL_CLASS_USTHADS.map((u) => getCanonicalUsthadId(u.id))
+  try {
+    const prefix = 'ics_usthad_leave_records_v1_'
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const k = window.localStorage.key(i)
+      if (k && k.startsWith(prefix)) {
+        const rawId = k.slice(prefix.length)
+        if (rawId) candidateIds.push(getCanonicalUsthadId(rawId))
+      }
+    }
+  } catch {
+    // Ignore localStorage enumeration errors
+  }
+  for (const cid of candidateIds) {
+    if (!cid || checked.has(cid)) continue
+    checked.add(cid)
+    if (remoteCanonicalKeys.has(cid)) continue
+    const localEntries = loadUsthadLeaveRecordsLocal(cid)
+    if (localEntries.length > 0) {
+      saveUsthadLeaveRecordsLocalAndSync(cid, localEntries)
+    }
+  }
+}
+
 function applyUsthadLeavesSnapshotToLocal(
   raw: Record<string, { usthadId?: string; updatedAtMs?: number; entries?: unknown }> | null,
 ): boolean {
-  if (typeof window === 'undefined' || !raw || typeof raw !== 'object') return false
+  if (typeof window === 'undefined') return false
   ensureCleanLaunchStorage()
-  latestRemoteUsthadLeavesRaw = raw
   usthadLeavesHydratedFromCloud = true
+  if (!raw || typeof raw !== 'object') {
+    backfillLocalOnlyUsthadLeavesToCloud(null)
+    return false
+  }
+  latestRemoteUsthadLeavesRaw = raw
   let anyChanged = false
   for (const [key, payload] of Object.entries(raw)) {
     if (!payload || typeof payload !== 'object') continue
@@ -7714,6 +7781,7 @@ function applyUsthadLeavesSnapshotToLocal(
       // Ignore storage errors
     }
   }
+  backfillLocalOnlyUsthadLeavesToCloud(raw)
   if (anyChanged) {
     window.dispatchEvent(new CustomEvent(USTHAD_LEAVE_RECORDS_UPDATED_EVENT))
   }
@@ -7723,7 +7791,7 @@ function applyUsthadLeavesSnapshotToLocal(
 export async function fetchUsthadLeavesFromRtdbRest(force = false): Promise<boolean> {
   if (typeof window === 'undefined') return false
   const now = Date.now()
-  if (!force && usthadLeavesHydratedFromCloud && now - lastUsthadLeavesRestFetchMs < 8_000) {
+  if (!force && usthadLeavesHydratedFromCloud && now - lastUsthadLeavesRestFetchMs < 60_000) {
     if (latestRemoteUsthadLeavesRaw) {
       applyUsthadLeavesSnapshotToLocal(latestRemoteUsthadLeavesRaw)
     }
@@ -7742,11 +7810,8 @@ export async function fetchUsthadLeavesFromRtdbRest(force = false): Promise<bool
         string,
         { usthadId?: string; updatedAtMs?: number; entries?: unknown }
       > | null
-      if (data && typeof data === 'object') {
-        applyUsthadLeavesSnapshotToLocal(data)
-        return true
-      }
-      return false
+      applyUsthadLeavesSnapshotToLocal(data && typeof data === 'object' ? data : null)
+      return true
     } catch {
       return false
     } finally {
@@ -7785,14 +7850,13 @@ export function saveUsthadLeaveRecordsLocalAndSync(
       entries: cleanEntries,
     }
     const rtdbKey = sanitizeRtdbKey(safeKey)
-    void Promise.allSettled([
-      rtdbSet(rtdbRef(rtdb, `${RTDB_USTHAD_LEAVES_PATH}/${rtdbKey}`), payload),
+    void rtdbSet(rtdbRef(rtdb, `${RTDB_USTHAD_LEAVES_PATH}/${rtdbKey}`), payload).catch(() =>
       fetch(`${RTDB_DATABASE_URL}/${RTDB_USTHAD_LEAVES_PATH}/${encodeURIComponent(rtdbKey)}.json`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
-      }),
-    ])
+      }).catch(() => {}),
+    )
   } catch {
     // Ignore RTDB write errors when offline
   }
@@ -7806,19 +7870,19 @@ export function ensureUsthadLeavesRtdbSync(): void {
     applyUsthadLeavesSnapshotToLocal(latestRemoteUsthadLeavesRaw)
   }
 
-  if (!usthadLeavesHydratedFromCloud) {
-    void fetchUsthadLeavesFromRtdbRest()
-  }
-
   if (!usthadLeavesVisibilityHooked) {
     usthadLeavesVisibilityHooked = true
     const rehydrateOnResume = () => {
       if (document.visibilityState === 'visible') {
-        void fetchUsthadLeavesFromRtdbRest()
+        if (!usthadLeavesRtdbSyncStarted || !usthadLeavesHydratedFromCloud) {
+          void fetchUsthadLeavesFromRtdbRest()
+        }
       }
     }
     window.addEventListener('online', () => {
-      void fetchUsthadLeavesFromRtdbRest(true)
+      if (!usthadLeavesRtdbSyncStarted || !usthadLeavesHydratedFromCloud) {
+        void fetchUsthadLeavesFromRtdbRest(true)
+      }
     })
     document.addEventListener('visibilitychange', rehydrateOnResume)
   }
@@ -7840,6 +7904,13 @@ export function ensureUsthadLeavesRtdbSync(): void {
         void fetchUsthadLeavesFromRtdbRest(true)
       },
     )
+    if (!usthadLeavesHydratedFromCloud) {
+      window.setTimeout(() => {
+        if (!usthadLeavesHydratedFromCloud) {
+          void fetchUsthadLeavesFromRtdbRest()
+        }
+      }, 3500)
+    }
   } catch {
     usthadLeavesRtdbSyncStarted = false
     void fetchUsthadLeavesFromRtdbRest(true)
