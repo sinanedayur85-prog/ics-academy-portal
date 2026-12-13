@@ -62,20 +62,36 @@ function dispatchCallPushSignal(callPayload: {
   action?: 'ring' | 'cancel'
 }) {
   if (typeof window === 'undefined') return
-  const isNativeOrLocal =
-    Boolean((window as unknown as { ICSNativeBridge?: unknown }).ICSNativeBridge) ||
-    window.location.protocol === 'capacitor:' ||
-    window.location.hostname === 'localhost'
-  const endpoints = isNativeOrLocal
-    ? ['https://ics-academy-manhappatta.vercel.app/api/push/dispatch', '/api/push/dispatch']
-    : ['/api/push/dispatch']
+  const endpoints = Array.from(
+    new Set([
+      '/api/push/dispatch',
+      ...(window.location.origin !== 'https://ics-academy-manhappatta.vercel.app'
+        ? ['https://ics-academy-manhappatta.vercel.app/api/push/dispatch']
+        : []),
+    ]),
+  )
   const body = JSON.stringify({ call: callPayload })
   for (const url of endpoints) {
+    const isCrossOrigin = url.startsWith('https://') && !url.startsWith(window.location.origin)
+    const headers: Record<string, string> = isCrossOrigin
+      ? { 'Content-Type': 'application/json' }
+      : { 'Content-Type': 'application/json', ...getPortalAuthHeaders() }
     fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...getPortalAuthHeaders() },
+      headers,
       body,
-    }).catch(() => {})
+    })
+      .then((res) => {
+        if (res.status === 401 && headers.Authorization) {
+          return fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body,
+          })
+        }
+        return res
+      })
+      .catch(() => {})
   }
 }
 

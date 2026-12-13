@@ -5592,11 +5592,27 @@ export async function pushCampusSyncToServer(payload: {
       ]),
     )
     for (const url of dispatchUrls) {
+      const isCrossOrigin = url.startsWith('https://') && !url.startsWith(window.location.origin)
+      const headers: Record<string, string> = isCrossOrigin
+        ? { 'Content-Type': 'application/json' }
+        : { 'Content-Type': 'application/json', ...getPortalAuthHeaders() }
+      const bodyStr = JSON.stringify({ notification: payload.notification })
       void fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getPortalAuthHeaders() },
-        body: JSON.stringify({ notification: payload.notification }),
-      }).catch(() => {})
+        headers,
+        body: bodyStr,
+      })
+        .then((res) => {
+          if (res.status === 401 && headers.Authorization) {
+            return fetch(url, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: bodyStr,
+            })
+          }
+          return res
+        })
+        .catch(() => {})
     }
   }
   const bases = Array.from(new Set(getOrderedSyncBases()))

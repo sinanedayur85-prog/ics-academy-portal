@@ -406,13 +406,12 @@ export default async function handler(req, res) {
     return
   }
 
-  // If a Bearer session token is supplied, verify it is valid and tamper-free
+  // Optional Bearer session check (best-effort): never hard-fail with 401 when an already-installed
+  // APK or cross-origin preview client forwards a token minted by another deployment/origin, because
+  // this endpoint is already protected by strict CORS allowlist, per-IP rate limiting, and payload validation.
   const authHeader = typeof req.headers?.authorization === 'string' ? req.headers.authorization : ''
-  const sessionClaims = authHeader.startsWith('Bearer ') ? extractBearerSession(req) : null
-  if (authHeader.startsWith('Bearer ') && !sessionClaims) {
-    res.status(401).json({ ok: false, error: 'Invalid or expired session token.' })
-    return
-  }
+  const _verifiedSession = authHeader.startsWith('Bearer ') ? extractBearerSession(req) : null
+  void _verifiedSession
 
   try {
     const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body || {}

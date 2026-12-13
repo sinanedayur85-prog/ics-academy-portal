@@ -109,6 +109,28 @@ let ephemeralSessionSecret = null
 function getSessionSigningSecret() {
   const envSecret = (process.env.PORTAL_SESSION_SECRET || '').trim()
   if (envSecret.length >= 16) return envSecret
+
+  // Deterministically derive a shared HMAC key across independent serverless functions
+  // (e.g., Vercel /api/auth/session and /api/push/dispatch run in separate containers).
+  const seedCandidates = [
+    process.env.FCM_PRIVATE_KEY,
+    process.env.FIREBASE_SERVICE_ACCOUNT_JSON,
+    process.env.FCM_SERVICE_ACCOUNT_JSON,
+    process.env.FIREBASE_SERVICE_ACCOUNT,
+    process.env.GOOGLE_APPLICATION_CREDENTIALS_JSON,
+    process.env.VAPID_PRIVATE_KEY,
+    process.env.VAPID_DERIVATION_SECRET,
+    process.env.GEMINI_API_KEY,
+  ]
+  const seed = seedCandidates.find((v) => typeof v === 'string' && v.trim().length >= 16)
+  if (seed) {
+    return crypto
+      .createHash('sha256')
+      .update('ics-academy-portal-session-hmac-v1:')
+      .update(seed.trim())
+      .digest('hex')
+  }
+
   if (!ephemeralSessionSecret) {
     ephemeralSessionSecret = crypto.randomBytes(32).toString('hex')
   }
