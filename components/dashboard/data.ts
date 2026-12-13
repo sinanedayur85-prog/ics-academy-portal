@@ -7283,6 +7283,10 @@ export type StudentLeaveRecordLite = {
   date?: string
   time?: string
   reason?: string
+  details?: string
+  recordedById?: string
+  recordedByName?: string
+  recordedByRole?: string
   createdAtMs?: number
   createdAt?: number
   [key: string]: unknown
@@ -7486,10 +7490,25 @@ export function ensureStudentLeavesRtdbSync(): void {
 export function loadActiveOnLeaveStudentsForClass(
   className: string,
   targetDateIso?: string,
-): Record<string, { reason: string; sinceDate: string; sinceTime: string; createdAtMs?: number }> {
+): Record<
+  string,
+  {
+    reason: string
+    sinceDate: string
+    sinceTime: string
+    createdAtMs?: number
+    recordedByName?: string
+  }
+> {
   const result: Record<
     string,
-    { reason: string; sinceDate: string; sinceTime: string; createdAtMs?: number }
+    {
+      reason: string
+      sinceDate: string
+      sinceTime: string
+      createdAtMs?: number
+      recordedByName?: string
+    }
   > = {}
   if (typeof window === 'undefined' || !className) return result
   const targetNorm = normalizeClassName(className)
@@ -7525,14 +7544,17 @@ export function loadActiveOnLeaveStudentsForClass(
       continue
     }
 
+    const cleanReason = getCleanLeaveReason(
+      typeof latest.reason === 'string' ? latest.reason : '',
+    )
+    const actorMeta = extractLeaveActorMeta(latest)
+
     result[stu.id] = {
-      reason:
-        typeof latest.reason === 'string' && latest.reason.trim()
-          ? latest.reason.trim()
-          : 'On Leave',
+      reason: cleanReason || 'On Leave',
       sinceDate: rawDate || leaveDateIso,
       sinceTime: String(latest.timeString ?? latest.time ?? ''),
       createdAtMs: Number(latest.createdAtMs ?? latest.createdAt ?? 0) || 0,
+      recordedByName: actorMeta?.displayLabel || undefined,
     }
   }
   const notices = loadCustomNotices()
@@ -7599,6 +7621,9 @@ export interface UsthadLeaveEntry {
   timeString: string
   reason: string
   details: string
+  recordedById?: string
+  recordedByName?: string
+  recordedByRole?: string
   createdAtMs: number
 }
 
@@ -7610,6 +7635,9 @@ export interface ActiveUsthadLeaveInfo {
   details: string
   sinceDate: string
   sinceTime: string
+  recordedById?: string
+  recordedByName?: string
+  recordedByRole?: string
   createdAtMs?: number
   isHolidayAuto?: boolean
   entry: UsthadLeaveEntry
@@ -8284,14 +8312,19 @@ export function loadActiveOnLeaveUsthads(
       }
 
       if (!targetDateIso || !leaveDateIso || targetDateIso >= leaveDateIso) {
+        const actorMeta = extractLeaveActorMeta(latest)
+        const cleanReason = getCleanLeaveReason(latest.reason)
         result[cid] = {
           usthadId: cid,
           usthadName: latest.usthadName || u.name,
           staffId: latest.staffId || u.staffId,
-          reason: latest.reason?.trim() || 'On Leave',
+          reason: cleanReason || 'On Leave',
           details: latest.details?.trim() || '',
           sinceDate: rawDate || leaveDateIso,
           sinceTime: String(latest.timeString ?? ''),
+          recordedById: actorMeta?.id || latest.recordedById,
+          recordedByName: actorMeta?.displayLabel || latest.recordedByName,
+          recordedByRole: latest.recordedByRole,
           createdAtMs: latest.createdAtMs,
           isHolidayAuto: false,
           entry: latest,
@@ -8445,6 +8478,193 @@ export function pairLeaveAndReturnCycles<
   }
 
   return cycles.sort((a, b) => b.latestAtMs - a.latestAtMs)
+}
+
+export interface LeaveActorMeta {
+  id: string
+  name: string
+  displayLabel: string
+}
+
+export interface LeaveActorLikeEntry {
+  recordedById?: string
+  recordedByName?: string
+  recordedByRole?: string
+  reason?: string
+  details?: string
+  usthadId?: string
+  usthadName?: string
+}
+
+/**
+ * Strips legacy "(Approved by ...)" / "(Verified by ...)" / "(Recorded by ...)"
+ * parenthetical suffixes from leave reason strings so reason and attribution render cleanly.
+ */
+export function getCleanLeaveReason(rawReason?: string | null): string {
+  const text = String(rawReason ?? '').trim()
+  if (!text) return ''
+  return text
+    .replace(/\s*\((?:Approved|Verified|Recorded|Granted|Marked)\s+by\s+[^)]+\)\s*/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function canonicalizeLeaveActorId(rawId?: string | null, rawName?: string | null): string {
+  const principalCanonicalId = getCanonicalUsthadId(ACADEMY_PRINCIPAL.usthadId || 'usthad-07')
+  const trimmedId = String(rawId ?? '').trim()
+  if (trimmedId) {
+    if (
+      trimmedId === ACADEMY_PRINCIPAL.id ||
+      trimmedId === 'principal-01' ||
+      trimmedId.toLowerCase() === 'principal'
+    ) {
+      return principalCanonicalId
+    }
+    if (trimmedId.startsWith('usthad-')) {
+      return getCanonicalUsthadId(trimmedId)
+    }
+    return trimmedId
+  }
+
+  const cleanName = String(rawName ?? '').trim()
+  if (!cleanName) return ''
+  const lower = cleanName.toLowerCase()
+  const principalNameLower = ACADEMY_PRINCIPAL.name.toLowerCase()
+  if (
+    lower === 'principal' ||
+    lower.includes('principal') ||
+    lower.includes(principalNameLower) ||
+    lower.includes('yasir ahsani')
+  ) {
+    return principalCanonicalId
+  }
+  const matched = resolveUsthadProfileByTeacherName(
+    cleanName.replace(/^(?:class\s+usthad|swadr|staff\s+secretary|principal)\s+/i, '').trim(),
+  )
+  return matched ? getCanonicalUsthadId(matched.id) : ''
+}
+
+function normalizeLeaveActorComparisonName(rawName?: string | null): string {
+  return String(rawName ?? '')
+    .toLowerCase()
+    .replace(/\b(?:principal|class\s+usthad|swadr|staff\s+secretary|usthad|leave\s+control|portal)\b/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+}
+
+function formatLeaveActorDisplayLabel(name: string, role?: string | null): string {
+  const cleanName = name.trim()
+  if (!cleanName) return ''
+  const cleanRole = String(role ?? '').trim()
+  if (/^principal$/i.test(cleanRole) && !/^principal\b/i.test(cleanName)) {
+    return `Principal ${cleanName}`
+  }
+  return cleanName
+}
+
+/**
+ * Extracts who registered/recorded a student or Usthad leave/return entry,
+ * supporting both structured `recordedBy*` fields and legacy text records.
+ */
+export function extractLeaveActorMeta(
+  entry?: LeaveActorLikeEntry | null,
+): LeaveActorMeta | null {
+  if (!entry) return null
+
+  const structuredName = String(entry.recordedByName ?? '').trim()
+  if (structuredName) {
+    const id = canonicalizeLeaveActorId(entry.recordedById, structuredName)
+    return {
+      id,
+      name: structuredName,
+      displayLabel: formatLeaveActorDisplayLabel(structuredName, entry.recordedByRole),
+    }
+  }
+
+  const reasonStr = String(entry.reason ?? '').trim()
+  const detailsStr = String(entry.details ?? '').trim()
+
+  // Ignore student self-recorded campus returns
+  if (/self-recorded\s+campus\s+return/i.test(detailsStr)) {
+    return null
+  }
+
+  const reasonMatch = reasonStr.match(
+    /\((?:Approved|Verified|Recorded|Granted|Marked)\s+by\s+([^)]+)\)/i,
+  )
+  let extractedName = reasonMatch?.[1]?.trim() || ''
+
+  if (!extractedName && detailsStr) {
+    const detailsMatch = detailsStr.match(
+      /(?:Campus\s+Return\s+confirmed|Registered|Approved|Verified|Recorded|Granted|Confirmed|Marked)\s+by\s+([^•—()\n.]+(?:\.[A-Za-z]+)?)/i,
+    )
+    if (detailsMatch?.[1]) {
+      extractedName = detailsMatch[1]
+        .replace(/\b(?:via|in|from|on)\b.*$/i, '')
+        .replace(/\b(?:Leave\s+Control|Portal|Direct\s+Portal)\b/gi, '')
+        .trim()
+    }
+  }
+
+  // Legacy Usthad self-registered entries (e.g. "Registered from Usthad Dashboard" without another Usthad)
+  if (!extractedName && entry.usthadName && /usthad\s+dashboard|self/i.test(detailsStr)) {
+    extractedName = entry.usthadName.trim()
+  }
+
+  if (!extractedName) return null
+  if (/^principal$/i.test(extractedName)) {
+    const label = formatLeaveActorDisplayLabel(ACADEMY_PRINCIPAL.name, 'Principal')
+    return {
+      id: canonicalizeLeaveActorId(ACADEMY_PRINCIPAL.usthadId, label),
+      name: ACADEMY_PRINCIPAL.name,
+      displayLabel: label,
+    }
+  }
+
+  const canonicalId = canonicalizeLeaveActorId(undefined, extractedName)
+  return {
+    id: canonicalId,
+    name: extractedName,
+    displayLabel: extractedName,
+  }
+}
+
+/**
+ * Returns leave-granting Usthad label and, ONLY if a different Usthad/person marked the return,
+ * the return-marking Usthad label.
+ */
+export function getLeaveCycleActorAttribution(
+  departure?: LeaveActorLikeEntry | null,
+  returnEntry?: LeaveActorLikeEntry | null,
+): {
+  grantedByLabel: string | null
+  differentReturnByLabel: string | null
+} {
+  const depActor = extractLeaveActorMeta(departure)
+  const retActor = extractLeaveActorMeta(returnEntry)
+  const grantedByLabel = depActor?.displayLabel || null
+
+  if (!returnEntry || !retActor) {
+    return { grantedByLabel, differentReturnByLabel: null }
+  }
+
+  if (!depActor) {
+    return { grantedByLabel: null, differentReturnByLabel: retActor.displayLabel }
+  }
+
+  const sameById = Boolean(depActor.id && retActor.id && depActor.id === retActor.id)
+  const depNorm = normalizeLeaveActorComparisonName(depActor.name)
+  const retNorm = normalizeLeaveActorComparisonName(retActor.name)
+  const sameByName = Boolean(depNorm && retNorm && depNorm === retNorm)
+
+  if (sameById || sameByName) {
+    return { grantedByLabel, differentReturnByLabel: null }
+  }
+
+  return {
+    grantedByLabel,
+    differentReturnByLabel: retActor.displayLabel,
+  }
 }
 
 export function getLocalTodayIsoDate(nowInput?: Date): string {

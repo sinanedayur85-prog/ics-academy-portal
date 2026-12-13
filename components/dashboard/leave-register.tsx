@@ -45,7 +45,9 @@ import {
   getActiveAcademyClosure,
   getAvailableYears,
   getCanonicalUsthadId,
+  getCleanLeaveReason,
   getEffectiveStudentAttendance,
+  getLeaveCycleActorAttribution,
   getLeaveReturnCooldownStatus,
   getStudentLeaveExecutiveRecipientIds,
   getStudentLeavePrincipalOnlyRecipientIds,
@@ -128,6 +130,9 @@ export interface SavedLeaveEntry {
   timeString: string
   reason: string
   details: string
+  recordedById?: string
+  recordedByName?: string
+  recordedByRole?: string
   status: 'pending' | 'recorded'
   createdAtMs: number
   syncedToCloud: boolean
@@ -370,11 +375,28 @@ export function LeaveRegister({
   async function recordLeaveEntry(
     entry: Omit<SavedLeaveEntry, 'id' | 'uid' | 'createdAtMs' | 'syncedToCloud'>,
   ) {
+    const grantedByName = permission?.grantedByName?.trim() || ''
+    const grantedById = permission?.grantedById?.trim() || ''
+    const grantedByUsthad = grantedById
+      ? OFFICIAL_CLASS_USTHADS.find(
+          (u) => getCanonicalUsthadId(u.id) === getCanonicalUsthadId(grantedById),
+        )
+      : undefined
+    const grantedByRole =
+      permission?.grantedByRole === 'principal'
+        ? 'Principal'
+        : grantedByName
+          ? 'Usthad'
+          : undefined
+
     const recordId = sanitizeId(`leave_${safeStudentId}_${Date.now()}`)
     const nextItem: SavedLeaveEntry = {
       ...entry,
       id: recordId,
       uid: activeUid,
+      recordedById: grantedById || undefined,
+      recordedByName: grantedByName || undefined,
+      recordedByRole: grantedByRole,
       createdAtMs: Date.now(),
       syncedToCloud: Boolean(firebaseUser),
     }
@@ -385,13 +407,6 @@ export function LeaveRegister({
       return updated
     })
 
-    const grantedByName = permission?.grantedByName?.trim() || ''
-    const grantedById = permission?.grantedById?.trim() || ''
-    const grantedByUsthad = grantedById
-      ? OFFICIAL_CLASS_USTHADS.find(
-          (u) => getCanonicalUsthadId(u.id) === getCanonicalUsthadId(grantedById),
-        )
-      : undefined
     const grantedByIsExec =
       permission?.grantedByRole === 'principal' ||
       hasInstitutionWideLeaveAuthority(grantedByUsthad)
@@ -564,6 +579,8 @@ export function LeaveRegister({
       title: string
       reason: string
       details: string
+      grantedByLabel?: string | null
+      differentReturnByLabel?: string | null
       dateLabel: string
       timeLabel: string
       returnDateLabel?: string
@@ -587,6 +604,9 @@ export function LeaveRegister({
       const dayStr = (parts[0] ?? '').padStart(2, '0')
       const monthShort = parts[1] ?? ''
       const yearStr = parts[2] ?? '2026'
+      const depReason = getCleanLeaveReason(dep?.reason) || 'Leave'
+      const retReason = getCleanLeaveReason(ret?.reason) || 'Returned'
+      const { grantedByLabel, differentReturnByLabel } = getLeaveCycleActorAttribution(dep, ret)
 
       if (dep && ret) {
         items.push({
@@ -594,11 +614,13 @@ export function LeaveRegister({
           category: 'campus-return',
           badgeLabel: 'Leave & Returned',
           badgeTone: 'emerald',
-          title: `Personal Leave — ${dep.reason}`,
+          title: `Personal Leave — ${depReason}`,
           reason: `Departed ${dep.dateString} · ${dep.timeString} → Returned ${ret.dateString} · ${ret.timeString}`,
           details:
             [dep.details, ret.details].filter(Boolean).join(' • ') ||
             'Outpass departure & verified campus return',
+          grantedByLabel,
+          differentReturnByLabel,
           dateLabel: dep.dateString,
           timeLabel: dep.timeString,
           returnDateLabel: ret.dateString,
@@ -614,9 +636,11 @@ export function LeaveRegister({
           category: 'leave-departure',
           badgeLabel: 'On Leave',
           badgeTone: 'red',
-          title: `Personal Leave — ${dep.reason}`,
-          reason: dep.reason,
+          title: `Personal Leave — ${depReason}`,
+          reason: depReason,
           details: dep.details || 'Outpass registered in Leave Register (Not yet returned)',
+          grantedByLabel,
+          differentReturnByLabel: null,
           dateLabel: dep.dateString,
           timeLabel: dep.timeString,
           dayStr,
@@ -631,8 +655,10 @@ export function LeaveRegister({
           badgeLabel: 'Campus Return',
           badgeTone: 'emerald',
           title: 'Returned to Academy Campus',
-          reason: ret.reason,
+          reason: retReason,
           details: ret.details || 'Verified return to campus',
+          grantedByLabel: null,
+          differentReturnByLabel,
           dateLabel: ret.dateString,
           timeLabel: ret.timeString,
           dayStr,
@@ -1248,6 +1274,16 @@ export function LeaveRegister({
                         <span className="font-semibold text-foreground">{item.title}</span>
                       </div>
                       <p className="text-xs font-medium text-[#0077CC] dark:text-[#0095F6]">{item.reason}</p>
+                      {item.grantedByLabel ? (
+                        <p className="text-[11px] font-medium text-foreground/85">
+                          Leave by: <span className="font-semibold text-foreground">{item.grantedByLabel}</span>
+                        </p>
+                      ) : null}
+                      {item.differentReturnByLabel ? (
+                        <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                          Return by: <span className="font-semibold">{item.differentReturnByLabel}</span>
+                        </p>
+                      ) : null}
                       <p className="text-[11px] text-muted-foreground">{item.details}</p>
                     </div>
                     <div className="shrink-0 text-left font-mono text-[11px] tabular-nums text-muted-foreground sm:text-right">

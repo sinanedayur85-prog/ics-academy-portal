@@ -18,8 +18,11 @@ import {
   OFFICIAL_CLASS_USTHADS,
   USTHAD_LEAVE_REASONS,
   USTHAD_LEAVE_RECORDS_UPDATED_EVENT,
+  extractLeaveActorMeta,
   getActiveLeaveSortTimestampMs,
   getCanonicalUsthadId,
+  getCleanLeaveReason,
+  getLeaveCycleActorAttribution,
   getLeaveReturnCooldownStatus,
   getUsthadOfficialHolidayStatus,
   isClassOnOfficialHolidayNowOrDate,
@@ -130,6 +133,8 @@ export interface PrincipalLeaveHubProps {
   onSubmitLeaveForm: (event: FormEvent<HTMLFormElement>) => void
   onDeleteLeaveLog: (entry: SavedLeaveEntry) => void
   onUpdateLeaveCycle?: (studentId: string, patch: LeaveCycleEditPatch) => void | Promise<void>
+  returnToAttendanceNotice?: { studentName: string } | null
+  onCancelReturnToAttendance?: () => void
 }
 
 export function PrincipalLeaveHub({
@@ -157,6 +162,8 @@ export function PrincipalLeaveHub({
   onSubmitLeaveForm,
   onDeleteLeaveLog,
   onUpdateLeaveCycle,
+  returnToAttendanceNotice,
+  onCancelReturnToAttendance,
 }: PrincipalLeaveHubProps) {
   const [leaveSubTab, setLeaveSubTab] = useState<PrincipalLeaveSubTab>('grant')
   const [leaveClassFilter, setLeaveClassFilter] = useState<string>('ALL')
@@ -189,11 +196,9 @@ export function PrincipalLeaveHub({
     )
   }, [configVersion])
 
-  const [selectedUsthadId, setSelectedUsthadId] = useState<string>(
-    () => OFFICIAL_CLASS_USTHADS[0]?.id ?? 'usthad-07',
-  )
+  const [selectedUsthadId, setSelectedUsthadId] = useState<string>('')
   const [usthadActionType, setUsthadActionType] = useState<'application' | 'return'>('application')
-  const [usthadLeaveReason, setUsthadLeaveReason] = useState<string>(leaveReasons[0])
+  const [usthadLeaveReason, setUsthadLeaveReason] = useState<string>(USTHAD_LEAVE_REASONS[0])
   const [usthadLeaveDetails, setUsthadLeaveDetails] = useState<string>('')
   const [usthadLeaveDate, setUsthadLeaveDate] = useState<DateValue>(() => getLiveDateValue())
   const [usthadLeaveTime, setUsthadLeaveTime] = useState<Time12Value>(() => getLiveTime12Value())
@@ -202,10 +207,10 @@ export function PrincipalLeaveHub({
 
   useEffect(() => {
     if (
-      eligibleUsthads.length > 0 &&
+      selectedUsthadId &&
       !eligibleUsthads.some((u) => getCanonicalUsthadId(u.id) === getCanonicalUsthadId(selectedUsthadId))
     ) {
-      setSelectedUsthadId(eligibleUsthads[0].id)
+      setSelectedUsthadId('')
     }
   }, [eligibleUsthads, selectedUsthadId])
 
@@ -243,13 +248,13 @@ export function PrincipalLeaveHub({
     return students.filter((st) => normalizeClassName(st.className) === norm)
   }, [leaveClassFilter, configVersion])
 
-  // Keep selected student synced when class filter narrows the list
+  // Clear selected student if class filter excludes them (never auto-select the first student)
   useEffect(() => {
     if (
-      filteredStudents.length > 0 &&
+      leaveStudentId &&
       !filteredStudents.some((st) => st.id === leaveStudentId)
     ) {
-      onLeaveStudentIdChange(filteredStudents[0].id)
+      onLeaveStudentIdChange('')
     }
   }, [filteredStudents, leaveStudentId, onLeaveStudentIdChange])
 
@@ -310,10 +315,11 @@ export function PrincipalLeaveHub({
     return pairLeaveAndReturnCycles(logs, (e) => getCanonicalUsthadId(e.usthadId))
   }, [configVersion, usthadLeaveVersion])
 
-  const targetUsthad =
-    eligibleUsthads.find(
-      (u) => getCanonicalUsthadId(u.id) === getCanonicalUsthadId(selectedUsthadId),
-    ) ?? eligibleUsthads[0]
+  const targetUsthad = selectedUsthadId
+    ? eligibleUsthads.find(
+        (u) => getCanonicalUsthadId(u.id) === getCanonicalUsthadId(selectedUsthadId),
+      ) ?? null
+    : null
   const targetUsthadCanonicalId = targetUsthad ? getCanonicalUsthadId(targetUsthad.id) : ''
   const targetUsthadActiveLeave = targetUsthadCanonicalId
     ? activeOnLeaveUsthadsMap[targetUsthadCanonicalId] ?? null
@@ -333,11 +339,11 @@ export function PrincipalLeaveHub({
     targetUsthadActiveLeave && !targetUsthadActiveLeave.isHolidayAuto,
   )
   const isUsthadActionDuplicate =
-    usthadActionType === 'return'
-      ? !isTargetUsthadOnManualLeave
-      : isTargetUsthadOnManualLeave &&
-        targetUsthadLatest?.recordType === 'application' &&
-        targetUsthadLatest.dateString === usthadDateStr
+    !targetUsthad
+      ? true
+      : usthadActionType === 'return'
+        ? !isTargetUsthadOnManualLeave
+        : isTargetUsthadOnManualLeave
   const selectedUsthadReturnMs = parseLeaveDateTimeToMs(usthadDateStr, usthadTimeStr) ?? Date.now()
   const targetUsthadReturnCooldown =
     usthadActionType === 'return' && targetUsthadLatest?.recordType === 'application'
@@ -374,7 +380,7 @@ export function PrincipalLeaveHub({
     const existing = loadUsthadLeaveRecordsLocal(canonicalId)
     const resolvedReason =
       usthadActionType === 'return'
-        ? `Returned to Academy (Recorded by Principal ${principal.name})`
+        ? 'Returned to Academy Campus'
         : usthadLeaveReason === LEAVE_OTHER_OPTION
           ? usthadLeaveDetails.trim() || 'Personal Leave'
           : usthadLeaveReason
@@ -392,6 +398,9 @@ export function PrincipalLeaveHub({
         usthadActionType === 'application'
           ? `Registered by Principal ${principal.name}`
           : `Campus Return confirmed by Principal ${principal.name}`,
+      recordedById: getCanonicalUsthadId(principal.usthadId || principal.id),
+      recordedByName: principal.name,
+      recordedByRole: 'Principal',
       createdAtMs: Date.now(),
     }
 
@@ -414,6 +423,7 @@ export function PrincipalLeaveHub({
       href: '#leave',
     })
 
+    setSelectedUsthadId('')
     setUsthadLeaveDetails('')
     resetUsthadDateTimeToLive()
     setUsthadSavedToast(
@@ -484,10 +494,11 @@ export function PrincipalLeaveHub({
     }, 80)
   }
 
-  const targetGrantStudent =
-    filteredStudents.find((s) => s.id === leaveStudentId) ??
-    students.find((s) => s.id === leaveStudentId) ??
-    filteredStudents[0]
+  const targetGrantStudent = leaveStudentId
+    ? filteredStudents.find((s) => s.id === leaveStudentId) ??
+      students.find((s) => s.id === leaveStudentId) ??
+      null
+    : null
   const targetStudentHoliday = targetGrantStudent
     ? isClassOnOfficialHolidayNowOrDate(targetGrantStudent.className, undefined, customNotices)
     : { isHoliday: false, notice: null }
@@ -555,16 +566,29 @@ export function PrincipalLeaveHub({
                           Official Holiday:{' '}
                           <span className="font-medium text-foreground">{holidayTitle}</span>
                         </p>
-                      ) : activeLeaveEntry ? (
-                        <p className="break-words text-xs text-muted-foreground">
-                          Reason:{' '}
-                          <span className="font-medium text-foreground">
-                            {activeLeaveEntry.reason}
-                          </span>
-                          {' · '}Departed {activeLeaveEntry.dateString} at{' '}
-                          {activeLeaveEntry.timeString}
-                        </p>
-                      ) : null}
+                      ) : activeLeaveEntry ? (() => {
+                        const leaveActor = extractLeaveActorMeta(activeLeaveEntry)
+                        return (
+                          <div className="space-y-0.5">
+                            <p className="break-words text-xs text-muted-foreground">
+                              Reason:{' '}
+                              <span className="font-medium text-foreground">
+                                {getCleanLeaveReason(activeLeaveEntry.reason) || activeLeaveEntry.reason}
+                              </span>
+                              {' · '}Departed {activeLeaveEntry.dateString} at{' '}
+                              {activeLeaveEntry.timeString}
+                            </p>
+                            {leaveActor ? (
+                              <p className="break-words text-[11px] font-medium text-muted-foreground">
+                                Leave by:{' '}
+                                <span className="font-semibold text-foreground">
+                                  {leaveActor.displayLabel}
+                                </span>
+                              </p>
+                            ) : null}
+                          </div>
+                        )
+                      })() : null}
                     </div>
                     {isOfficialHoliday ? (
                       <span className="inline-flex shrink-0 items-center justify-center rounded-full bg-amber-500/15 px-3 py-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
@@ -641,37 +665,60 @@ export function PrincipalLeaveHub({
                       {primary.admissionNo}
                       {entryStudent ? ` · Class ${entryStudent.className}` : ''}
                     </p>
-                    <div className="space-y-1 text-xs">
-                      {cycle.departure ? (
-                        <p className="break-words text-muted-foreground">
-                          <span className="font-semibold text-red-700 dark:text-red-400">
-                            Leave:
-                          </span>{' '}
-                          <span className="font-mono tabular-nums text-foreground">
-                            {cycle.departure.dateString} · {cycle.departure.timeString}
-                          </span>
-                          {cycle.departure.reason ? ` — ${cycle.departure.reason}` : ''}
-                        </p>
-                      ) : null}
-                      {cycle.returnEntry ? (
-                        <p className="break-words text-muted-foreground">
-                          <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                            Return:
-                          </span>{' '}
-                          <span className="font-mono tabular-nums text-foreground">
-                            {cycle.returnEntry.dateString} · {cycle.returnEntry.timeString}
-                          </span>
-                          {cycle.returnEntry.details &&
-                          cycle.returnEntry.details !== cycle.returnEntry.reason
-                            ? ` — ${cycle.returnEntry.details}`
-                            : ''}
-                        </p>
-                      ) : (
-                        <p className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
-                          Return: Still On Leave
-                        </p>
-                      )}
-                    </div>
+                    {(() => {
+                      const { grantedByLabel, differentReturnByLabel } =
+                        getLeaveCycleActorAttribution(cycle.departure, cycle.returnEntry)
+                      const depReason = getCleanLeaveReason(cycle.departure?.reason)
+                      return (
+                        <div className="space-y-1 text-xs">
+                          {cycle.departure ? (
+                            <div className="space-y-0.5">
+                              <p className="break-words text-muted-foreground">
+                                <span className="font-semibold text-red-700 dark:text-red-400">
+                                  Leave:
+                                </span>{' '}
+                                <span className="font-mono tabular-nums text-foreground">
+                                  {cycle.departure.dateString} · {cycle.departure.timeString}
+                                </span>
+                                {depReason ? ` — ${depReason}` : ''}
+                              </p>
+                              {grantedByLabel ? (
+                                <p className="break-words text-[11px] text-muted-foreground">
+                                  Leave by:{' '}
+                                  <span className="font-semibold text-foreground">
+                                    {grantedByLabel}
+                                  </span>
+                                </p>
+                              ) : null}
+                            </div>
+                          ) : null}
+                          {cycle.returnEntry ? (
+                            <div className="space-y-0.5">
+                              <p className="break-words text-muted-foreground">
+                                <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                                  Return:
+                                </span>{' '}
+                                <span className="font-mono tabular-nums text-foreground">
+                                  {cycle.returnEntry.dateString} · {cycle.returnEntry.timeString}
+                                </span>
+                              </p>
+                              {differentReturnByLabel ? (
+                                <p className="break-words text-[11px] text-emerald-700 dark:text-emerald-400">
+                                  Return by:{' '}
+                                  <span className="font-semibold">
+                                    {differentReturnByLabel}
+                                  </span>
+                                </p>
+                              ) : null}
+                            </div>
+                          ) : (
+                            <p className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
+                              Return: Still On Leave
+                            </p>
+                          )}
+                        </div>
+                      )
+                    })()}
                   </div>
                   <DeleteActionMenu
                     ariaLabel="Options for leave record"
@@ -824,6 +871,24 @@ export function PrincipalLeaveHub({
             onSubmit={onSubmitLeaveForm}
             className="flex min-w-0 flex-col gap-4 rounded-2xl bg-muted/40 p-4"
           >
+            {returnToAttendanceNotice ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#0095F6]/12 px-3.5 py-2.5 text-xs ring-1 ring-inset ring-[#0095F6]/25">
+                <p className="min-w-0 flex-1 font-medium text-foreground">
+                  Registering leave for{' '}
+                  <strong>{returnToAttendanceNotice.studentName}</strong> from Period Attendance — you will return to Attendance automatically after submitting.
+                </p>
+                {onCancelReturnToAttendance ? (
+                  <button
+                    type="button"
+                    onClick={onCancelReturnToAttendance}
+                    className="inline-flex h-8 shrink-0 items-center rounded-full bg-card px-3 text-[11px] font-semibold text-foreground ring-1 ring-border/70 transition-all hover:bg-muted active:scale-[0.98]"
+                  >
+                    Cancel &amp; Back
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-foreground">
                 Record Student Leave / Return
@@ -835,47 +900,48 @@ export function PrincipalLeaveHub({
               ) : null}
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="flex min-w-0 flex-col gap-1.5">
-                <Label htmlFor="pr-hub-leave-student" className="text-xs">
-                  {leaveClassFilter === 'ALL'
-                    ? 'Student (All Academy Classes)'
-                    : `Student (Class ${leaveClassFilter})`}
-                </Label>
-                <ThemeSelect
-                  id="pr-hub-leave-student"
-                  value={leaveStudentId}
-                  onChange={(e) => onLeaveStudentIdChange(e.target.value)}
-                  className={fieldClassName}
-                >
-                  {filteredStudents.map((st) => (
-                    <option key={st.id} value={st.id}>
-                      {st.name} ({st.admissionNo} · {st.className}
-                      {onLeaveStudentIdSet.has(st.id) ? ' · On Leave' : ''})
-                    </option>
-                  ))}
-                </ThemeSelect>
-              </div>
-
-              <div className="flex min-w-0 flex-col gap-1.5">
-                <Label htmlFor="pr-hub-leave-action" className="text-xs">
-                  Action
-                </Label>
-                <ThemeSelect
-                  id="pr-hub-leave-action"
-                  value={leaveActionType}
-                  onChange={(e) =>
-                    onLeaveActionTypeChange(e.target.value as 'application' | 'return')
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <Label htmlFor="pr-hub-leave-student" className="text-xs">
+                {leaveClassFilter === 'ALL'
+                  ? 'Student (All Academy Classes)'
+                  : `Student (Class ${leaveClassFilter})`}
+              </Label>
+              <ThemeSelect
+                id="pr-hub-leave-student"
+                value={leaveStudentId}
+                onChange={(e) => {
+                  const nextId = e.target.value
+                  onLeaveStudentIdChange(nextId)
+                  if (nextId) {
+                    onLeaveActionTypeChange(
+                      onLeaveStudentIdSet.has(nextId) ? 'return' : 'application',
+                    )
                   }
-                  className={fieldClassName}
-                >
-                  <option value="application">Grant Leave Outpass</option>
-                  <option value="return">Mark Returned to Academy</option>
-                </ThemeSelect>
-              </div>
+                }}
+                className={fieldClassName}
+              >
+                <option value="">— Select a Student —</option>
+                {filteredStudents.map((st) => (
+                  <option key={st.id} value={st.id}>
+                    {st.name} ({st.admissionNo} · {st.className}
+                    {onLeaveStudentIdSet.has(st.id) ? ' · On Leave' : ''})
+                  </option>
+                ))}
+              </ThemeSelect>
             </div>
 
-            {targetStudentHoliday.isHoliday ? (
+            {leaveSavedToast ? (
+              <p className="flex items-center gap-2 rounded-xl bg-emerald-500/12 px-3 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
+                <span className="min-w-0 break-words">{leaveSavedToast}</span>
+              </p>
+            ) : null}
+
+            {!targetGrantStudent ? (
+              <div className="rounded-2xl bg-card/70 px-3.5 py-3 text-xs text-muted-foreground ring-1 ring-inset ring-border/50">
+                Select a student from the dropdown above to open Leave / Return options.
+              </div>
+            ) : targetStudentHoliday.isHoliday ? (
               <div className="rounded-2xl bg-amber-500/12 p-3.5 text-xs text-foreground ring-1 ring-inset ring-amber-500/25">
                 <p className="font-semibold text-amber-800 dark:text-amber-300">
                   Official Holiday Active — Leave Registration Locked
@@ -888,6 +954,23 @@ export function PrincipalLeaveHub({
               </div>
             ) : (
               <>
+                <div className="flex min-w-0 flex-col gap-1.5">
+                  <Label htmlFor="pr-hub-leave-action" className="text-xs">
+                    Action
+                  </Label>
+                  <ThemeSelect
+                    id="pr-hub-leave-action"
+                    value={leaveActionType}
+                    onChange={(e) =>
+                      onLeaveActionTypeChange(e.target.value as 'application' | 'return')
+                    }
+                    className={fieldClassName}
+                  >
+                    <option value="application">Grant Leave Outpass</option>
+                    <option value="return">Mark Returned to Academy</option>
+                  </ThemeSelect>
+                </div>
+
                 <div className="grid gap-3.5 sm:grid-cols-2">
                   <DateSelectGroup
                     idPrefix="pr-hub-leave-date"
@@ -989,13 +1072,6 @@ export function PrincipalLeaveHub({
                   </div>
                 )}
 
-                {leaveSavedToast ? (
-                  <p className="flex items-center gap-2 rounded-xl bg-emerald-500/12 px-3 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                    <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
-                    <span className="min-w-0 break-words">{leaveSavedToast}</span>
-                  </p>
-                ) : null}
-
                 <Button
                   type="submit"
                   disabled={
@@ -1015,7 +1091,9 @@ export function PrincipalLeaveHub({
                         ? 'Already At Academy ✓'
                         : 'Leave Already Recorded ✓'
                       : leaveActionType === 'application'
-                        ? 'Submit Leave Outpass'
+                        ? returnToAttendanceNotice
+                          ? 'Submit Leave & Return to Attendance'
+                          : 'Submit Leave Outpass'
                         : 'Confirm Student Return'}
                 </Button>
               </>
@@ -1068,71 +1146,68 @@ export function PrincipalLeaveHub({
                   Register leave or return for any Usthad (excludes Manager). Syncs live to their dashboard &amp; Firebase — Usthads can also mark themselves returned directly upon arrival.
                 </p>
               </div>
-              {targetUsthadHoliday.isOnHolidayLeave ? (
-                <span className="inline-flex items-center rounded-full bg-red-600 px-2.5 py-0.5 text-[10px] font-bold text-white">
-                  On Leave · Official Holiday
-                </span>
-              ) : isTargetUsthadOnManualLeave ? (
-                <span className="inline-flex items-center rounded-full bg-red-600 px-2.5 py-0.5 text-[10px] font-bold text-white">
-                  Currently On Leave
-                </span>
+              {targetUsthad ? (
+                targetUsthadHoliday.isOnHolidayLeave ? (
+                  <span className="inline-flex items-center rounded-full bg-red-600 px-2.5 py-0.5 text-[10px] font-bold text-white">
+                    On Leave · Official Holiday
+                  </span>
+                ) : isTargetUsthadOnManualLeave ? (
+                  <span className="inline-flex items-center rounded-full bg-red-600 px-2.5 py-0.5 text-[10px] font-bold text-white">
+                    Currently On Leave
+                  </span>
+                ) : null
               ) : null}
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="flex min-w-0 flex-col gap-1.5">
-                <Label htmlFor="pr-hub-usthad-select" className="text-xs">
-                  Usthad (All Faculty · {eligibleUsthads.length})
-                </Label>
-                <ThemeSelect
-                  id="pr-hub-usthad-select"
-                  value={targetUsthadCanonicalId}
-                  onChange={(e) => {
-                    const nextId = e.target.value
-                    setSelectedUsthadId(nextId)
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <Label htmlFor="pr-hub-usthad-select" className="text-xs">
+                Usthad (All Faculty · {eligibleUsthads.length})
+              </Label>
+              <ThemeSelect
+                id="pr-hub-usthad-select"
+                value={targetUsthadCanonicalId}
+                onChange={(e) => {
+                  const nextId = e.target.value
+                  setSelectedUsthadId(nextId)
+                  if (nextId) {
                     const nextActive = activeOnLeaveUsthadsMap[getCanonicalUsthadId(nextId)]
                     setUsthadActionType(
                       nextActive && !nextActive.isHolidayAuto ? 'return' : 'application',
                     )
-                  }}
-                  className={fieldClassName}
-                >
-                  {eligibleUsthads.map((u) => {
-                    const cid = getCanonicalUsthadId(u.id)
-                    const isOut = Boolean(activeOnLeaveUsthadsMap[cid])
-                    const clsLabel =
-                      u.teachingBatches && u.teachingBatches.length > 0
-                        ? u.teachingBatches.join(', ')
-                        : u.className || 'Faculty'
-                    return (
-                      <option key={cid} value={cid}>
-                        {u.name} ({u.staffId} · {clsLabel}
-                        {isOut ? ' · On Leave' : ''})
-                      </option>
-                    )
-                  })}
-                </ThemeSelect>
-              </div>
-
-              <div className="flex min-w-0 flex-col gap-1.5">
-                <Label htmlFor="pr-hub-usthad-action" className="text-xs">
-                  Action
-                </Label>
-                <ThemeSelect
-                  id="pr-hub-usthad-action"
-                  value={usthadActionType}
-                  onChange={(e) =>
-                    setUsthadActionType(e.target.value as 'application' | 'return')
                   }
-                  className={fieldClassName}
-                >
-                  <option value="application">Register Usthad Leave Outpass</option>
-                  <option value="return">Mark Usthad Returned to Academy</option>
-                </ThemeSelect>
-              </div>
+                }}
+                className={fieldClassName}
+              >
+                <option value="">— Select an Usthad —</option>
+                {eligibleUsthads.map((u) => {
+                  const cid = getCanonicalUsthadId(u.id)
+                  const isOut = Boolean(activeOnLeaveUsthadsMap[cid])
+                  const clsLabel =
+                    u.teachingBatches && u.teachingBatches.length > 0
+                      ? u.teachingBatches.join(', ')
+                      : u.className || 'Faculty'
+                  return (
+                    <option key={cid} value={cid}>
+                      {u.name} ({u.staffId} · {clsLabel}
+                      {isOut ? ' · On Leave' : ''})
+                    </option>
+                  )
+                })}
+              </ThemeSelect>
             </div>
 
-            {targetUsthadHoliday.isOnHolidayLeave && !isTargetUsthadOnManualLeave ? (
+            {usthadSavedToast ? (
+              <p className="flex items-center gap-2 rounded-xl bg-emerald-500/12 px-3 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
+                <span className="min-w-0 break-words">{usthadSavedToast}</span>
+              </p>
+            ) : null}
+
+            {!targetUsthad ? (
+              <div className="rounded-2xl bg-card/70 px-3.5 py-3 text-xs text-muted-foreground ring-1 ring-inset ring-border/50">
+                Select an Usthad from the dropdown above to open Leave / Return options.
+              </div>
+            ) : targetUsthadHoliday.isOnHolidayLeave && !isTargetUsthadOnManualLeave ? (
               <div className="rounded-2xl bg-amber-500/12 p-3.5 text-xs text-foreground ring-1 ring-inset ring-amber-500/25">
                 <p className="font-semibold text-amber-800 dark:text-amber-300">
                   Official Holiday Active — All Assigned Classes Closed
@@ -1144,6 +1219,23 @@ export function PrincipalLeaveHub({
               </div>
             ) : (
               <>
+                <div className="flex min-w-0 flex-col gap-1.5">
+                  <Label htmlFor="pr-hub-usthad-action" className="text-xs">
+                    Action
+                  </Label>
+                  <ThemeSelect
+                    id="pr-hub-usthad-action"
+                    value={usthadActionType}
+                    onChange={(e) =>
+                      setUsthadActionType(e.target.value as 'application' | 'return')
+                    }
+                    className={fieldClassName}
+                  >
+                    <option value="application">Register Usthad Leave Outpass</option>
+                    <option value="return">Mark Usthad Returned to Academy</option>
+                  </ThemeSelect>
+                </div>
+
                 <div className="grid gap-3.5 sm:grid-cols-2">
                   <DateSelectGroup
                     idPrefix="pr-hub-usthad-date"
@@ -1194,7 +1286,7 @@ export function PrincipalLeaveHub({
                       aria-label="Reason for Usthad Leave"
                       className="grid grid-cols-1 gap-2 sm:grid-cols-2"
                     >
-                      {[...leaveReasons, LEAVE_OTHER_OPTION].map((option) => {
+                      {[...USTHAD_LEAVE_REASONS, LEAVE_OTHER_OPTION].map((option) => {
                         const isSelected = usthadLeaveReason === option
                         return (
                           <button
@@ -1250,13 +1342,6 @@ export function PrincipalLeaveHub({
                     )}
                   </div>
                 )}
-
-                {usthadSavedToast ? (
-                  <p className="flex items-center gap-2 rounded-xl bg-emerald-500/12 px-3 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                    <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
-                    <span className="min-w-0 break-words">{usthadSavedToast}</span>
-                  </p>
-                ) : null}
 
                 <Button
                   type="submit"
@@ -1316,9 +1401,20 @@ export function PrincipalLeaveHub({
                           {info.staffId}
                         </p>
                         <p className="break-words text-xs text-muted-foreground">
-                          Reason: <span className="font-medium text-foreground">{info.reason}</span>
+                          Reason:{' '}
+                          <span className="font-medium text-foreground">
+                            {getCleanLeaveReason(info.reason) || info.reason}
+                          </span>
                           {' · '}Since {info.sinceDate} at {info.sinceTime}
                         </p>
+                        {!info.isHolidayAuto && (info.recordedByName || extractLeaveActorMeta(info.entry)?.displayLabel) ? (
+                          <p className="break-words text-[11px] font-medium text-muted-foreground">
+                            Leave by:{' '}
+                            <span className="font-semibold text-foreground">
+                              {info.recordedByName || extractLeaveActorMeta(info.entry)?.displayLabel}
+                            </span>
+                          </p>
+                        ) : null}
                       </div>
                       {info.isHolidayAuto ? (
                         <span className="inline-flex shrink-0 items-center justify-center rounded-full bg-amber-500/15 px-3 py-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
@@ -1383,33 +1479,60 @@ export function PrincipalLeaveHub({
                             {cycle.isReturned ? 'Returned' : 'On Leave'}
                           </span>
                         </div>
-                        <div className="mt-1.5 space-y-1">
-                          {cycle.departure ? (
-                            <p className="break-words text-muted-foreground">
-                              <span className="font-semibold text-red-700 dark:text-red-400">
-                                Leave:
-                              </span>{' '}
-                              <span className="font-mono tabular-nums text-foreground">
-                                {cycle.departure.dateString} · {cycle.departure.timeString}
-                              </span>
-                              {cycle.departure.reason ? ` — ${cycle.departure.reason}` : ''}
-                            </p>
-                          ) : null}
-                          {cycle.returnEntry ? (
-                            <p className="break-words text-muted-foreground">
-                              <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                                Return:
-                              </span>{' '}
-                              <span className="font-mono tabular-nums text-foreground">
-                                {cycle.returnEntry.dateString} · {cycle.returnEntry.timeString}
-                              </span>
-                            </p>
-                          ) : (
-                            <p className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
-                              Return: Still On Leave
-                            </p>
-                          )}
-                        </div>
+                        {(() => {
+                          const { grantedByLabel, differentReturnByLabel } =
+                            getLeaveCycleActorAttribution(cycle.departure, cycle.returnEntry)
+                          const depReason = getCleanLeaveReason(cycle.departure?.reason)
+                          return (
+                            <div className="mt-1.5 space-y-1">
+                              {cycle.departure ? (
+                                <div className="space-y-0.5">
+                                  <p className="break-words text-muted-foreground">
+                                    <span className="font-semibold text-red-700 dark:text-red-400">
+                                      Leave:
+                                    </span>{' '}
+                                    <span className="font-mono tabular-nums text-foreground">
+                                      {cycle.departure.dateString} · {cycle.departure.timeString}
+                                    </span>
+                                    {depReason ? ` — ${depReason}` : ''}
+                                  </p>
+                                  {grantedByLabel ? (
+                                    <p className="break-words text-[11px] text-muted-foreground">
+                                      Leave by:{' '}
+                                      <span className="font-semibold text-foreground">
+                                        {grantedByLabel}
+                                      </span>
+                                    </p>
+                                  ) : null}
+                                </div>
+                              ) : null}
+                              {cycle.returnEntry ? (
+                                <div className="space-y-0.5">
+                                  <p className="break-words text-muted-foreground">
+                                    <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                                      Return:
+                                    </span>{' '}
+                                    <span className="font-mono tabular-nums text-foreground">
+                                      {cycle.returnEntry.dateString} · {cycle.returnEntry.timeString}
+                                    </span>
+                                  </p>
+                                  {differentReturnByLabel ? (
+                                    <p className="break-words text-[11px] text-emerald-700 dark:text-emerald-400">
+                                      Return by:{' '}
+                                      <span className="font-semibold">
+                                        {differentReturnByLabel}
+                                      </span>
+                                    </p>
+                                  ) : null}
+                                </div>
+                              ) : (
+                                <p className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
+                                  Return: Still On Leave
+                                </p>
+                              )}
+                            </div>
+                          )
+                        })()}
                       </div>
                       <DeleteActionMenu
                         ariaLabel={`Options for ${primary.usthadName} leave record`}

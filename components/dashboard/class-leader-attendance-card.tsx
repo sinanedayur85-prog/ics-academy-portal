@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Ban,
@@ -114,7 +114,9 @@ type ClassLeaderAttendanceCardProps = {
   inlineFocusedMode?: boolean
   initialAction?: 'mark' | 'not_held' | null
   actionNonce?: number
+  initialExpandedPeriodIndex?: number | null
   onAttendanceSubmitted?: (summaryMessage: string) => void
+  onRequestStudentLeaveRegistration?: (student: Student, periodIndex: number) => void
 }
 
 export function ClassLeaderAttendanceCard({
@@ -132,7 +134,9 @@ export function ClassLeaderAttendanceCard({
   inlineFocusedMode = false,
   initialAction = null,
   actionNonce = 0,
+  initialExpandedPeriodIndex = null,
   onAttendanceSubmitted,
+  onRequestStudentLeaveRegistration,
 }: ClassLeaderAttendanceCardProps) {
   const [internalDate, setInternalDate] = useState<string>(getTodayDateString)
   const [attendanceTimeTick, setAttendanceTimeTick] = useState<number>(0)
@@ -165,7 +169,10 @@ export function ClassLeaderAttendanceCard({
     () => CLASS_USTHADS[0]?.id ?? 'usthad-14',
   )
   const [onLeaveStudentsMap, setOnLeaveStudentsMap] = useState<
-    Record<string, { reason: string; sinceDate: string; sinceTime: string }>
+    Record<
+      string,
+      { reason: string; sinceDate: string; sinceTime: string; recordedByName?: string }
+    >
   >({})
   const onLeaveStudentIds = useMemo(
     () => new Set<string>(Object.keys(onLeaveStudentsMap)),
@@ -180,18 +187,27 @@ export function ClassLeaderAttendanceCard({
   const [otherReasonDraftByStudent, setOtherReasonDraftByStudent] = useState<
     Record<string, string>
   >({})
-  const [expandedPeriodIndex, setExpandedPeriodIndex] = useState<number | null>(null)
+  const [expandedPeriodIndex, setExpandedPeriodIndex] = useState<number | null>(
+    () => initialExpandedPeriodIndex,
+  )
   const [notHeldReasonOpen, setNotHeldReasonOpen] = useState<boolean>(false)
   const [reportStudent, setReportStudent] = useState<Student | null>(null)
   const [configVersion, setConfigVersion] = useState(0)
+  const lastDraftInitKeyRef = useRef<string>('')
+  const lastDraftSavedSigRef = useRef<string>('')
 
-  // Collapse open accordion period cleanly when switching class or date
+  // Collapse open accordion period cleanly when switching class or date (unless restoring an exact period)
   useEffect(() => {
-    setExpandedPeriodIndex(null)
+    if (initialExpandedPeriodIndex && initialExpandedPeriodIndex > 0) {
+      setExpandedPeriodIndex(initialExpandedPeriodIndex)
+      setSelectedPeriodIndex(initialExpandedPeriodIndex)
+    } else {
+      setExpandedPeriodIndex(null)
+    }
     setNotHeldReasonOpen(false)
     setOpenReasonStudentId(null)
     setOtherReasonStudentId(null)
-  }, [leader.className, selectedDate])
+  }, [leader.className, selectedDate, initialExpandedPeriodIndex])
 
   const effectiveRoleLabel =
     actorRoleLabel ?? (highlightLeaderBadge ? 'Class Leader' : 'Usthad')
@@ -381,6 +397,55 @@ export function ClassLeaderAttendanceCard({
 
   useEffect(() => {
     const saved = submissions[currentSubmissionKey]
+    const savedSig = saved
+      ? `${saved.submittedAt ?? ''}|${saved.sessionStatus ?? ''}|${JSON.stringify(saved.records ?? {})}|${JSON.stringify(saved.reasons ?? {})}`
+      : '__unsaved__'
+    const isSameKeyAndSavedState =
+      lastDraftInitKeyRef.current === currentSubmissionKey &&
+      lastDraftSavedSigRef.current === savedSig
+
+    if (isSameKeyAndSavedState) {
+      // Preserve unsaved Absent/Present drafts when only onLeaveStudentsMap updates
+      // (for example, returning after registering a student's leave).
+      setDraftRecords((prev) => {
+        let changed = false
+        const next = { ...prev }
+        for (const student of classStudents) {
+          if (onLeaveStudentIds.has(student.id)) {
+            if (next[student.id] !== 'leave') {
+              next[student.id] = 'leave'
+              changed = true
+            }
+          } else if (!(student.id in next)) {
+            next[student.id] = saved?.records?.[student.id] ?? 'present'
+            changed = true
+          }
+        }
+        return changed ? next : prev
+      })
+      setDraftReasons((prev) => {
+        let changed = false
+        const next = { ...prev }
+        for (const student of classStudents) {
+          if (onLeaveStudentIds.has(student.id)) {
+            const leaveReason =
+              onLeaveStudentsMap[student.id]?.reason ||
+              saved?.reasons?.[student.id] ||
+              ATTENDANCE_LEAVE_REASONS[0]
+            if (next[student.id] !== leaveReason) {
+              next[student.id] = leaveReason
+              changed = true
+            }
+          }
+        }
+        return changed ? next : prev
+      })
+      return
+    }
+
+    lastDraftInitKeyRef.current = currentSubmissionKey
+    lastDraftSavedSigRef.current = savedSig
+
     const statusFromSaved: PeriodSessionStatus = saved?.sessionStatus ?? 'conducted'
     setDraftSessionStatus(statusFromSaved)
     setDraftNotHeldReason(saved?.notHeldReason ?? NOT_HELD_REASONS[0])
@@ -392,7 +457,49 @@ export function ClassLeaderAttendanceCard({
       if (otherUsthad) setDraftSubstituteUsthadId(otherUsthad.id)
     }
 
-    if (saved && saved.records && Object.keys(saved.records).length > 0) {
+    // Check if we have a pending round-trip draft saved right before jumping to Leave Registration
+    let pendingRoundTripDraft: {
+      records?: Record<string, PeriodAttendanceStatus>
+      reasons?: Record<string, string>
+    } | null = null
+    try {
+      const rawPending = window.sessionStorage.getItem(
+        `ics_att_leave_jump_draft_${currentSubmissionKey}`,
+      )
+      if (rawPending) {
+        pendingRoundTripDraft = JSON.parse(rawPending) as {
+          records?: Record<string, PeriodAttendanceStatus>
+          reasons?: Record<string, string>
+        }
+        window.sessionStorage.removeItem(
+          `ics_att_leave_jump_draft_${currentSubmissionKey}`,
+        )
+      }
+    } catch {
+      pendingRoundTripDraft = null
+    }
+
+    if (pendingRoundTripDraft?.records) {
+      const nextDraft: Record<string, PeriodAttendanceStatus> = {}
+      const nextReasons: Record<string, string> = {}
+      for (const student of classStudents) {
+        if (onLeaveStudentIds.has(student.id)) {
+          nextDraft[student.id] = 'leave'
+          nextReasons[student.id] =
+            onLeaveStudentsMap[student.id]?.reason || ATTENDANCE_LEAVE_REASONS[0]
+          continue
+        }
+        const restored = pendingRoundTripDraft.records[student.id] ?? 'present'
+        nextDraft[student.id] = restored
+        if (restored === 'absent' || restored === 'leave') {
+          nextReasons[student.id] =
+            pendingRoundTripDraft.reasons?.[student.id] ??
+            (restored === 'absent' ? ABSENT_REASONS[0] : ATTENDANCE_LEAVE_REASONS[0])
+        }
+      }
+      setDraftRecords(nextDraft)
+      setDraftReasons(nextReasons)
+    } else if (saved && saved.records && Object.keys(saved.records).length > 0) {
       const nextDraft: Record<string, PeriodAttendanceStatus> = {}
       const nextReasons: Record<string, string> = {}
       for (const student of classStudents) {
@@ -1490,6 +1597,9 @@ export function ClassLeaderAttendanceCard({
                       {isLiveOnLeave && onLeaveStudentsMap[student.id]?.reason && (
                         <span className="mt-0.5 text-[11px] font-semibold text-red-600 dark:text-red-400">
                           On Leave · {onLeaveStudentsMap[student.id].reason}
+                          {onLeaveStudentsMap[student.id]?.recordedByName
+                            ? ` · Leave by: ${onLeaveStudentsMap[student.id].recordedByName}`
+                            : ''}
                         </span>
                       )}
                       {(isStaffViewer || student.id === leader.id) && (
@@ -1577,12 +1687,40 @@ export function ClassLeaderAttendanceCard({
                             type="button"
                             role="radio"
                             aria-checked={status === 'leave'}
-                            onClick={() => handleStatusChange(student.id, 'leave')}
+                            disabled={isStaffViewer && !onRequestStudentLeaveRegistration}
+                            title={
+                              isStaffViewer
+                                ? onRequestStudentLeaveRegistration
+                                  ? `Open Leave Registration for ${student.name}`
+                                  : 'Only the Class Usthad, Swadr, Staff Secretary, or Principal can register student leave'
+                                : undefined
+                            }
+                            onClick={() => {
+                              if (isStaffViewer) {
+                                if (!onRequestStudentLeaveRegistration) return
+                                try {
+                                  window.sessionStorage.setItem(
+                                    `ics_att_leave_jump_draft_${currentSubmissionKey}`,
+                                    JSON.stringify({
+                                      records: draftRecords,
+                                      reasons: draftReasons,
+                                    }),
+                                  )
+                                } catch {
+                                  // Ignore storage error
+                                }
+                                onRequestStudentLeaveRegistration(student, activePeriod.index)
+                                return
+                              }
+                              handleStatusChange(student.id, 'leave')
+                            }}
                             className={cn(
                               'inline-flex items-center justify-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] font-semibold whitespace-nowrap transition-all active:scale-[0.97] sm:px-3 sm:text-xs',
-                              status === 'leave'
-                                ? 'bg-amber-500/18 text-amber-700 dark:text-amber-300'
-                                : 'bg-card text-muted-foreground hover:bg-muted hover:text-foreground',
+                              isStaffViewer && !onRequestStudentLeaveRegistration
+                                ? 'cursor-not-allowed bg-card/60 text-muted-foreground/50 opacity-55'
+                                : status === 'leave'
+                                  ? 'bg-amber-500/18 text-amber-700 dark:text-amber-300'
+                                  : 'bg-card text-muted-foreground hover:bg-muted hover:text-foreground',
                             )}
                           >
                             <UserMinus className="size-3.5 shrink-0" aria-hidden="true" />

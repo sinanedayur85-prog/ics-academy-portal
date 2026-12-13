@@ -49,7 +49,10 @@ import {
   getCanonicalUsthadId,
   getClassLeadersForClass,
   getClassSemesterTimetableByClassName,
+  getCleanLeaveReason,
   getEffectiveStudentAttendance,
+  getLeaveCycleActorAttribution,
+  extractLeaveActorMeta,
   hasAccountCustomPassword,
   isHsMergedSchoolClass,
   isNonTeachingTimetableSlot,
@@ -1071,27 +1074,38 @@ export function InstitutionManagerDashboard() {
                   Usthads Currently On Leave ({activeOnLeaveUsthadsList.length})
                 </p>
                 <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                  {activeOnLeaveUsthadsList.map((info) => (
-                    <div
-                      key={`mgr_active_usthad_${info.usthadId}`}
-                      className="rounded-2xl border border-red-500/25 bg-red-500/8 p-3.5"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="truncate text-xs font-bold text-foreground">
-                          {info.usthadName}
+                  {activeOnLeaveUsthadsList.map((info) => {
+                    const leaveActorLabel =
+                      info.recordedByName || extractLeaveActorMeta(info.entry)?.displayLabel
+                    return (
+                      <div
+                        key={`mgr_active_usthad_${info.usthadId}`}
+                        className="rounded-2xl border border-red-500/25 bg-red-500/8 p-3.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="truncate text-xs font-bold text-foreground">
+                            {info.usthadName}
+                          </p>
+                          <span className="shrink-0 rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                            On Leave
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[11px] text-muted-foreground">
+                          <span className="font-mono">{info.staffId}</span> ·{' '}
+                          {getCleanLeaveReason(info.reason) || info.reason}
                         </p>
-                        <span className="shrink-0 rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold text-white">
-                          On Leave
-                        </span>
+                        <p className="mt-0.5 font-mono text-[10.5px] text-muted-foreground">
+                          Departed {info.sinceDate} {info.sinceTime ? `at ${info.sinceTime}` : ''}
+                        </p>
+                        {!info.isHolidayAuto && leaveActorLabel ? (
+                          <p className="mt-1 text-[11px] font-medium text-muted-foreground">
+                            Leave by:{' '}
+                            <span className="font-semibold text-foreground">{leaveActorLabel}</span>
+                          </p>
+                        ) : null}
                       </div>
-                      <p className="mt-1 text-[11px] text-muted-foreground">
-                        <span className="font-mono">{info.staffId}</span> · {info.reason}
-                      </p>
-                      <p className="mt-0.5 font-mono text-[10.5px] text-muted-foreground">
-                        Departed {info.sinceDate} {info.sinceTime ? `at ${info.sinceTime}` : ''}
-                      </p>
-                    </div>
-                  ))}
+                    )
+                  })}
                 </div>
               </div>
             )}
@@ -1105,6 +1119,9 @@ export function InstitutionManagerDashboard() {
                 {pairedUsthadLeaveLog.map((cycle) => {
                   const primary = cycle.departure ?? cycle.returnEntry
                   if (!primary) return null
+                  const { grantedByLabel, differentReturnByLabel } =
+                    getLeaveCycleActorAttribution(cycle.departure, cycle.returnEntry)
+                  const depReason = getCleanLeaveReason(cycle.departure?.reason)
                   return (
                     <div
                       key={`mgr_ul_${cycle.cycleId}`}
@@ -1137,10 +1154,19 @@ export function InstitutionManagerDashboard() {
                             <p className="mt-0.5 font-mono text-[11px] font-semibold text-foreground">
                               {cycle.departure.dateString} · {cycle.departure.timeString}
                             </p>
-                            <p className="mt-0.5 text-[11px] text-muted-foreground">
-                              {cycle.departure.reason}
-                              {cycle.departure.details ? ` — ${cycle.departure.details}` : ''}
-                            </p>
+                            {depReason ? (
+                              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                                {depReason}
+                              </p>
+                            ) : null}
+                            {grantedByLabel ? (
+                              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                                Leave by:{' '}
+                                <span className="font-semibold text-foreground">
+                                  {grantedByLabel}
+                                </span>
+                              </p>
+                            ) : null}
                           </div>
                         )}
                         {cycle.returnEntry && (
@@ -1151,9 +1177,12 @@ export function InstitutionManagerDashboard() {
                             <p className="mt-0.5 font-mono text-[11px] font-semibold text-foreground">
                               {cycle.returnEntry.dateString} · {cycle.returnEntry.timeString}
                             </p>
-                            <p className="mt-0.5 text-[11px] text-muted-foreground">
-                              {cycle.returnEntry.details || 'Returned to Academy Campus'}
-                            </p>
+                            {differentReturnByLabel ? (
+                              <p className="mt-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                                Return by:{' '}
+                                <span className="font-semibold">{differentReturnByLabel}</span>
+                              </p>
+                            ) : null}
                           </div>
                         )}
                       </div>

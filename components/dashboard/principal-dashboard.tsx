@@ -117,6 +117,7 @@ import {
   ensureCleanLaunchStorage,
   ensureStudentLeavesRtdbSync,
   ensureUsthadLeavesRtdbSync,
+  extractLeaveActorMeta,
   formatTargetClassesBadge,
   getActiveAcademyClosure,
   getActiveSemester,
@@ -129,6 +130,7 @@ import {
   getClassLeadersForClass,
   getClassSemesterTimetable,
   getClassSemesterTimetableByClassName,
+  getCleanLeaveReason,
   getDefaultClassTimetable,
   getEffectiveStudentAttendance,
   getLeaveReturnCooldownStatus,
@@ -402,7 +404,7 @@ export function PrincipalDashboard() {
   }
 
   // Leave Action Form (Campus-wide)
-  const [leaveStudentId, setLeaveStudentId] = useState<string>(() => students[0]?.id ?? 'std-1')
+  const [leaveStudentId, setLeaveStudentId] = useState<string>('')
   const [leaveActionType, setLeaveActionType] = useState<'application' | 'return'>('application')
   const [leaveDate, setLeaveDate] = useState<DateValue>(() => getCurrentDateTime().date)
   const [leaveTime, setLeaveTime] = useState<Time12Value>(() => getCurrentDateTime().time)
@@ -410,6 +412,12 @@ export function PrincipalDashboard() {
   const [leaveReason, setLeaveReason] = useState<string>(leaveReasons[0])
   const [leaveDetails, setLeaveDetails] = useState<string>('')
   const [leaveSavedToast, setLeaveSavedToast] = useState<string | null>(null)
+  const [returnToAttendanceContext, setReturnToAttendanceContext] = useState<{
+    className: string
+    periodIndex: number
+    studentName: string
+  } | null>(null)
+  const [restoreExpandedPeriodIndex, setRestoreExpandedPeriodIndex] = useState<number | null>(null)
 
   const syncPrincipalLeaveDateTime = useCallback(() => {
     const { date, time } = getCurrentDateTime()
@@ -1137,17 +1145,8 @@ export function PrincipalDashboard() {
     if (leaveActionType === 'return') {
       return !targetItem.isOnLeave
     }
-    if (targetItem.isOnLeave && targetItem.activeLeaveEntry) {
-      const expectedReason = `${leaveReason} (Approved by Principal)`
-      if (
-        targetItem.activeLeaveEntry.reason === expectedReason &&
-        (targetItem.activeLeaveEntry.details || '') === leaveDetails.trim()
-      ) {
-        return true
-      }
-    }
-    return false
-  }, [enrichedCampusStudents, leaveStudentId, leaveActionType, leaveReason, leaveDetails])
+    return Boolean(targetItem.isOnLeave && !targetItem.isOfficialHoliday)
+  }, [enrichedCampusStudents, leaveStudentId, leaveActionType])
 
   const isTimetableDirty = useMemo(() => {
     const saved = getClassSemesterTimetableByClassName(ttEditClass)
@@ -1491,9 +1490,12 @@ export function PrincipalDashboard() {
       timeString,
       reason:
         recordType === 'return'
-          ? `Campus Return (Verified by Principal ${principal.name})`
-          : `${reasonText} (Approved by Principal ${principal.name})`,
+          ? 'Returned to Academy Campus'
+          : reasonText,
       details: detailsText,
+      recordedById: getCanonicalUsthadId(principal.usthadId || principal.id),
+      recordedByName: principal.name,
+      recordedByRole: 'Principal',
       status: 'recorded',
       createdAtMs: Date.now(),
       syncedToCloud: true,
@@ -1554,10 +1556,43 @@ export function PrincipalDashboard() {
     return true
   }
 
+  function handleRequestStudentLeaveFromAttendance(
+    targetStu: Student,
+    periodIndex: number,
+  ) {
+    setReturnToAttendanceContext({
+      className: targetStu.className,
+      periodIndex,
+      studentName: targetStu.name,
+    })
+    setLeaveStudentId(targetStu.id)
+    setLeaveActionType('application')
+    resetPrincipalLeaveDateTimeToLive()
+    setActiveTab('leave')
+    window.setTimeout(() => {
+      document.getElementById('principal-leave-form')?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      })
+    }, 80)
+  }
+
+  function handleReturnBackToAttendance(ctx: {
+    className: string
+    periodIndex: number
+  }) {
+    setReturnToAttendanceContext(null)
+    setLeaveStudentId('')
+    setSelectedClassName(ctx.className)
+    setRestoreExpandedPeriodIndex(ctx.periodIndex)
+    setMonitorView('attendance')
+    setActiveTab('monitor')
+  }
+
   async function handleSubmitLeaveForm(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (isPrincipalLeaveActionDuplicate) return
-    const st = students.find((s) => s.id === leaveStudentId) ?? students[0]
+    const st = students.find((s) => s.id === leaveStudentId)
     if (!st) return
     const classHoliday = isClassOnOfficialHolidayNowOrDate(st.className, undefined, customNotices)
     if (classHoliday.isHoliday) {
@@ -1601,6 +1636,7 @@ export function PrincipalDashboard() {
       leaveActionType === 'application' && leaveReason === LEAVE_OTHER_OPTION
         ? ''
         : leaveDetails.trim()
+    const pendingReturnCtx = returnToAttendanceContext
     const saved = await recordPrincipalLeaveOrReturn(
       st,
       leaveActionType,
@@ -1612,10 +1648,14 @@ export function PrincipalDashboard() {
       },
     )
     if (!saved) return
+    setLeaveStudentId('')
     setLeaveDetails('')
     setLeaveReason(leaveReasons[0])
     resetPrincipalLeaveDateTimeToLive()
     setStudentToolPanel(null)
+    if (pendingReturnCtx) {
+      handleReturnBackToAttendance(pendingReturnCtx)
+    }
   }
 
   async function handleDeletePrincipalLeaveLog(entry: SavedLeaveEntry) {
@@ -2959,6 +2999,8 @@ export function PrincipalDashboard() {
                   actorRoleLabel="Principal"
                   controlledDate={clampAttendanceDateToToday(selectedDate)}
                   onControlledDateChange={(d) => setSelectedDate(clampAttendanceDateToToday(d))}
+                  initialExpandedPeriodIndex={restoreExpandedPeriodIndex}
+                  onRequestStudentLeaveRegistration={handleRequestStudentLeaveFromAttendance}
                 />
               </div>
             )}
@@ -4773,7 +4815,9 @@ export function PrincipalDashboard() {
                       classFilterOptions={ALL_ACADEMY_CLASS_NAMES}
                     />
                     {(() => {
-                      const targetStudent = students.find((s) => s.id === leaveStudentId) ?? students[0]
+                      const targetStudent = leaveStudentId
+                        ? students.find((s) => s.id === leaveStudentId) ?? null
+                        : null
                       const targetHoliday = targetStudent
                         ? isClassOnOfficialHolidayNowOrDate(targetStudent.className, undefined, customNotices)
                         : { isHoliday: false, notice: null }
@@ -4791,44 +4835,39 @@ export function PrincipalDashboard() {
 
                       return (
                     <form onSubmit={handleSubmitLeaveForm} className="mt-3 flex flex-col gap-3.5">
-                      <div className="grid gap-3 sm:grid-cols-2">
-                        <div className="flex min-w-0 flex-col gap-1.5">
-                          <Label htmlFor="pr-leave-student" className="text-xs">
-                            Select Student
-                          </Label>
-                          <ThemeSelect
-                            id="pr-leave-student"
-                            value={leaveStudentId}
-                            onChange={(e) => setLeaveStudentId(e.target.value)}
-                            className="h-10 rounded-xl border border-input bg-background px-3 text-xs font-semibold text-foreground outline-none"
-                          >
-                            {students.map((s) => (
-                              <option key={s.id} value={s.id}>
-                                {s.name} ({s.admissionNo} · {s.className})
-                              </option>
-                            ))}
-                          </ThemeSelect>
-                        </div>
-
-                        <div className="flex min-w-0 flex-col gap-1.5">
-                          <Label htmlFor="pr-leave-action" className="text-xs">
-                            Action
-                          </Label>
-                          <ThemeSelect
-                            id="pr-leave-action"
-                            value={leaveActionType}
-                            onChange={(e) =>
-                              setLeaveActionType(e.target.value as 'application' | 'return')
+                      <div className="flex min-w-0 flex-col gap-1.5">
+                        <Label htmlFor="pr-leave-student" className="text-xs">
+                          Select Student
+                        </Label>
+                        <ThemeSelect
+                          id="pr-leave-student"
+                          value={leaveStudentId}
+                          onChange={(e) => {
+                            const nextId = e.target.value
+                            setLeaveStudentId(nextId)
+                            if (nextId) {
+                              const latestForNext = (campusLeaveMap[nextId] ?? [])[0] ?? null
+                              setLeaveActionType(
+                                latestForNext?.recordType === 'application' ? 'return' : 'application',
+                              )
                             }
-                            className="h-10 rounded-xl border border-input bg-background px-3 text-xs font-semibold text-foreground outline-none"
-                          >
-                            <option value="application">Grant Leave</option>
-                            <option value="return">Mark Returned</option>
-                          </ThemeSelect>
-                        </div>
+                          }}
+                          className="h-10 rounded-xl border border-input bg-background px-3 text-xs font-semibold text-foreground outline-none"
+                        >
+                          <option value="">— Select a Student —</option>
+                          {students.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.name} ({s.admissionNo} · {s.className})
+                            </option>
+                          ))}
+                        </ThemeSelect>
                       </div>
 
-                      {targetHoliday.isHoliday ? (
+                      {!targetStudent ? (
+                        <div className="rounded-2xl bg-card/70 px-3.5 py-3 text-xs text-muted-foreground ring-1 ring-inset ring-border/50">
+                          Select a student above to open Leave / Return options.
+                        </div>
+                      ) : targetHoliday.isHoliday ? (
                         <div className="rounded-2xl bg-amber-500/12 p-3.5 text-xs text-foreground ring-1 ring-inset ring-amber-500/25">
                           <p className="font-semibold text-amber-800 dark:text-amber-300">
                             Official Holiday Active — Leave Registration Locked
@@ -4839,6 +4878,22 @@ export function PrincipalDashboard() {
                         </div>
                       ) : (
                         <>
+                          <div className="flex min-w-0 flex-col gap-1.5">
+                            <Label htmlFor="pr-leave-action" className="text-xs">
+                              Action
+                            </Label>
+                            <ThemeSelect
+                              id="pr-leave-action"
+                              value={leaveActionType}
+                              onChange={(e) =>
+                                setLeaveActionType(e.target.value as 'application' | 'return')
+                              }
+                              className="h-10 rounded-xl border border-input bg-background px-3 text-xs font-semibold text-foreground outline-none"
+                            >
+                              <option value="application">Grant Leave</option>
+                              <option value="return">Mark Returned</option>
+                            </ThemeSelect>
+                          </div>
                           <div className="grid gap-3.5 sm:grid-cols-2">
                             <DateSelectGroup
                               idPrefix="pr-leave-date"
@@ -5245,11 +5300,24 @@ export function PrincipalDashboard() {
                                 {item.overallRate}%
                               </td>
                               <td className="px-3.5 py-2.5 whitespace-nowrap">
-                                {item.isOnLeave ? (
-                                  <span className="inline-flex items-center gap-1 rounded-full bg-red-600 px-2.5 py-0.5 text-[11px] font-bold text-white whitespace-nowrap">
-                                    On Leave ({item.activeLeaveEntry?.reason})
-                                  </span>
-                                ) : (
+                                {item.isOnLeave ? (() => {
+                                  const leaveActor = extractLeaveActorMeta(item.activeLeaveEntry)
+                                  const cleanReason =
+                                    getCleanLeaveReason(item.activeLeaveEntry?.reason) ||
+                                    item.activeLeaveEntry?.reason
+                                  return (
+                                    <div className="flex flex-col gap-0.5">
+                                      <span className="inline-flex w-fit items-center gap-1 rounded-full bg-red-600 px-2.5 py-0.5 text-[11px] font-bold text-white whitespace-nowrap">
+                                        On Leave{cleanReason ? ` (${cleanReason})` : ''}
+                                      </span>
+                                      {leaveActor ? (
+                                        <span className="text-[10.5px] font-medium text-muted-foreground">
+                                          Leave by: {leaveActor.displayLabel}
+                                        </span>
+                                      ) : null}
+                                    </div>
+                                  )
+                                })() : (
                                   <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-lime whitespace-nowrap">
                                     In Academy
                                   </span>
@@ -5854,6 +5922,16 @@ export function PrincipalDashboard() {
             onDeleteLeaveLog={(entry) => void handleDeletePrincipalLeaveLog(entry)}
             onUpdateLeaveCycle={(studentId, patch) =>
               handleUpdatePrincipalLeaveCycle(studentId, patch)
+            }
+            returnToAttendanceNotice={
+              returnToAttendanceContext
+                ? { studentName: returnToAttendanceContext.studentName }
+                : null
+            }
+            onCancelReturnToAttendance={
+              returnToAttendanceContext
+                ? () => handleReturnBackToAttendance(returnToAttendanceContext)
+                : undefined
             }
           />
         )}
