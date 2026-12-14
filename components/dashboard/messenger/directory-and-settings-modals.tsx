@@ -2,8 +2,12 @@
 
 import { useRef, useState } from 'react'
 import {
+  CheckCheck,
+  ChevronRight,
   CloudOff,
+  CornerDownLeft,
   Download,
+  Eye,
   HardDrive,
   Laptop,
   Loader2,
@@ -40,6 +44,46 @@ import {
   CLOUD_TEXT_RETENTION_DAYS,
 } from '@/components/dashboard/messenger/cloud-retention'
 import type { ChatUserSettings, MessengerRole } from '@/components/dashboard/messenger/types'
+
+const VIOLET_GRADIENT_BTN =
+  'bg-gradient-to-tr from-[#7C3AED] via-[#8B5CF6] to-[#C026D3] text-white shadow-sm shadow-violet-600/20 hover:brightness-110 active:scale-[0.98]'
+
+function MessengerSwitch({
+  checked,
+  onChange,
+  ariaLabel,
+}: {
+  checked: boolean
+  onChange: (next: boolean) => void
+  ariaLabel: string
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={ariaLabel}
+      onClick={(e) => {
+        e.stopPropagation()
+        onChange(!checked)
+      }}
+      className={cn(
+        'relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full p-0.5 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-black',
+        checked
+          ? 'bg-gradient-to-r from-[#7C3AED] via-[#8B5CF6] to-[#C026D3]'
+          : 'bg-zinc-300 dark:bg-white/15',
+      )}
+    >
+      <span
+        aria-hidden="true"
+        className={cn(
+          'pointer-events-none block size-5 rounded-full bg-white shadow-sm transition-transform duration-200 ease-out',
+          checked ? 'translate-x-5' : 'translate-x-0',
+        )}
+      />
+    </button>
+  )
+}
 
 export function NewChatDirectoryModal({
   open,
@@ -87,43 +131,44 @@ export function NewChatDirectoryModal({
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl bg-card shadow-2xl dark:bg-[#0B1014]"
+        className="flex max-h-[86vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-zinc-200 bg-white shadow-2xl dark:border-white/10 dark:bg-[#050507]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-5 pb-3 pt-5">
-          <div>
-            <h3 className="font-display text-base font-bold text-foreground">
-              Start Direct Chat (Usthads &amp; Students)
+        <div className="flex items-center justify-between gap-3 border-b border-zinc-200/80 px-5 py-4 dark:border-white/[0.08]">
+          <div className="min-w-0">
+            <h3 className="truncate font-poppins text-base font-bold text-zinc-950 dark:text-white">
+              Start Direct Chat
             </h3>
-            <p className="text-xs text-muted-foreground">
-              Select any Usthad or Student from any class to open a 1-to-1 chat
+            <p className="mt-0.5 truncate text-xs text-zinc-500 dark:text-zinc-400">
+              Select any Usthad or Student to open a 1-to-1 chat
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="flex size-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground dark:hover:bg-[#1C2329]"
+            aria-label="Close directory"
+            className="flex size-9 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-zinc-600 transition-colors hover:bg-zinc-200 hover:text-zinc-950 dark:bg-white/10 dark:text-zinc-300 dark:hover:bg-white/15 dark:hover:text-white"
           >
             <X className="size-4" aria-hidden="true" />
           </button>
         </div>
 
-        <div className="px-4 pb-3">
+        <div className="px-4 pb-3 pt-3.5">
           <div className="relative">
             <Search
-              className="pointer-events-none absolute left-3.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+              className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-zinc-400"
               aria-hidden="true"
             />
             <input
               type="search"
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="Search any Usthad or Student by name or class..."
-              className="h-10 w-full rounded-full border-0 bg-muted pl-9 pr-4 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none dark:bg-[#141A1F]"
+              placeholder="Search Usthad or Student by name or class..."
+              className="h-10 w-full rounded-xl border border-zinc-200 bg-zinc-100/80 pl-10 pr-4 text-xs text-zinc-950 placeholder:text-zinc-500 focus:border-violet-500/60 focus:outline-none focus:ring-2 focus:ring-violet-500/25 dark:border-white/10 dark:bg-[#111116] dark:text-white dark:placeholder:text-zinc-400"
             />
           </div>
         </div>
@@ -131,7 +176,7 @@ export function NewChatDirectoryModal({
         <div className="flex-1 space-y-4 overflow-y-auto px-4 pb-5">
           {matchingUsthads.length > 0 && (
             <div>
-              <p className="mb-2 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+              <p className="mb-2 px-1 text-[11px] font-semibold tracking-wide text-zinc-500 dark:text-zinc-400">
                 Teaching &amp; Class Usthads ({matchingUsthads.length})
               </p>
               <div className="grid gap-1.5">
@@ -140,19 +185,25 @@ export function NewChatDirectoryModal({
                     key={u.id}
                     type="button"
                     onClick={() => onSelectDirectRoom(makeDirectRoomId(actorId, u.id))}
-                    className="flex items-center justify-between rounded-2xl bg-muted/60 px-3.5 py-2.5 text-left transition-colors hover:bg-muted dark:bg-[#141A1F] dark:hover:bg-[#1C2329]"
+                    className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200/70 bg-zinc-50/80 px-3.5 py-2.5 text-left transition-colors hover:bg-zinc-100 dark:border-white/[0.06] dark:bg-[#111116] dark:hover:bg-[#191922]"
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
                       {u.avatarUrl ? (
                         <img
                           src={u.avatarUrl}
                           alt={u.name}
-                          className="size-8 shrink-0 rounded-full object-cover object-top"
+                          className="size-9 shrink-0 rounded-full object-cover object-top ring-1 ring-black/10 dark:ring-white/10"
                         />
-                      ) : null}
-                      <p className="truncate text-xs font-bold text-foreground">{u.name}</p>
+                      ) : (
+                        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-violet-500/15 font-poppins text-[11px] font-bold text-violet-700 dark:bg-violet-500/20 dark:text-violet-300">
+                          {getMessengerAvatarText(u.name)}
+                        </span>
+                      )}
+                      <p className="truncate text-xs font-semibold text-zinc-950 dark:text-white">
+                        {u.name}
+                      </p>
                     </div>
-                    <span className="rounded-full bg-[#0095F6]/15 px-3 py-1 text-[10px] font-bold text-[#0077CC] dark:text-[#0095F6]">
+                    <span className="shrink-0 rounded-xl bg-violet-500/12 px-3 py-1 text-[11px] font-semibold text-violet-700 dark:bg-violet-500/20 dark:text-violet-300">
                       Message
                     </span>
                   </button>
@@ -162,14 +213,14 @@ export function NewChatDirectoryModal({
           )}
 
           <div>
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+            <div className="mb-2 flex items-center justify-between gap-2 px-1">
+              <p className="text-[11px] font-semibold tracking-wide text-zinc-500 dark:text-zinc-400">
                 Students ({matchingStudents.length})
               </p>
               <ThemeSelect
                 value={studentBatchFilter}
                 onChange={(e) => onBatchFilterChange(e.target.value)}
-                className="h-8 rounded-full border-0 bg-muted px-3 text-[11px] font-semibold dark:bg-[#141A1F]"
+                className="h-8 rounded-xl border border-zinc-200 bg-zinc-100 px-3 text-[11px] font-semibold text-zinc-900 dark:border-white/10 dark:bg-[#111116] dark:text-white"
               >
                 <option value={actorClassName}>My Class ({actorClassName})</option>
                 <option value="ALL">All Classes ({students.length})</option>
@@ -188,31 +239,31 @@ export function NewChatDirectoryModal({
                     key={st.id}
                     type="button"
                     onClick={() => onSelectDirectRoom(makeDirectRoomId(actorId, st.id))}
-                    className="flex items-center justify-between rounded-2xl bg-muted/60 px-3.5 py-2.5 text-left transition-colors hover:bg-muted dark:bg-[#141A1F] dark:hover:bg-[#1C2329]"
+                    className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200/70 bg-zinc-50/80 px-3.5 py-2.5 text-left transition-colors hover:bg-zinc-100 dark:border-white/[0.06] dark:bg-[#111116] dark:hover:bg-[#191922]"
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
                       {st.avatarUrl ? (
                         <img
                           src={st.avatarUrl}
                           alt={messengerStudentName}
-                          className="size-8 shrink-0 rounded-full object-cover object-top"
+                          className="size-9 shrink-0 rounded-full object-cover object-top ring-1 ring-black/10 dark:ring-white/10"
                         />
                       ) : (
-                        <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[#0095F6]/15 font-poppins text-[11px] font-bold text-[#0077CC] dark:text-[#0095F6]">
+                        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-violet-500/15 font-poppins text-[11px] font-bold text-violet-700 dark:bg-violet-500/20 dark:text-violet-300">
                           {getMessengerAvatarText(messengerStudentName)}
                         </span>
                       )}
                       <div className="min-w-0">
-                        <p className="truncate text-xs font-bold text-foreground">
+                        <p className="truncate text-xs font-semibold text-zinc-950 dark:text-white">
                           {messengerStudentName}
                         </p>
-                        <p className="truncate text-[10px] text-muted-foreground">
-                          Class {st.className} •{' '}
+                        <p className="truncate text-[10.5px] text-zinc-500 dark:text-zinc-400">
+                          Class {st.className} ·{' '}
                           <span className="font-mono tabular-nums">{st.admissionNo}</span>
                         </p>
                       </div>
                     </div>
-                    <span className="rounded-full bg-[#0095F6]/15 px-3 py-1 text-[10px] font-bold text-[#0077CC] dark:text-[#0095F6]">
+                    <span className="shrink-0 rounded-xl bg-violet-500/12 px-3 py-1 text-[11px] font-semibold text-violet-700 dark:bg-violet-500/20 dark:text-violet-300">
                       Chat
                     </span>
                   </button>
@@ -297,22 +348,28 @@ export function ChatSettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/78 p-3.5 backdrop-blur-xs sm:p-5"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[88vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl bg-card shadow-2xl dark:bg-[#0B1014]"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Chat Settings"
+        className="flex max-h-[88vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-zinc-200 bg-white text-zinc-950 shadow-2xl dark:border-white/10 dark:bg-[#050507] dark:text-white"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-5 pb-3 pt-5">
-          <div className="flex items-center gap-3">
-            <span className="flex size-10 items-center justify-center rounded-full bg-[#0095F6]/15 text-[#0077CC] dark:text-[#0095F6]">
-              <Settings className="size-4.5" aria-hidden="true" />
+        {/* Top Modal Header — Black & White + Violet Gradient */}
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-zinc-200/80 px-5 py-4 dark:border-white/[0.08]">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-tr from-[#7C3AED] via-[#8B5CF6] to-[#C026D3] text-white shadow-sm shadow-violet-600/25">
+              <Settings className="size-5" aria-hidden="true" />
             </span>
-            <div>
-              <h3 className="font-poppins text-base font-bold text-foreground">Chat Settings</h3>
-              <p className="text-xs text-muted-foreground">
-                Privacy, display, font size &amp; chat history controls
+            <div className="min-w-0">
+              <h3 className="truncate font-poppins text-base font-bold leading-tight text-zinc-950 dark:text-white">
+                Chat Settings
+              </h3>
+              <p className="mt-0.5 truncate text-xs text-zinc-500 dark:text-zinc-400">
+                Privacy, display, storage &amp; web sync
               </p>
             </div>
           </div>
@@ -320,20 +377,22 @@ export function ChatSettingsModal({
             type="button"
             onClick={onClose}
             aria-label="Close Chat Settings"
-            className="flex size-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground dark:hover:bg-[#1C2329]"
+            className="flex size-9 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-zinc-600 transition-colors hover:bg-zinc-200 hover:text-zinc-950 active:scale-95 dark:bg-white/10 dark:text-zinc-300 dark:hover:bg-white/15 dark:hover:text-white"
           >
             <X className="size-4" aria-hidden="true" />
           </button>
         </div>
 
-        <div className="flex-1 space-y-5 overflow-y-auto px-5 pb-5 pt-2">
-          <div className="space-y-3 rounded-2xl bg-muted/60 p-3.5 dark:bg-[#141A1F]">
+        {/* Scrollable Settings Body */}
+        <div className="flex-1 space-y-5 overflow-y-auto px-4 py-4 sm:px-5">
+          {/* Display Name */}
+          <div className="space-y-3 rounded-2xl border border-zinc-200/80 bg-zinc-50/90 p-4 dark:border-white/[0.07] dark:bg-[#111116]">
             <div className="min-w-0">
-              <p className="text-xs font-bold text-foreground">
-                My Chat Display Name (Chats Only)
+              <p className="text-[13px] font-semibold text-zinc-950 dark:text-white">
+                My Chat Display Name
               </p>
-              <p className="mt-0.5 text-[11px] text-muted-foreground">
-                Everyone sees this name in Chats. Your official academy name stays unchanged.
+              <p className="mt-0.5 text-[11.5px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+                Shown to everyone in Chats. Your official academy name stays unchanged.
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -343,12 +402,15 @@ export function ChatSettingsModal({
                 onChange={(e) => onChatNameInputChange(e.target.value)}
                 maxLength={48}
                 placeholder={formatMessengerDisplayName(actorName, actorRole)}
-                className="h-9 flex-1 rounded-xl bg-background px-3 text-xs font-medium text-foreground focus:outline-none focus:ring-2 focus:ring-[#0095F6] dark:bg-black"
+                className="h-10 min-w-0 flex-1 rounded-xl border border-zinc-200 bg-white px-3.5 text-xs font-medium text-zinc-950 placeholder:text-zinc-400 focus:border-violet-500/70 focus:outline-none focus:ring-2 focus:ring-violet-500/25 dark:border-white/10 dark:bg-black dark:text-white dark:placeholder:text-zinc-500"
               />
               <button
                 type="button"
                 onClick={() => onSaveOwnChatDisplayName(settingsChatNameInput)}
-                className="h-9 rounded-xl bg-[#0095F6] px-3.5 text-xs font-bold text-white transition-colors hover:bg-[#0084DC]"
+                className={cn(
+                  'h-10 shrink-0 rounded-xl px-4 text-xs font-semibold transition-all whitespace-nowrap',
+                  VIOLET_GRADIENT_BTN,
+                )}
               >
                 Save
               </button>
@@ -360,82 +422,106 @@ export function ChatSettingsModal({
                   onChatNameInputChange('')
                   onSaveOwnChatDisplayName('')
                 }}
-                className="text-[11px] font-semibold text-rose-500 hover:underline"
+                className="text-[11.5px] font-medium text-violet-600 transition-colors hover:underline dark:text-violet-400"
               >
                 Reset to official name ({formatMessengerDisplayName(actorName, actorRole)})
               </button>
             )}
           </div>
 
+          {/* Starred Messages */}
           <button
             type="button"
             onClick={onOpenStarred}
-            className="flex w-full items-center justify-between gap-3 rounded-2xl bg-muted/60 p-3.5 text-left transition-colors hover:bg-muted dark:bg-[#141A1F] dark:hover:bg-[#1C2329]"
+            className="flex w-full items-center justify-between gap-3 rounded-2xl border border-zinc-200/80 bg-zinc-50/90 p-3.5 text-left transition-colors hover:bg-zinc-100 dark:border-white/[0.07] dark:bg-[#111116] dark:hover:bg-[#181820]"
           >
-            <div className="flex items-center gap-3">
-              <span className="flex size-9 items-center justify-center rounded-full bg-amber-500/15 text-amber-500">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-violet-500/12 text-violet-600 dark:bg-violet-500/18 dark:text-violet-300">
                 <Star className="size-4" aria-hidden="true" />
               </span>
-              <div>
-                <p className="text-xs font-bold text-foreground">Starred Messages</p>
-                <p className="text-[11px] text-muted-foreground">
+              <div className="min-w-0">
+                <p className="truncate text-[13px] font-semibold text-zinc-950 dark:text-white">
+                  Starred Messages
+                </p>
+                <p className="truncate text-[11.5px] text-zinc-500 dark:text-zinc-400">
                   {starredCount === 0
                     ? 'No saved messages yet'
-                    : `${starredCount} saved ${starredCount === 1 ? 'message' : 'messages'} synced across devices`}
+                    : `${starredCount} saved ${starredCount === 1 ? 'message' : 'messages'}`}
                 </p>
               </div>
             </div>
-            <span className="rounded-full bg-[#0095F6]/15 px-3 py-1 text-[11px] font-semibold text-[#0077CC] dark:text-[#0095F6]">
-              View
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-violet-500/12 px-3 py-1.5 text-[11px] font-semibold text-violet-700 dark:bg-violet-500/18 dark:text-violet-300">
+              <span>View</span>
+              <ChevronRight className="size-3.5" aria-hidden="true" />
             </span>
           </button>
 
-          <div className="space-y-2.5">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-              1. Privacy &amp; Presence
-            </p>
+          {/* 1. Privacy & Presence */}
+          <section className="space-y-2.5">
+            <h4 className="px-1 text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+              Privacy &amp; Presence
+            </h4>
 
-            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl bg-muted/60 p-3.5 transition-colors hover:bg-muted dark:bg-[#141A1F] dark:hover:bg-[#1C2329]">
-              <div className="min-w-0">
-                <p className="text-xs font-bold text-foreground">
-                  Show Online &amp; Last Seen Status
-                </p>
-                <p className="mt-0.5 text-[11px] text-muted-foreground">
-                  Display &ldquo;online&rdquo; in the chat header only while actively using the app
-                </p>
+            <div
+              onClick={() => onUpdateChatSetting('showOnlineStatus', !chatSettings.showOnlineStatus)}
+              className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl border border-zinc-200/80 bg-zinc-50/90 p-3.5 transition-colors hover:bg-zinc-100 dark:border-white/[0.07] dark:bg-[#111116] dark:hover:bg-[#181820]"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-zinc-200/75 text-zinc-700 dark:bg-white/[0.07] dark:text-zinc-300">
+                  <Eye className="size-4" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[13px] font-semibold text-zinc-950 dark:text-white">
+                    Show Online &amp; Last Seen
+                  </p>
+                  <p className="mt-0.5 text-[11.5px] leading-snug text-zinc-500 dark:text-zinc-400">
+                    Display &ldquo;online&rdquo; in chat header while active
+                  </p>
+                </div>
               </div>
-              <input
-                type="checkbox"
+              <MessengerSwitch
                 checked={chatSettings.showOnlineStatus}
-                onChange={(e) => onUpdateChatSetting('showOnlineStatus', e.target.checked)}
-                className="size-4 shrink-0 accent-[#0095F6]"
+                onChange={(next) => onUpdateChatSetting('showOnlineStatus', next)}
+                ariaLabel="Show Online and Last Seen status"
               />
-            </label>
+            </div>
 
-            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl bg-muted/60 p-3.5 transition-colors hover:bg-muted dark:bg-[#141A1F] dark:hover:bg-[#1C2329]">
-              <div className="min-w-0">
-                <p className="text-xs font-bold text-foreground">Read Receipts / Blue Ticks</p>
-                <p className="mt-0.5 text-[11px] text-muted-foreground">
-                  Show blue double ticks when messages are opened and read
-                </p>
+            <div
+              onClick={() => onUpdateChatSetting('sendReadReceipts', !chatSettings.sendReadReceipts)}
+              className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl border border-zinc-200/80 bg-zinc-50/90 p-3.5 transition-colors hover:bg-zinc-100 dark:border-white/[0.07] dark:bg-[#111116] dark:hover:bg-[#181820]"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-zinc-200/75 text-zinc-700 dark:bg-white/[0.07] dark:text-zinc-300">
+                  <CheckCheck className="size-4" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[13px] font-semibold text-zinc-950 dark:text-white">
+                    Read Receipts
+                  </p>
+                  <p className="mt-0.5 text-[11.5px] leading-snug text-zinc-500 dark:text-zinc-400">
+                    Show double ticks when messages are opened and read
+                  </p>
+                </div>
               </div>
-              <input
-                type="checkbox"
+              <MessengerSwitch
                 checked={chatSettings.sendReadReceipts}
-                onChange={(e) => onUpdateChatSetting('sendReadReceipts', e.target.checked)}
-                className="size-4 shrink-0 accent-[#0095F6]"
+                onChange={(next) => onUpdateChatSetting('sendReadReceipts', next)}
+                ariaLabel="Read Receipts"
               />
-            </label>
-          </div>
+            </div>
+          </section>
 
-          <div className="space-y-3">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-              2. Appearance &amp; Font
-            </p>
+          {/* 2. Appearance & Font */}
+          <section className="space-y-2.5">
+            <h4 className="px-1 text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+              Appearance &amp; Font
+            </h4>
 
-            <div className="rounded-2xl bg-muted/60 p-3.5 dark:bg-[#141A1F]">
-              <p className="text-xs font-bold text-foreground">Message Font Size</p>
-              <div className="mt-2.5 grid grid-cols-3 gap-2">
+            <div className="rounded-2xl border border-zinc-200/80 bg-zinc-50/90 p-4 dark:border-white/[0.07] dark:bg-[#111116]">
+              <p className="text-[13px] font-semibold text-zinc-950 dark:text-white">
+                Message Font Size
+              </p>
+              <div className="mt-3 grid grid-cols-3 gap-1.5 rounded-2xl border border-zinc-200/80 bg-white p-1 dark:border-white/[0.08] dark:bg-black">
                 {(
                   [
                     { id: 'small', label: 'Small' },
@@ -450,10 +536,10 @@ export function ChatSettingsModal({
                       type="button"
                       onClick={() => onUpdateChatSetting('chatFontSize', opt.id)}
                       className={cn(
-                        'rounded-full px-2.5 py-2 text-xs font-semibold transition-all active:scale-[0.98]',
+                        'h-9 rounded-xl px-2.5 text-xs font-semibold transition-all whitespace-nowrap',
                         active
-                          ? 'bg-[#0095F6] text-white'
-                          : 'bg-card text-muted-foreground hover:text-foreground dark:bg-[#0B1014] dark:hover:bg-[#1C2329]',
+                          ? VIOLET_GRADIENT_BTN
+                          : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-white/[0.06] dark:hover:text-white',
                       )}
                     >
                       {opt.label}
@@ -463,13 +549,15 @@ export function ChatSettingsModal({
               </div>
             </div>
 
-            <div className="rounded-2xl bg-muted/60 p-3.5 dark:bg-[#141A1F]">
-              <p className="text-xs font-bold text-foreground">Chat Background Theme</p>
-              <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="rounded-2xl border border-zinc-200/80 bg-zinc-50/90 p-4 dark:border-white/[0.07] dark:bg-[#111116]">
+              <p className="text-[13px] font-semibold text-zinc-950 dark:text-white">
+                Chat Background Theme
+              </p>
+              <div className="mt-3 grid grid-cols-2 gap-1.5 rounded-2xl border border-zinc-200/80 bg-white p-1 dark:border-white/[0.08] dark:bg-black">
                 {(
                   [
                     { id: 'default', label: 'Default Clean' },
-                    { id: 'pitch_dark', label: 'Pitch Dark / Slate' },
+                    { id: 'pitch_dark', label: 'Pitch Black' },
                     { id: 'soft_mint', label: 'Soft Mint' },
                     { id: 'warm_slate', label: 'Warm Paper' },
                   ] as const
@@ -481,10 +569,10 @@ export function ChatSettingsModal({
                       type="button"
                       onClick={() => onUpdateChatSetting('chatWallpaper', opt.id)}
                       className={cn(
-                        'rounded-full px-2.5 py-2 text-[11px] font-semibold transition-all active:scale-[0.98]',
+                        'h-9 rounded-xl px-2.5 text-xs font-semibold transition-all whitespace-nowrap',
                         active
-                          ? 'bg-[#0095F6] text-white'
-                          : 'bg-card text-muted-foreground hover:text-foreground dark:bg-[#0B1014] dark:hover:bg-[#1C2329]',
+                          ? VIOLET_GRADIENT_BTN
+                          : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-white/[0.06] dark:hover:text-white',
                       )}
                     >
                       {opt.label}
@@ -493,57 +581,74 @@ export function ChatSettingsModal({
                 })}
               </div>
             </div>
-          </div>
+          </section>
 
-          <div className="space-y-2.5">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-              3. Keyboard &amp; Sound
-            </p>
+          {/* 3. Keyboard, Sound & Media */}
+          <section className="space-y-2.5">
+            <h4 className="px-1 text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+              Keyboard, Sound &amp; Media
+            </h4>
 
-            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl bg-muted/60 p-3.5 transition-colors hover:bg-muted dark:bg-[#141A1F] dark:hover:bg-[#1C2329]">
-              <div className="min-w-0">
-                <p className="text-xs font-bold text-foreground">Enter Key Sends Message</p>
-                <p className="mt-0.5 text-[11px] text-muted-foreground">
-                  Pressing Enter on the keyboard immediately sends the message
-                </p>
-              </div>
-              <input
-                type="checkbox"
-                checked={chatSettings.enterToSend}
-                onChange={(e) => onUpdateChatSetting('enterToSend', e.target.checked)}
-                className="size-4 shrink-0 accent-[#0095F6]"
-              />
-            </label>
-
-            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl bg-muted/60 p-3.5 transition-colors hover:bg-muted dark:bg-[#141A1F] dark:hover:bg-[#1C2329]">
-              <div className="flex min-w-0 items-center gap-2.5">
-                <Volume2 className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <div
+              onClick={() => onUpdateChatSetting('enterToSend', !chatSettings.enterToSend)}
+              className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl border border-zinc-200/80 bg-zinc-50/90 p-3.5 transition-colors hover:bg-zinc-100 dark:border-white/[0.07] dark:bg-[#111116] dark:hover:bg-[#181820]"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-zinc-200/75 text-zinc-700 dark:bg-white/[0.07] dark:text-zinc-300">
+                  <CornerDownLeft className="size-4" aria-hidden="true" />
+                </span>
                 <div className="min-w-0">
-                  <p className="text-xs font-bold text-foreground">Message Sound Effects</p>
-                  <p className="mt-0.5 text-[11px] text-muted-foreground">
-                    Play a subtle notification sound when sending messages
+                  <p className="text-[13px] font-semibold text-zinc-950 dark:text-white">
+                    Enter Key Sends Message
+                  </p>
+                  <p className="mt-0.5 text-[11.5px] leading-snug text-zinc-500 dark:text-zinc-400">
+                    Pressing Enter immediately sends your message
                   </p>
                 </div>
               </div>
-              <input
-                type="checkbox"
-                checked={chatSettings.soundEffects}
-                onChange={(e) => onUpdateChatSetting('soundEffects', e.target.checked)}
-                className="size-4 shrink-0 accent-[#0095F6]"
+              <MessengerSwitch
+                checked={chatSettings.enterToSend}
+                onChange={(next) => onUpdateChatSetting('enterToSend', next)}
+                ariaLabel="Enter key sends message"
               />
-            </label>
+            </div>
 
-            <div className="rounded-2xl bg-muted/60 p-3.5 dark:bg-[#141A1F]">
-              <p className="text-xs font-bold text-foreground">Default Photo Upload Quality</p>
-              <p className="mt-0.5 text-[11px] text-muted-foreground">
-                Choose default quality when sharing photos (you can also switch between Standard and
-                HD on every photo)
+            <div
+              onClick={() => onUpdateChatSetting('soundEffects', !chatSettings.soundEffects)}
+              className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl border border-zinc-200/80 bg-zinc-50/90 p-3.5 transition-colors hover:bg-zinc-100 dark:border-white/[0.07] dark:bg-[#111116] dark:hover:bg-[#181820]"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-zinc-200/75 text-zinc-700 dark:bg-white/[0.07] dark:text-zinc-300">
+                  <Volume2 className="size-4" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[13px] font-semibold text-zinc-950 dark:text-white">
+                    Message Sound Effects
+                  </p>
+                  <p className="mt-0.5 text-[11.5px] leading-snug text-zinc-500 dark:text-zinc-400">
+                    Play a subtle tone when sending messages
+                  </p>
+                </div>
+              </div>
+              <MessengerSwitch
+                checked={chatSettings.soundEffects}
+                onChange={(next) => onUpdateChatSetting('soundEffects', next)}
+                ariaLabel="Message sound effects"
+              />
+            </div>
+
+            <div className="rounded-2xl border border-zinc-200/80 bg-zinc-50/90 p-4 dark:border-white/[0.07] dark:bg-[#111116]">
+              <p className="text-[13px] font-semibold text-zinc-950 dark:text-white">
+                Default Photo Upload Quality
               </p>
-              <div className="mt-2.5 grid grid-cols-2 gap-2">
+              <p className="mt-0.5 text-[11.5px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+                Choose default quality when sharing photos in chats
+              </p>
+              <div className="mt-3 grid grid-cols-2 gap-1.5 rounded-2xl border border-zinc-200/80 bg-white p-1 dark:border-white/[0.08] dark:bg-black">
                 {(
                   [
-                    { id: 'standard', label: 'Standard quality' },
-                    { id: 'hd', label: 'HD quality' },
+                    { id: 'standard', label: 'Standard' },
+                    { id: 'hd', label: 'HD Quality' },
                   ] as const
                 ).map((opt) => {
                   const active = chatSettings.defaultImageQuality === opt.id
@@ -553,10 +658,10 @@ export function ChatSettingsModal({
                       type="button"
                       onClick={() => onUpdateChatSetting('defaultImageQuality', opt.id)}
                       className={cn(
-                        'rounded-full px-3 py-2 text-xs font-semibold transition-all active:scale-[0.98]',
+                        'h-9 rounded-xl px-3 text-xs font-semibold transition-all whitespace-nowrap',
                         active
-                          ? 'bg-[#0095F6] text-white'
-                          : 'bg-card text-muted-foreground hover:text-foreground dark:bg-[#0B1014] dark:hover:bg-[#1C2329]',
+                          ? VIOLET_GRADIENT_BTN
+                          : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-white/[0.06] dark:hover:text-white',
                       )}
                     >
                       {opt.label}
@@ -565,54 +670,51 @@ export function ChatSettingsModal({
                 })}
               </div>
             </div>
-          </div>
+          </section>
 
-          <div className="space-y-3">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-              4. Device Storage, Web Sync &amp; Backup
-            </p>
+          {/* 4. Device Storage, Web Sync & Backup */}
+          <section className="space-y-2.5">
+            <h4 className="px-1 text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+              Device Storage, Web Sync &amp; Backup
+            </h4>
 
             {/* On-Device IndexedDB Storage Summary */}
-            <div className="space-y-3 rounded-2xl bg-muted/60 p-3.5 dark:bg-[#141A1F]">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5">
-                  <span className="flex size-9 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                    <HardDrive className="size-4" aria-hidden="true" />
-                  </span>
-                  <div>
-                    <p className="text-xs font-bold text-foreground">
-                      Saved on This Device:{' '}
-                      <span className="font-mono text-emerald-600 dark:text-emerald-400">
-                        {formatStorageBytes(storageStats?.totalBytes ?? 0)}
-                      </span>
-                    </p>
-                    <p className="text-[11px] text-muted-foreground">
-                      {storageStats?.totalMessages ?? 0} messages ·{' '}
-                      {storageStats?.totalMediaCount ?? 0} media files cached locally
-                    </p>
-                  </div>
-                </div>
-                <span className="rounded-full bg-[#0095F6]/15 px-2.5 py-1 text-[10px] font-bold text-[#0077CC] dark:text-[#0095F6]">
-                  Cloud: {CLOUD_MEDIA_RETENTION_DAYS}d Media · {CLOUD_TEXT_RETENTION_DAYS}d Text
+            <div className="space-y-3.5 rounded-2xl border border-zinc-200/80 bg-zinc-50/90 p-4 dark:border-white/[0.07] dark:bg-[#111116]">
+              <div className="flex items-center gap-3">
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-violet-500/12 text-violet-600 dark:bg-violet-500/18 dark:text-violet-300">
+                  <HardDrive className="size-4" aria-hidden="true" />
                 </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-[13px] font-semibold text-zinc-950 dark:text-white">
+                    Saved on This Device ·{' '}
+                    <span className="font-mono tabular-nums text-violet-600 dark:text-violet-300">
+                      {formatStorageBytes(storageStats?.totalBytes ?? 0)}
+                    </span>
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+                    {storageStats?.totalMessages ?? 0} messages ·{' '}
+                    {storageStats?.totalMediaCount ?? 0} media · Cloud {CLOUD_MEDIA_RETENTION_DAYS}d
+                    media / {CLOUD_TEXT_RETENTION_DAYS}d text
+                  </p>
+                </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-card/85 p-2 text-center dark:bg-[#0B1014]">
-                <div>
-                  <p className="text-[10px] text-muted-foreground">Photos</p>
-                  <p className="font-mono text-xs font-bold text-foreground tabular-nums">
+              <div className="grid grid-cols-3 divide-x divide-zinc-200/80 rounded-xl border border-zinc-200/80 bg-white py-2.5 text-center dark:divide-white/[0.08] dark:border-white/[0.08] dark:bg-black">
+                <div className="px-2">
+                  <p className="text-[10.5px] text-zinc-500 dark:text-zinc-400">Photos</p>
+                  <p className="mt-0.5 font-mono text-xs font-bold text-zinc-950 tabular-nums dark:text-white">
                     {formatStorageBytes(storageStats?.imagesBytes ?? 0)}
                   </p>
                 </div>
-                <div>
-                  <p className="text-[10px] text-muted-foreground">Voice Notes</p>
-                  <p className="font-mono text-xs font-bold text-foreground tabular-nums">
+                <div className="px-2">
+                  <p className="text-[10.5px] text-zinc-500 dark:text-zinc-400">Voice</p>
+                  <p className="mt-0.5 font-mono text-xs font-bold text-zinc-950 tabular-nums dark:text-white">
                     {formatStorageBytes(storageStats?.voiceBytes ?? 0)}
                   </p>
                 </div>
-                <div>
-                  <p className="text-[10px] text-muted-foreground">Files &amp; Text</p>
-                  <p className="font-mono text-xs font-bold text-foreground tabular-nums">
+                <div className="px-2">
+                  <p className="text-[10.5px] text-zinc-500 dark:text-zinc-400">Files &amp; Text</p>
+                  <p className="mt-0.5 font-mono text-xs font-bold text-zinc-950 tabular-nums dark:text-white">
                     {formatStorageBytes(
                       (storageStats?.pdfBytes ?? 0) +
                         (storageStats?.otherMediaBytes ?? 0) +
@@ -624,27 +726,27 @@ export function ChatSettingsModal({
 
               {topMediaRooms.length > 0 && onClearRoomMedia && (
                 <div className="space-y-1.5">
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                    Media Stored by Chat (Clearing media keeps text messages)
+                  <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                    Media by Chat (keeps text messages)
                   </p>
-                  <div className="space-y-1">
+                  <div className="space-y-1.5">
                     {topMediaRooms.map((r) => (
                       <div
                         key={r.roomId}
-                        className="flex items-center justify-between gap-2 rounded-xl bg-card/75 px-3 py-2 text-xs dark:bg-[#0B1014]"
+                        className="flex items-center justify-between gap-2.5 rounded-xl border border-zinc-200/70 bg-white px-3 py-2 text-xs dark:border-white/[0.07] dark:bg-black"
                       >
                         <div className="min-w-0">
-                          <p className="truncate font-semibold text-foreground">
+                          <p className="truncate font-semibold text-zinc-950 dark:text-white">
                             {roomTitleLookup?.[r.roomId] || r.roomId}
                           </p>
-                          <p className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                          <p className="font-mono text-[10.5px] text-zinc-500 tabular-nums dark:text-zinc-400">
                             {r.mediaCount} media · {formatStorageBytes(r.mediaBytes)}
                           </p>
                         </div>
                         <button
                           type="button"
                           onClick={() => onClearRoomMedia(r.roomId)}
-                          className="shrink-0 rounded-full bg-amber-500/15 px-2.5 py-1 text-[10px] font-bold text-amber-700 transition-colors hover:bg-amber-500/25 dark:text-amber-300"
+                          className="shrink-0 rounded-lg border border-zinc-200 bg-zinc-100 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-800 transition-colors hover:bg-zinc-200 whitespace-nowrap dark:border-white/10 dark:bg-white/[0.08] dark:text-zinc-200 dark:hover:bg-white/15"
                         >
                           Clear Media
                         </button>
@@ -654,15 +756,15 @@ export function ChatSettingsModal({
                 </div>
               )}
 
-              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {onClearAllCachedMedia && (storageStats?.totalMediaCount ?? 0) > 0 && (
                   <button
                     type="button"
                     onClick={onClearAllCachedMedia}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 px-3.5 py-1.5 text-[11px] font-semibold text-amber-700 transition-colors hover:bg-amber-500/25 dark:text-amber-300"
+                    className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-zinc-200 bg-white px-3.5 text-xs font-semibold text-zinc-800 transition-colors hover:bg-zinc-100 dark:border-white/12 dark:bg-black dark:text-zinc-200 dark:hover:bg-white/[0.08]"
                   >
-                    <Trash2 className="size-3.5" aria-hidden="true" />
-                    <span>Free All Device Media</span>
+                    <Trash2 className="size-3.5 shrink-0 text-zinc-500 dark:text-zinc-400" aria-hidden="true" />
+                    <span className="truncate">Free Device Media</span>
                   </button>
                 )}
                 {onRunCloudCleanupNow && (
@@ -670,41 +772,49 @@ export function ChatSettingsModal({
                     type="button"
                     disabled={cloudCleanupBusy}
                     onClick={onRunCloudCleanupNow}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-card px-3.5 py-1.5 text-[11px] font-semibold text-foreground transition-colors hover:bg-muted disabled:opacity-60 dark:bg-[#0B1014]"
+                    className={cn(
+                      'inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-zinc-200 bg-white px-3.5 text-xs font-semibold text-zinc-900 transition-colors hover:bg-zinc-100 disabled:opacity-60 dark:border-white/12 dark:bg-black dark:text-white dark:hover:bg-white/[0.08]',
+                      !(onClearAllCachedMedia && (storageStats?.totalMediaCount ?? 0) > 0) &&
+                        'sm:col-span-2',
+                    )}
                   >
                     {cloudCleanupBusy ? (
-                      <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                      <Loader2 className="size-3.5 shrink-0 animate-spin text-violet-500" aria-hidden="true" />
                     ) : (
-                      <CloudOff className="size-3.5 text-[#0077CC] dark:text-[#0095F6]" aria-hidden="true" />
+                      <CloudOff className="size-3.5 shrink-0 text-violet-600 dark:text-violet-400" aria-hidden="true" />
                     )}
-                    <span>Clean Expired Cloud Media</span>
+                    <span className="truncate">Clean Expired Cloud Media</span>
                   </button>
                 )}
               </div>
             </div>
 
-            {/* WhatsApp-Web Style Linked Device Sync */}
+            {/* Phone ↔ Web Live Sync */}
             {(onRequestHistoryFromPhone || onPushHistoryToWeb) && (
-              <div className="space-y-2.5 rounded-2xl bg-muted/60 p-3.5 dark:bg-[#141A1F]">
+              <div className="space-y-3 rounded-2xl border border-zinc-200/80 bg-zinc-50/90 p-4 dark:border-white/[0.07] dark:bg-[#111116]">
                 <div className="min-w-0">
-                  <p className="text-xs font-bold text-foreground">
-                    Phone ↔ Web History Sync (WhatsApp Web Style)
+                  <p className="text-[13px] font-semibold text-zinc-950 dark:text-white">
+                    Phone ↔ Web History Sync
                   </p>
-                  <p className="mt-0.5 text-[11px] text-muted-foreground">
-                    Transfer older messages &amp; photos saved on your phone to Web. The temporary
-                    cloud transfer is deleted immediately after sync completes.
+                  <p className="mt-0.5 text-[11.5px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+                    Transfer older messages &amp; media from your phone to Web. Temporary cloud
+                    relay clears right after sync.
                   </p>
                 </div>
 
-                <label className="flex cursor-pointer items-center gap-2 text-[11px] font-medium text-foreground">
-                  <input
-                    type="checkbox"
+                <div
+                  onClick={() => setIncludeMediaInTransfer((prev) => !prev)}
+                  className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-zinc-200/70 bg-white px-3 py-2.5 dark:border-white/[0.07] dark:bg-black"
+                >
+                  <span className="text-xs font-medium text-zinc-800 dark:text-zinc-200">
+                    Include photos &amp; voice notes
+                  </span>
+                  <MessengerSwitch
                     checked={includeMediaInTransfer}
-                    onChange={(e) => setIncludeMediaInTransfer(e.target.checked)}
-                    className="size-3.5 accent-[#0095F6]"
+                    onChange={setIncludeMediaInTransfer}
+                    ariaLabel="Include photos and voice notes in sync and backup"
                   />
-                  <span>Include photos &amp; voice notes in Sync / Backup</span>
-                </label>
+                </div>
 
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {onRequestHistoryFromPhone && (
@@ -712,14 +822,17 @@ export function ChatSettingsModal({
                       type="button"
                       disabled={deviceSyncBusy}
                       onClick={() => onRequestHistoryFromPhone(includeMediaInTransfer)}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0095F6] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#0084DC] disabled:opacity-60"
+                      className={cn(
+                        'inline-flex h-10 items-center justify-center gap-2 rounded-xl px-3.5 text-xs font-semibold transition-all disabled:opacity-60',
+                        VIOLET_GRADIENT_BTN,
+                      )}
                     >
                       {deviceSyncBusy ? (
-                        <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                        <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden="true" />
                       ) : (
-                        <Laptop className="size-3.5" aria-hidden="true" />
+                        <Laptop className="size-3.5 shrink-0" aria-hidden="true" />
                       )}
-                      <span>Sync History from Phone</span>
+                      <span className="truncate">Sync from Phone</span>
                     </button>
                   )}
                   {onPushHistoryToWeb && (
@@ -727,16 +840,16 @@ export function ChatSettingsModal({
                       type="button"
                       disabled={deviceSyncBusy}
                       onClick={() => onPushHistoryToWeb(includeMediaInTransfer)}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-card px-3 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-muted disabled:opacity-60 dark:bg-[#0B1014]"
+                      className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-zinc-200 bg-white px-3.5 text-xs font-semibold text-zinc-900 transition-colors hover:bg-zinc-100 disabled:opacity-60 dark:border-white/12 dark:bg-black dark:text-white dark:hover:bg-white/[0.08]"
                     >
-                      <Smartphone className="size-3.5 text-emerald-500" aria-hidden="true" />
-                      <span>Push Phone History to Web</span>
+                      <Smartphone className="size-3.5 shrink-0 text-violet-600 dark:text-violet-400" aria-hidden="true" />
+                      <span className="truncate">Push Phone to Web</span>
                     </button>
                   )}
                 </div>
 
                 {deviceSyncStatusText && (
-                  <p className="flex items-center gap-1.5 rounded-xl bg-[#0095F6]/12 px-3 py-2 text-[11px] font-semibold text-[#0077CC] dark:text-[#0095F6]">
+                  <p className="flex items-center gap-2 rounded-xl border border-violet-500/25 bg-violet-500/10 px-3 py-2 text-[11.5px] font-medium text-violet-700 dark:text-violet-300">
                     <RefreshCw
                       className={cn('size-3.5 shrink-0', deviceSyncBusy && 'animate-spin')}
                       aria-hidden="true"
@@ -749,23 +862,25 @@ export function ChatSettingsModal({
 
             {/* Local File Backup & Restore */}
             {(onDownloadBackup || onRestoreBackupFile) && (
-              <div className="space-y-2.5 rounded-2xl bg-muted/60 p-3.5 dark:bg-[#141A1F]">
+              <div className="space-y-3 rounded-2xl border border-zinc-200/80 bg-zinc-50/90 p-4 dark:border-white/[0.07] dark:bg-[#111116]">
                 <div className="min-w-0">
-                  <p className="text-xs font-bold text-foreground">Local Chat Backup &amp; Restore</p>
-                  <p className="mt-0.5 text-[11px] text-muted-foreground">
-                    Save a backup file to your phone/PC so you never lose older messages when
-                    switching devices.
+                  <p className="text-[13px] font-semibold text-zinc-950 dark:text-white">
+                    Local Chat Backup &amp; Restore
+                  </p>
+                  <p className="mt-0.5 text-[11.5px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+                    Export a backup file to your device so you never lose messages when switching
+                    phones.
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="grid grid-cols-2 gap-2">
                   {onDownloadBackup && (
                     <button
                       type="button"
                       onClick={() => onDownloadBackup(includeMediaInTransfer)}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-card px-3.5 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-muted dark:bg-[#0B1014]"
+                      className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-zinc-200 bg-white px-3 text-xs font-semibold text-zinc-900 transition-colors hover:bg-zinc-100 dark:border-white/12 dark:bg-black dark:text-white dark:hover:bg-white/[0.08]"
                     >
-                      <Download className="size-3.5 text-[#0077CC] dark:text-[#0095F6]" aria-hidden="true" />
-                      <span>Download Backup</span>
+                      <Download className="size-3.5 shrink-0 text-violet-600 dark:text-violet-400" aria-hidden="true" />
+                      <span className="truncate">Download</span>
                     </button>
                   )}
                   {onRestoreBackupFile && (
@@ -784,56 +899,61 @@ export function ChatSettingsModal({
                       <button
                         type="button"
                         onClick={() => backupFileInputRef.current?.click()}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-card px-3.5 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-muted dark:bg-[#0B1014]"
+                        className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-zinc-200 bg-white px-3 text-xs font-semibold text-zinc-900 transition-colors hover:bg-zinc-100 dark:border-white/12 dark:bg-black dark:text-white dark:hover:bg-white/[0.08]"
                       >
-                        <Upload className="size-3.5 text-emerald-500" aria-hidden="true" />
-                        <span>Restore Backup</span>
+                        <Upload className="size-3.5 shrink-0 text-violet-600 dark:text-violet-400" aria-hidden="true" />
+                        <span className="truncate">Restore</span>
                       </button>
                     </>
                   )}
                 </div>
               </div>
             )}
-          </div>
+          </section>
 
-          <div className="space-y-2.5">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-              5. Chat History Management
-            </p>
+          {/* 5. Chat History Management */}
+          <section className="space-y-2.5">
+            <h4 className="px-1 text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+              Chat History Management
+            </h4>
 
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={onClearCurrentChat}
-                className="inline-flex items-center gap-1.5 rounded-full bg-muted/80 px-4 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-muted dark:bg-[#141A1F] dark:hover:bg-[#1C2329]"
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-xs font-semibold text-zinc-900 transition-colors hover:bg-zinc-100 dark:border-white/10 dark:bg-[#111116] dark:text-white dark:hover:bg-[#181820]"
               >
-                <Trash2 className="size-3.5 text-amber-500" aria-hidden="true" />
-                <span>Clear Current Chat</span>
+                <Trash2 className="size-3.5 shrink-0 text-zinc-500 dark:text-zinc-400" aria-hidden="true" />
+                <span className="truncate">Clear This Chat</span>
               </button>
 
               <button
                 type="button"
                 onClick={onClearAllChats}
-                className="inline-flex items-center gap-1.5 rounded-full bg-red-500/15 px-4 py-2 text-xs font-semibold text-red-500 transition-colors hover:bg-red-500/25"
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-rose-500/25 bg-rose-500/10 px-3 text-xs font-semibold text-rose-600 transition-colors hover:bg-rose-500/18 dark:text-rose-400"
               >
-                <Trash2 className="size-3.5" aria-hidden="true" />
-                <span>Clear All Chats</span>
+                <Trash2 className="size-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">Clear All Chats</span>
               </button>
             </div>
 
             {settingsToast && (
-              <p className="rounded-2xl bg-[#0095F6]/15 px-3.5 py-2 text-xs font-semibold text-[#0077CC] dark:text-[#0095F6]">
+              <p className="rounded-xl border border-violet-500/25 bg-violet-500/10 px-3.5 py-2.5 text-xs font-semibold text-violet-700 dark:text-violet-300">
                 {settingsToast}
               </p>
             )}
-          </div>
+          </section>
         </div>
 
-        <div className="flex items-center justify-end bg-muted/40 px-5 py-3.5 dark:bg-black/40">
+        {/* Sticky Footer */}
+        <div className="flex shrink-0 items-center justify-end border-t border-zinc-200/80 bg-zinc-50/90 px-5 py-3.5 dark:border-white/[0.08] dark:bg-black/80">
           <button
             type="button"
             onClick={onClose}
-            className="rounded-full bg-[#0095F6] px-6 py-2 text-xs font-bold text-white transition-all hover:bg-[#0084DC] active:scale-[0.98]"
+            className={cn(
+              'h-10 rounded-xl px-6 text-xs font-bold transition-all whitespace-nowrap',
+              VIOLET_GRADIENT_BTN,
+            )}
           >
             Done
           </button>

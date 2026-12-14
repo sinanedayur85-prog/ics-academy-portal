@@ -13,6 +13,7 @@ import {
   where,
 } from 'firebase/firestore'
 import { ref as rtdbRef, set as rtdbSet } from 'firebase/database'
+import { getDownloadURL, ref as storageRef, uploadBytes } from 'firebase/storage'
 import {
   ACADEMY_PRINCIPAL,
   OFFICIAL_CLASS_USTHADS,
@@ -30,6 +31,7 @@ import {
   rtdb,
   RTDB_DATABASE_URL,
   sanitizeRtdbKey,
+  storage,
 } from '@/src/lib/firebase'
 
 export type ProfilePhotoActorRole = 'student' | 'usthad' | 'principal'
@@ -46,15 +48,22 @@ const COLLECTION_NAME = 'campusProfilePhotos'
 const RTDB_PROFILE_PHOTOS_PATH = 'campusChatMeta/__profilePhotos'
 const STORAGE_KEY = 'ics_campus_profile_photos_v1'
 const LAST_SYNC_MS_KEY = 'ics_campus_profile_photos_sync_ms_v1'
+const PROFILE_PHOTO_IDB_NAME = 'ics_campus_profile_photos_hd_v1'
+const PROFILE_PHOTO_IDB_STORE = 'photos'
 const PROFILE_PHOTO_SYNC_TTL_MS = 60 * 60 * 1000
 export const PROFILE_PHOTOS_UPDATED_EVENT = 'ics-profile-photos-updated'
-const MAX_AVATAR_URL_LENGTH = 245_000
+
+// Support crystal-clear Ultra-HD portraits up to 3.2 MB in RTDB & IndexedDB
+const MAX_AVATAR_URL_LENGTH = 3_200_000
+// Firestore security rule cap for inline base64 strings (https:// Storage URLs are <200 chars)
+const FIRESTORE_MAX_AVATAR_LENGTH = 245_000
 
 let activeRefCount = 0
 let activeRefreshTimer: number | null = null
 let activeFetchPromise: Promise<void> | null = null
 let hasMigratedLocalPhotos = false
 const inFlightOptimisticUpdates = new Map<string, SyncedProfilePhotoRecord>()
+const memoryHdPhotoRecords: Record<string, SyncedProfilePhotoRecord> = {}
 
 function isValidAvatarUrl(url: string): boolean {
   const clean = url.trim()
@@ -67,28 +76,133 @@ function isValidAvatarUrl(url: string): boolean {
 }
 
 function isValidPortalActorId(actorId: string): boolean {
-  return /^(st[d]?|usthad|principal)-[a-zA-Z0-9_-]+$/.test(actorId) && actorId.length >= 4 && actorId.length <= 64
+  return (
+    /^(st[d]?|usthad|principal)-[a-zA-Z0-9_-]+$/.test(actorId) &&
+    actorId.length >= 4 &&
+    actorId.length <= 64
+  )
+}
+
+function openProfilePhotoIdb(): Promise<IDBDatabase | null> {
+  if (typeof window === 'undefined' || typeof window.indexedDB === 'undefined') {
+    return Promise.resolve(null)
+  }
+  return new Promise((resolve) => {
+    try {
+      const req = window.indexedDB.open(PROFILE_PHOTO_IDB_NAME, 1)
+      req.onupgradeneeded = () => {
+        const idb = req.result
+        if (!idb.objectStoreNames.contains(PROFILE_PHOTO_IDB_STORE)) {
+          idb.createObjectStore(PROFILE_PHOTO_IDB_STORE, { keyPath: 'actorId' })
+        }
+      }
+      req.onsuccess = () => resolve(req.result)
+      req.onerror = () => resolve(null)
+    } catch {
+      resolve(null)
+    }
+  })
+}
+
+async function loadProfilePhotosFromIndexedDb(): Promise<Record<string, SyncedProfilePhotoRecord>> {
+  const idb = await openProfilePhotoIdb()
+  if (!idb) return {}
+  return new Promise((resolve) => {
+    try {
+      const tx = idb.transaction(PROFILE_PHOTO_IDB_STORE, 'readonly')
+      const store = tx.objectStore(PROFILE_PHOTO_IDB_STORE)
+      const req = store.getAll()
+      req.onsuccess = () => {
+        const out: Record<string, SyncedProfilePhotoRecord> = {}
+        const rows = Array.isArray(req.result) ? (req.result as SyncedProfilePhotoRecord[]) : []
+        for (const rec of rows) {
+          if (rec && rec.actorId && typeof rec.avatarUrl === 'string' && isValidAvatarUrl(rec.avatarUrl)) {
+            out[rec.actorId] = rec
+          }
+        }
+        resolve(out)
+      }
+      req.onerror = () => resolve({})
+    } catch {
+      resolve({})
+    }
+  })
+}
+
+async function saveProfilePhotosToIndexedDb(
+  records: Record<string, SyncedProfilePhotoRecord>,
+): Promise<void> {
+  const idb = await openProfilePhotoIdb()
+  if (!idb) return
+  return new Promise((resolve) => {
+    try {
+      const tx = idb.transaction(PROFILE_PHOTO_IDB_STORE, 'readwrite')
+      const store = tx.objectStore(PROFILE_PHOTO_IDB_STORE)
+      for (const rec of Object.values(records)) {
+        if (rec && rec.actorId && isValidAvatarUrl(rec.avatarUrl)) {
+          store.put(rec)
+        }
+      }
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => resolve()
+    } catch {
+      resolve()
+    }
+  })
 }
 
 export function loadCachedProfilePhotos(): Record<string, SyncedProfilePhotoRecord> {
-  if (typeof window === 'undefined') return {}
+  const merged: Record<string, SyncedProfilePhotoRecord> = { ...memoryHdPhotoRecords }
+  if (typeof window === 'undefined') return merged
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY)
-    if (!raw) return {}
-    const parsed = JSON.parse(raw) as Record<string, SyncedProfilePhotoRecord>
-    if (!parsed || typeof parsed !== 'object') return {}
-    return parsed
+    if (raw) {
+      const parsed = JSON.parse(raw) as Record<string, SyncedProfilePhotoRecord>
+      if (parsed && typeof parsed === 'object') {
+        for (const [k, rec] of Object.entries(parsed)) {
+          if (!rec || !isValidAvatarUrl(rec.avatarUrl || '')) continue
+          const existing = merged[k]
+          if (!existing || (rec.updatedAtMs || 0) > (existing.updatedAtMs || 0)) {
+            merged[k] = rec
+          }
+        }
+      }
+    }
   } catch {
-    return {}
+    // Ignore localStorage read errors
   }
+  return merged
 }
 
 function saveCachedProfilePhotos(records: Record<string, SyncedProfilePhotoRecord>): void {
+  for (const [k, rec] of Object.entries(records)) {
+    if (rec && isValidAvatarUrl(rec.avatarUrl || '')) {
+      memoryHdPhotoRecords[k] = rec
+    }
+  }
   if (typeof window === 'undefined') return
+
+  // Always persist full Ultra-HD records into unlimited IndexedDB
+  void saveProfilePhotosToIndexedDb(records)
+
+  // Keep localStorage mirror slim & quota-safe (store URLs + compact photos only)
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(records))
+    const compact: Record<string, SyncedProfilePhotoRecord> = {}
+    let totalChars = 0
+    const sorted = Object.entries(records).sort(
+      (a, b) => (b[1]?.updatedAtMs || 0) - (a[1]?.updatedAtMs || 0),
+    )
+    for (const [k, rec] of sorted) {
+      if (!rec || !isValidAvatarUrl(rec.avatarUrl || '')) continue
+      const isUrl = rec.avatarUrl.startsWith('https://') || rec.avatarUrl.startsWith('/')
+      if (!isUrl && rec.avatarUrl.length > 220_000) continue
+      if (totalChars + rec.avatarUrl.length > 1_600_000) continue
+      compact[k] = rec
+      totalChars += rec.avatarUrl.length
+    }
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(compact))
   } catch {
-    // Ignore localStorage quota limits; Firestore remains source of truth
+    // Ignore localStorage quota limits; IndexedDB + RTDB hold the full HD copies
   }
 }
 
@@ -132,9 +246,61 @@ function isOfflineOrTransientFirestoreError(error: unknown): boolean {
   )
 }
 
+function dataUrlToBlob(dataUrl: string): { blob: Blob; mimeType: string; ext: string } | null {
+  try {
+    const match = dataUrl.match(/^data:(image\/(jpeg|jpg|png|webp));base64,(.+)$/i)
+    if (!match) return null
+    const mimeType = match[1].toLowerCase()
+    const extRaw = match[2].toLowerCase()
+    const ext = extRaw === 'jpeg' ? 'jpg' : extRaw
+    const bin = atob(match[3])
+    const bytes = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i += 1) {
+      bytes[i] = bin.charCodeAt(i)
+    }
+    return { blob: new Blob([bytes], { type: mimeType }), mimeType, ext }
+  } catch {
+    return null
+  }
+}
+
+async function tryUploadProfilePhotoToStorage(
+  canonicalId: string,
+  dataUrl: string,
+): Promise<string | null> {
+  if (typeof window === 'undefined' || isBrowserOffline()) return null
+  if (!dataUrl.startsWith('data:image/')) return null
+  const decoded = dataUrlToBlob(dataUrl)
+  if (!decoded) return null
+
+  const objectPath = `campusProfilePhotos/${sanitizeRtdbKey(canonicalId)}_${Date.now()}.${decoded.ext}`
+  const targetRef = storageRef(storage, objectPath)
+
+  try {
+    const uploaded = await Promise.race<string | null>([
+      (async () => {
+        await uploadBytes(targetRef, decoded.blob, {
+          contentType: decoded.mimeType,
+          cacheControl: 'public, max-age=31536000',
+        })
+        const url = await getDownloadURL(targetRef)
+        return url && url.startsWith('https://') ? url : null
+      })(),
+      new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 3500)),
+    ])
+    return uploaded
+  } catch {
+    return null
+  }
+}
+
 async function persistPhotoDocToFirestore(record: SyncedProfilePhotoRecord): Promise<boolean> {
   const canonicalId = getCanonicalProfilePhotoActorId(record.actorId)
   if (!isValidPortalActorId(canonicalId) || !isValidAvatarUrl(record.avatarUrl)) {
+    return false
+  }
+  // Firestore doc rules cap inline base64 strings at 250 KB; Ultra-HD inline photos sync via RTDB
+  if (record.avatarUrl.length > FIRESTORE_MAX_AVATAR_LENGTH) {
     return false
   }
   if (isBrowserOffline()) {
@@ -246,52 +412,75 @@ export async function saveProfilePhotoToFirestore(input: {
   avatarUrl: string
 }): Promise<boolean> {
   const canonicalId = getCanonicalProfilePhotoActorId(input.actorId)
-  const cleanAvatar = typeof input.avatarUrl === 'string' ? input.avatarUrl.trim() : ''
-  if (!isValidPortalActorId(canonicalId) || !isValidAvatarUrl(cleanAvatar)) {
+  const rawAvatar = typeof input.avatarUrl === 'string' ? input.avatarUrl.trim() : ''
+  if (!isValidPortalActorId(canonicalId) || !isValidAvatarUrl(rawAvatar)) {
     return false
   }
 
-  const record: SyncedProfilePhotoRecord = {
+  const timestamp = Date.now()
+  // 1. Immediate optimistic UI update at full Ultra-HD clarity before network round-trip
+  const optimisticRecord: SyncedProfilePhotoRecord = {
     actorId: canonicalId,
     actorRole: input.actorRole,
     actorName: (input.actorName || canonicalId).trim().slice(0, 120),
-    avatarUrl: cleanAvatar,
-    updatedAtMs: Date.now(),
+    avatarUrl: rawAvatar,
+    updatedAtMs: timestamp,
   }
 
-  // 1. Optimistic immediate update across local state, localStorage, and live UI
-  inFlightOptimisticUpdates.set(canonicalId, record)
+  inFlightOptimisticUpdates.set(canonicalId, optimisticRecord)
   const cached = loadCachedProfilePhotos()
-  cached[canonicalId] = record
+  cached[canonicalId] = optimisticRecord
   saveCachedProfilePhotos(cached)
 
-  if (record.actorRole === 'student') {
-    updateStudentProfilePhoto(canonicalId, cleanAvatar)
+  if (optimisticRecord.actorRole === 'student') {
+    updateStudentProfilePhoto(canonicalId, rawAvatar)
   } else {
-    updateUsthadProfilePhoto(canonicalId, cleanAvatar)
+    updateUsthadProfilePhoto(canonicalId, rawAvatar)
   }
   applyRecordsToApp(cached)
 
-  // 2. Persist to RTDB + Firestore so EVERY student, Usthad, and Principal sees it immediately
+  // 2. Try uploading full cropped Ultra-HD blob to Firebase Storage for permanent CDN URL;
+  // if unavailable, keep full Ultra-HD data URL intact for RTDB + IndexedDB sync (zero quality loss!)
+  const uploadedStorageUrl = await tryUploadProfilePhotoToStorage(canonicalId, rawAvatar)
+  const finalAvatarUrl = uploadedStorageUrl || rawAvatar
+  const finalRecord: SyncedProfilePhotoRecord = {
+    ...optimisticRecord,
+    avatarUrl: finalAvatarUrl,
+  }
+
+  if (uploadedStorageUrl) {
+    inFlightOptimisticUpdates.set(canonicalId, finalRecord)
+    const refreshedCache = loadCachedProfilePhotos()
+    refreshedCache[canonicalId] = finalRecord
+    saveCachedProfilePhotos(refreshedCache)
+    if (finalRecord.actorRole === 'student') {
+      updateStudentProfilePhoto(canonicalId, finalAvatarUrl)
+    } else {
+      updateUsthadProfilePhoto(canonicalId, finalAvatarUrl)
+    }
+    applyRecordsToApp(refreshedCache)
+  }
+
+  // 3. Persist to RTDB (handles multi-MB Ultra-HD seamlessly) + Firestore (when URL or <=245KB)
   const rtdbPath = `${RTDB_PROFILE_PHOTOS_PATH}/${sanitizeRtdbKey(canonicalId)}`
-  const rtdbPromise = rtdbSet(rtdbRef(rtdb, rtdbPath), record)
+  const rtdbPromise = rtdbSet(rtdbRef(rtdb, rtdbPath), finalRecord)
     .then(() => true)
     .catch(() =>
       fetch(`${RTDB_DATABASE_URL}/${rtdbPath}.json`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(record),
+        body: JSON.stringify(finalRecord),
       })
         .then((res) => res.ok)
         .catch(() => false),
     )
 
   try {
-    const [rtdbOk, fsOk] = await Promise.all([rtdbPromise, persistPhotoDocToFirestore(record)])
+    const [rtdbOk, fsOk] = await Promise.all([rtdbPromise, persistPhotoDocToFirestore(finalRecord)])
     return rtdbOk || fsOk
   } finally {
     const latest = inFlightOptimisticUpdates.get(canonicalId)
-    if (latest && latest.updatedAtMs === record.updatedAtMs) {
+    if (latest && latest.updatedAtMs === timestamp) {
       inFlightOptimisticUpdates.delete(canonicalId)
     }
   }
@@ -312,8 +501,10 @@ async function fetchProfilePhotosFromFirestore(force = false): Promise<void> {
   if (activeFetchPromise) return activeFetchPromise
 
   activeFetchPromise = (async () => {
+    const idbCached = await loadProfilePhotosFromIndexedDb()
     const merged: Record<string, SyncedProfilePhotoRecord> = {
       ...loadCachedProfilePhotos(),
+      ...idbCached,
     }
     const mergePhotoEntry = (rawId: string, data: Record<string, unknown>) => {
       const rawActorId = typeof data.actorId === 'string' && data.actorId ? data.actorId : rawId
@@ -325,7 +516,7 @@ async function fetchProfilePhotosFromFirestore(force = false): Promise<void> {
       const updatedAtMs =
         typeof data.updatedAtMs === 'number' && data.updatedAtMs > 0 ? data.updatedAtMs : 1
       const existing = merged[canonicalId]
-      if (!existing || updatedAtMs >= existing.updatedAtMs) {
+      if (!existing || updatedAtMs > existing.updatedAtMs) {
         merged[canonicalId] = {
           actorId: canonicalId,
           actorRole: role,
@@ -399,7 +590,7 @@ async function fetchProfilePhotosFromFirestore(force = false): Promise<void> {
 }
 
 /**
- * Starts cached Firestore synchronization for all campus profile photos (15-min TTL instead of permanent 24/7 listener).
+ * Starts cached Ultra-HD profile photo synchronization (IndexedDB + RTDB + Storage + Firestore).
  * Reference-counted so multiple components can safely call it and clean up on unmount.
  */
 export function startCampusProfilePhotosSync(): () => void {
@@ -409,11 +600,29 @@ export function startCampusProfilePhotosSync(): () => void {
 
   activeRefCount += 1
 
-  // Immediately hydrate from local cache on mount for instant zero-flicker avatars
+  // Immediately hydrate from localStorage & memory cache on mount
   const initialCached = loadCachedProfilePhotos()
   if (Object.keys(initialCached).length > 0) {
     applyRecordsToApp(initialCached)
   }
+
+  // Hydrate full Ultra-HD photos from IndexedDB asynchronously for zero-flicker crisp avatars
+  void loadProfilePhotosFromIndexedDb().then((idbRecords) => {
+    if (Object.keys(idbRecords).length === 0) return
+    const merged: Record<string, SyncedProfilePhotoRecord> = { ...loadCachedProfilePhotos() }
+    let changed = false
+    for (const [k, rec] of Object.entries(idbRecords)) {
+      const existing = merged[k]
+      if (!existing || rec.updatedAtMs >= existing.updatedAtMs) {
+        merged[k] = rec
+        memoryHdPhotoRecords[k] = rec
+        changed = true
+      }
+    }
+    if (changed) {
+      applyRecordsToApp(merged)
+    }
+  })
 
   void fetchProfilePhotosFromFirestore(false)
 

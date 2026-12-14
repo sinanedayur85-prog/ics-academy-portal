@@ -5050,23 +5050,31 @@ export function updateStudentProfilePhoto(studentId: string, avatarUrl: string):
     return false
   }
   SYNCED_PROFILE_PHOTOS[studentId] = cleanAvatar
-  const current = loadAcademyAdminConfig()
-  const existingEdit = current.editedStudents?.[studentId] ?? {}
-  const nextEdited = {
-    ...(current.editedStudents ?? {}),
-    [studentId]: {
-      ...existingEdit,
-      avatarUrl: cleanAvatar,
-    },
+  const isCompactForConfig = !cleanAvatar.startsWith('data:image/') || cleanAvatar.length <= 180_000
+  if (isCompactForConfig) {
+    const current = loadAcademyAdminConfig()
+    const existingEdit = current.editedStudents?.[studentId] ?? {}
+    const nextEdited = {
+      ...(current.editedStudents ?? {}),
+      [studentId]: {
+        ...existingEdit,
+        avatarUrl: cleanAvatar,
+      },
+    }
+    saveAcademyAdminConfig(
+      {
+        ...current,
+        editedStudents: nextEdited,
+      },
+      undefined,
+      ['students'],
+    )
+  } else {
+    applySyncedProfilePhotos({ [studentId]: cleanAvatar })
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('ics-academy-config-updated'))
+    }
   }
-  saveAcademyAdminConfig(
-    {
-      ...current,
-      editedStudents: nextEdited,
-    },
-    undefined,
-    ['students'],
-  )
   return true
 }
 
@@ -5084,23 +5092,31 @@ export function updateUsthadProfilePhoto(actorId: string, avatarUrl: string): bo
     return false
   }
   SYNCED_PROFILE_PHOTOS[canonical] = cleanAvatar
-  const current = loadAcademyAdminConfig()
-  const existingEdit = current.editedUsthads?.[canonical] ?? {}
-  const nextEditedUsthads = {
-    ...(current.editedUsthads ?? {}),
-    [canonical]: {
-      ...existingEdit,
-      avatarUrl: cleanAvatar,
-    },
+  const isCompactForConfig = !cleanAvatar.startsWith('data:image/') || cleanAvatar.length <= 180_000
+  if (isCompactForConfig) {
+    const current = loadAcademyAdminConfig()
+    const existingEdit = current.editedUsthads?.[canonical] ?? {}
+    const nextEditedUsthads = {
+      ...(current.editedUsthads ?? {}),
+      [canonical]: {
+        ...existingEdit,
+        avatarUrl: cleanAvatar,
+      },
+    }
+    saveAcademyAdminConfig(
+      {
+        ...current,
+        editedUsthads: nextEditedUsthads,
+      },
+      undefined,
+      ['usthads'],
+    )
+  } else {
+    applySyncedProfilePhotos({ [canonical]: cleanAvatar })
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('ics-academy-config-updated'))
+    }
   }
-  saveAcademyAdminConfig(
-    {
-      ...current,
-      editedUsthads: nextEditedUsthads,
-    },
-    undefined,
-    ['usthads'],
-  )
   return true
 }
 

@@ -222,14 +222,14 @@ export function ProfilePhotoModal({
               className="max-h-[68svh] w-auto max-w-[92vw] rounded-2xl object-contain shadow-[0_24px_80px_rgba(0,0,0,0.75)] ring-1 ring-white/15 animate-in zoom-in-95 duration-200"
             />
             {pendingPreviewUrl ? (
-              <span className="mt-3 rounded-full bg-[#0095F6]/20 px-3 py-1 text-xs font-semibold text-[#38BDF8] ring-1 ring-[#38BDF8]/30">
-                New Photo Preview — Tap Save to apply
+              <span className="mt-3 rounded-full bg-violet-500/20 px-3 py-1 text-xs font-semibold text-violet-300 ring-1 ring-violet-400/35">
+                HD Preview Ready — Tap Save to apply
               </span>
             ) : null}
           </div>
         ) : (
           <div className="flex max-w-sm flex-col items-center rounded-3xl border border-white/15 bg-white/[0.06] px-6 py-8 text-center">
-            <div className="flex size-16 items-center justify-center rounded-full bg-[#0095F6]/20 text-[#38BDF8]">
+            <div className="flex size-16 items-center justify-center rounded-full bg-violet-500/20 text-violet-300">
               <ImagePlus className="size-8" aria-hidden="true" />
             </div>
             <p className="mt-4 font-display text-lg font-semibold text-white">
@@ -283,7 +283,7 @@ export function ProfilePhotoModal({
                 type="button"
                 onClick={() => void handleSavePhoto()}
                 disabled={isProcessing || isSaving}
-                className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-[#0095F6] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#0084DC] active:scale-[0.98] disabled:opacity-50"
+                className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-gradient-to-tr from-[#7C3AED] via-[#8B5CF6] to-[#C026D3] px-4 text-sm font-semibold text-white shadow-sm shadow-violet-600/25 transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-50"
               >
                 {isSaving ? (
                   <Loader2 className="size-4 animate-spin" aria-hidden="true" />
@@ -298,7 +298,7 @@ export function ProfilePhotoModal({
               type="button"
               onClick={openPhotoPicker}
               disabled={isProcessing || isSaving}
-              className="flex h-12 w-full items-center justify-center gap-2.5 rounded-2xl bg-[#0095F6] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#0084DC] active:scale-[0.98] disabled:opacity-50"
+              className="flex h-12 w-full items-center justify-center gap-2.5 rounded-2xl bg-gradient-to-tr from-[#7C3AED] via-[#8B5CF6] to-[#C026D3] px-5 text-sm font-semibold text-white shadow-sm shadow-violet-600/25 transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-50"
             >
               <Camera className="size-4.5" aria-hidden="true" />
               {hasPhoto ? 'Change Profile Photo' : 'Upload Profile Photo'}

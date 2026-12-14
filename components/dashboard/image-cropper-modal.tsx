@@ -24,8 +24,8 @@ export function ImageCropperModal({
   title = 'Crop & Adjust Photo',
   subtitle = 'Drag to reposition · Pinch or slide to zoom',
   confirmLabel = 'Apply Photo',
-  outputSize = 512,
-  maxDataUrlBytes = 135_000,
+  outputSize = 2048,
+  maxDataUrlBytes = 2_400_000,
   onCancel,
   onConfirm,
 }: ImageCropperModalProps) {
@@ -185,40 +185,79 @@ export function ImageCropperModal({
     setIsExporting(true)
     try {
       const { baseScale } = getBaseMetrics(imgMeta, rotation)
-      const renderCropped = (size: number, quality: number) => {
-        const canvas = document.createElement('canvas')
-        canvas.width = size
-        canvas.height = size
-        const ctx = canvas.getContext('2d')
+      // Preserve true native sharpness of the cropped area up to outputSize (default 2048px)
+      const naturalCropPx = Math.round(STAGE_SIZE / Math.max(baseScale * zoom, 0.0001))
+      const idealSize = Math.max(256, Math.min(outputSize, naturalCropPx))
+
+      const buildCroppedCanvas = (targetSize: number): HTMLCanvasElement => {
+        // When downscaling from very high-resolution cameras (>2x target), render an intermediate
+        // 2x super-sampled crop first and step down cleanly so fine detail never blurs.
+        const shouldSuperSample = naturalCropPx > targetSize * 1.85 && targetSize * 2 <= 4096
+        const renderSize = shouldSuperSample ? targetSize * 2 : targetSize
+
+        const srcCanvas = document.createElement('canvas')
+        srcCanvas.width = renderSize
+        srcCanvas.height = renderSize
+        const ctx = srcCanvas.getContext('2d')
         if (!ctx) throw new Error('Canvas unavailable')
 
-        ctx.fillStyle = '#0B1014'
-        ctx.fillRect(0, 0, size, size)
+        ctx.fillStyle = '#050507'
+        ctx.fillRect(0, 0, renderSize, renderSize)
         ctx.imageSmoothingEnabled = true
         ctx.imageSmoothingQuality = 'high'
 
-        const ratio = size / STAGE_SIZE
+        const ratio = renderSize / STAGE_SIZE
         const totalScale = baseScale * zoom * ratio
 
         ctx.save()
-        ctx.translate(size / 2 + offset.x * ratio, size / 2 + offset.y * ratio)
+        ctx.translate(renderSize / 2 + offset.x * ratio, renderSize / 2 + offset.y * ratio)
         ctx.rotate((rotation * Math.PI) / 180)
         ctx.scale(totalScale, totalScale)
         ctx.drawImage(imgRef.current!, -imgMeta.w / 2, -imgMeta.h / 2)
         ctx.restore()
 
+        if (!shouldSuperSample) return srcCanvas
+
+        const finalCanvas = document.createElement('canvas')
+        finalCanvas.width = targetSize
+        finalCanvas.height = targetSize
+        const finalCtx = finalCanvas.getContext('2d')
+        if (!finalCtx) return srcCanvas
+        finalCtx.imageSmoothingEnabled = true
+        finalCtx.imageSmoothingQuality = 'high'
+        finalCtx.drawImage(srcCanvas, 0, 0, targetSize, targetSize)
+        return finalCanvas
+      }
+
+      const encodeCanvasHighClarity = (canvas: HTMLCanvasElement, quality: number): string => {
+        try {
+          const webp = canvas.toDataURL('image/webp', quality)
+          if (webp.startsWith('data:image/webp;base64,')) {
+            return webp
+          }
+        } catch {
+          // Fall back to high-quality JPEG
+        }
         return canvas.toDataURL('image/jpeg', quality)
       }
 
-      let dataUrl = renderCropped(outputSize, 0.86)
+      // First pass: full native sharpness (up to 2048x2048) at 0.95 ultra-high clarity
+      const primaryCanvas = buildCroppedCanvas(idealSize)
+      let dataUrl = encodeCanvasHighClarity(primaryCanvas, 0.95)
+
       if (dataUrl.length > maxDataUrlBytes) {
-        dataUrl = renderCropped(outputSize, 0.74)
+        dataUrl = encodeCanvasHighClarity(primaryCanvas, 0.92)
       }
-      if (dataUrl.length > maxDataUrlBytes * 1.25) {
-        dataUrl = renderCropped(Math.min(384, outputSize), 0.7)
+      if (dataUrl.length > maxDataUrlBytes) {
+        dataUrl = encodeCanvasHighClarity(primaryCanvas, 0.89)
       }
-      if (dataUrl.length > maxDataUrlBytes * 1.5) {
-        dataUrl = renderCropped(320, 0.64)
+      if (dataUrl.length > maxDataUrlBytes && idealSize > 1600) {
+        const hdCanvas = buildCroppedCanvas(1600)
+        dataUrl = encodeCanvasHighClarity(hdCanvas, 0.92)
+      }
+      if (dataUrl.length > maxDataUrlBytes && idealSize > 1280) {
+        const crispCanvas = buildCroppedCanvas(1280)
+        dataUrl = encodeCanvasHighClarity(crispCanvas, 0.9)
       }
 
       await onConfirm(dataUrl)
@@ -269,7 +308,7 @@ export function ImageCropperModal({
           </div>
         ) : !metrics ? (
           <div className="flex flex-col items-center gap-3 text-white/75">
-            <Loader2 className="size-8 animate-spin text-[#0095F6]" aria-hidden="true" />
+            <Loader2 className="size-8 animate-spin text-violet-400" aria-hidden="true" />
             <p className="text-xs font-medium">Loading photo…</p>
           </div>
         ) : (
@@ -344,7 +383,7 @@ export function ImageCropperModal({
                 value={zoom}
                 onChange={(e) => handleZoomChange(Number(e.target.value))}
                 aria-label="Zoom level"
-                className="h-1.5 flex-1 cursor-pointer appearance-none rounded-full bg-white/20 accent-[#0095F6]"
+                className="h-1.5 flex-1 cursor-pointer appearance-none rounded-full bg-white/20 accent-violet-500"
               />
               <button
                 type="button"
@@ -383,7 +422,7 @@ export function ImageCropperModal({
             type="button"
             onClick={() => void handleConfirmCrop()}
             disabled={isExporting || !metrics || Boolean(loadError)}
-            className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-[#0095F6] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#0084DC] active:scale-[0.98] disabled:opacity-50"
+            className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-gradient-to-tr from-[#7C3AED] via-[#8B5CF6] to-[#C026D3] px-4 text-sm font-semibold text-white shadow-sm shadow-violet-600/25 transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-50"
           >
             {isExporting ? (
               <Loader2 className="size-4 animate-spin" aria-hidden="true" />
