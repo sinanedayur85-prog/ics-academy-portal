@@ -143,26 +143,33 @@ function PickerModalShell({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault()
+        e.stopPropagation()
+        e.stopImmediatePropagation()
         onClose()
       }
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [open, onClose])
 
   if (!open || typeof document === 'undefined') return null
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[120] flex items-end justify-center bg-black/55 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+      className="fixed inset-0 z-[9990] flex items-end justify-center bg-black/55 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={title}
+      onClick={(e) => e.stopPropagation()}
       onMouseDown={(e) => {
+        e.stopPropagation()
         if (e.target === e.currentTarget) onClose()
       }}
     >
-      <div className="w-full max-w-[360px] overflow-hidden rounded-t-3xl border border-border/70 bg-card text-foreground shadow-2xl sm:rounded-3xl dark:bg-[#121921]">
+      <div
+        className="w-full max-w-[360px] overflow-hidden rounded-t-3xl border border-border/70 bg-card text-foreground shadow-2xl sm:rounded-3xl dark:bg-[#121921]"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex items-center justify-between gap-3 border-b border-border/50 px-4 py-3.5">
           <div className="min-w-0">
             <h3 className="truncate font-display text-sm font-bold text-foreground">{title}</h3>
