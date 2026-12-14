@@ -17,6 +17,7 @@ import {
   Send,
   ShieldAlert,
   Trash2,
+  Unlock,
   UserCheck,
   UserMinus,
   UserX,
@@ -197,6 +198,9 @@ export function ClassLeaderAttendanceCard({
     () => initialExpandedPeriodIndex,
   )
   const [notHeldReasonOpen, setNotHeldReasonOpen] = useState<boolean>(false)
+  const [unlockedSameDayLeaveKeys, setUnlockedSameDayLeaveKeys] = useState<
+    Record<string, boolean>
+  >({})
   const [reportStudent, setReportStudent] = useState<Student | null>(null)
   const [configVersion, setConfigVersion] = useState(0)
   const lastDraftInitKeyRef = useRef<string>('')
@@ -399,13 +403,50 @@ export function ClassLeaderAttendanceCard({
       Object.keys(existingSubmission.records ?? {}).length > 0,
   )
 
-  const isAutoNotHeldByUsthadLeave = Boolean(
-    activePeriodUsthadLeave &&
+  const canUnlockActivePeriodLeave = Boolean(
+    isStaffViewer &&
+      !isEditingLocked &&
+      activePeriodUsthadLeave?.canUnlockSameDayReturn &&
       !isAssignedSubstituteForActivePeriod &&
       !isExistingActivePeriodConducted &&
       existingSubmission?.sessionStatus !== 'substituted' &&
       draftSessionStatus !== 'substituted',
   )
+
+  const isActivePeriodSameDayUnlocked = Boolean(
+    canUnlockActivePeriodLeave && unlockedSameDayLeaveKeys[currentSubmissionKey],
+  )
+
+  const isAutoNotHeldByUsthadLeave = Boolean(
+    activePeriodUsthadLeave &&
+      !isAssignedSubstituteForActivePeriod &&
+      !isExistingActivePeriodConducted &&
+      !isActivePeriodSameDayUnlocked &&
+      existingSubmission?.sessionStatus !== 'substituted' &&
+      draftSessionStatus !== 'substituted',
+  )
+
+  function handleUnlockSameDayLeavePeriod() {
+    if (!canUnlockActivePeriodLeave) return
+    setUnlockedSameDayLeaveKeys((prev) => ({
+      ...prev,
+      [currentSubmissionKey]: true,
+    }))
+    setDraftSessionStatus('conducted')
+    setNotHeldReasonOpen(false)
+    setJustSubmittedMessage(null)
+  }
+
+  function handleRelockSameDayLeavePeriod() {
+    setUnlockedSameDayLeaveKeys((prev) => {
+      if (!prev[currentSubmissionKey]) return prev
+      const next = { ...prev }
+      delete next[currentSubmissionKey]
+      return next
+    })
+    setNotHeldReasonOpen(false)
+    setJustSubmittedMessage(null)
+  }
 
   useEffect(() => {
     ensureStudentLeavesRtdbSync()
@@ -1226,17 +1267,17 @@ export function ClassLeaderAttendanceCard({
               <button
                 type="button"
                 role="radio"
-                disabled={isEditingLocked}
-                aria-checked={draftSessionStatus === 'conducted'}
+                disabled={isEditingLocked || isAutoNotHeldByUsthadLeave}
+                aria-checked={!isSessionNotHeld && draftSessionStatus === 'conducted'}
                 onClick={() => {
-                  if (isEditingLocked) return
+                  if (isEditingLocked || isAutoNotHeldByUsthadLeave) return
                   setDraftSessionStatus('conducted')
                   setNotHeldReasonOpen(false)
                   setJustSubmittedMessage(null)
                 }}
                 className={cn(
                   'inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold transition-all active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50',
-                  draftSessionStatus === 'conducted'
+                  !isSessionNotHeld && draftSessionStatus === 'conducted'
                     ? 'bg-emerald-500/18 text-emerald-700 dark:text-emerald-400'
                     : 'bg-card text-muted-foreground hover:bg-muted hover:text-foreground',
                 )}
@@ -1249,16 +1290,20 @@ export function ClassLeaderAttendanceCard({
                 type="button"
                 role="radio"
                 disabled={isEditingLocked}
-                aria-checked={draftSessionStatus === 'not-held'}
+                aria-checked={isSessionNotHeld}
                 onClick={() => {
                   if (isEditingLocked) return
+                  if (isActivePeriodSameDayUnlocked) {
+                    handleRelockSameDayLeavePeriod()
+                    return
+                  }
                   setDraftSessionStatus('not-held')
                   setNotHeldReasonOpen(true)
                   setJustSubmittedMessage(null)
                 }}
                 className={cn(
                   'inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold transition-all active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50',
-                  draftSessionStatus === 'not-held'
+                  isSessionNotHeld
                     ? 'bg-red-500/20 text-red-700 dark:text-red-300'
                     : 'bg-card text-muted-foreground hover:bg-red-500/10 hover:text-red-500',
                 )}
@@ -1269,8 +1314,68 @@ export function ClassLeaderAttendanceCard({
             </div>
           </div>
 
-          {/* Reason Controls when Not Held (Auto-closes immediately after selecting a reason) */}
-          {isSessionNotHeld && (
+          {isActivePeriodSameDayUnlocked && activePeriodUsthadLeave && (
+            <div className="flex flex-col justify-between gap-2.5 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-3 sm:flex-row sm:items-center">
+              <div className="flex items-start gap-2.5">
+                <Unlock
+                  className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400"
+                  aria-hidden="true"
+                />
+                <div className="flex flex-col gap-0.5">
+                  <p className="text-xs font-bold text-emerald-800 dark:text-emerald-300">
+                    Period Unlocked (Same-Day Return)
+                  </p>
+                  <p className="text-xs text-emerald-700/90 dark:text-emerald-300/90">
+                    Only {activePeriod.label} is unlocked for make-up attendance. Other periods during your leave ({activePeriodUsthadLeave.sinceTime} – {activePeriodUsthadLeave.returnTime}) remain Not Held.
+                  </p>
+                </div>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={handleRelockSameDayLeavePeriod}
+                className="h-9 rounded-full border-emerald-500/35 px-3.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-300 whitespace-nowrap shrink-0"
+              >
+                <Lock className="mr-1.5 size-3.5" aria-hidden="true" />
+                Keep Not Held
+              </Button>
+            </div>
+          )}
+
+          {/* Auto Not Held by Usthad Leave Lock Panel (with selective per-period Unlock ONLY on same-day return) */}
+          {isAutoNotHeldByUsthadLeave && activePeriodUsthadLeave ? (
+            <div className="flex flex-col justify-between gap-3 border-t border-border/40 pt-3 sm:flex-row sm:items-center">
+              <div className="flex items-start gap-2.5">
+                <Lock className="mt-0.5 size-4 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
+                <div className="flex flex-col gap-0.5">
+                  <p className="text-xs font-bold text-red-700 dark:text-red-300">
+                    {canUnlockActivePeriodLeave
+                      ? 'Auto Not Held (Same-Day Return) — Unlock this period to mark make-up attendance'
+                      : 'Auto Not Held — Usthad On Registered Leave'}
+                  </p>
+                  <p className="text-xs text-red-600/90 dark:text-red-300/90">
+                    {canUnlockActivePeriodLeave
+                      ? `${activePeriodUsthadLeave.usthadName} left at ${activePeriodUsthadLeave.sinceTime} and returned the same day at ${activePeriodUsthadLeave.returnTime}. Unlock only this period if you took a make-up class — other periods stay locked.`
+                      : activePeriodUsthadLeave.isReturned && activePeriodUsthadLeave.returnDate
+                        ? `${activePeriodUsthadLeave.usthadName} returned on ${activePeriodUsthadLeave.returnDate} (${activePeriodUsthadLeave.returnTime || ''}). Unlocking is only available when returning on the same day.`
+                        : `${activePeriodUsthadLeave.usthadName} is on leave since ${activePeriodUsthadLeave.sinceDate} ${activePeriodUsthadLeave.sinceTime}. Periods during leave stay locked until a same-day return is registered.`}
+                  </p>
+                </div>
+              </div>
+              {canUnlockActivePeriodLeave && (
+                <Button
+                  type="button"
+                  onClick={handleUnlockSameDayLeavePeriod}
+                  className="h-10 rounded-full bg-[#0095F6] px-4 text-xs font-semibold text-white hover:bg-[#0077CC] whitespace-nowrap shrink-0"
+                >
+                  <Unlock className="mr-1.5 size-4" aria-hidden="true" />
+                  Unlock {activePeriod.label}
+                </Button>
+              )}
+            </div>
+          ) : isSessionNotHeld ? (
+            /* Reason Controls when Manually Not Held (Auto-closes immediately after selecting a reason) */
             <div className="flex flex-col gap-3 border-t border-border/40 pt-3">
               <div className="flex flex-col gap-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1352,42 +1457,40 @@ export function ClassLeaderAttendanceCard({
                 )}
               </div>
 
-              {isSessionNotHeld && (
-                <div className="flex flex-col justify-between gap-3 rounded-2xl bg-red-500/12 p-3.5 sm:flex-row sm:items-center">
-                  <div className="flex items-start gap-2.5">
-                    <Lock className="mt-0.5 size-4 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
-                    <div className="flex flex-col gap-0.5">
-                      <p className="text-xs font-bold text-red-700 dark:text-red-300">
-                        Student Attendance Locked — Cannot record attendance when class is not held
-                      </p>
-                      <p className="text-xs text-red-600/90 dark:text-red-300/90">
-                        Present / Absent / Leave controls are locked because the Usthad did not take this period. This status is visible on the Principal Dashboard.
-                      </p>
-                    </div>
+              <div className="flex flex-col justify-between gap-3 rounded-2xl bg-red-500/12 p-3.5 sm:flex-row sm:items-center">
+                <div className="flex items-start gap-2.5">
+                  <Lock className="mt-0.5 size-4 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
+                  <div className="flex flex-col gap-0.5">
+                    <p className="text-xs font-bold text-red-700 dark:text-red-300">
+                      Student Attendance Locked — Cannot record attendance when class is not held
+                    </p>
+                    <p className="text-xs text-red-600/90 dark:text-red-300/90">
+                      Present / Absent / Leave controls are locked because the Usthad did not take this period. This status is visible on the Principal Dashboard.
+                    </p>
                   </div>
-                  <Button
-                    id={`confirm-not-held-btn-${leader.className}-${activePeriod.index}`}
-                    type="button"
-                    disabled={
-                      isEditingLocked ||
-                      !resolvedNotHeldReason ||
-                      Boolean(existingSubmission && !hasUnsavedChanges)
-                    }
-                    onClick={handleSaveClassNotHeld}
-                    className={cn(
-                      'h-10 rounded-full bg-red-600 px-4 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50 whitespace-nowrap shrink-0',
-                      initialAction === 'not_held' && 'ring-4 ring-red-500/40 animate-pulse',
-                    )}
-                  >
-                    <ShieldAlert className="mr-1.5 size-4" aria-hidden="true" />
-                    {existingSubmission?.sessionStatus === 'not-held' && !hasUnsavedChanges
-                      ? 'Class Not Held Saved ✓'
-                      : 'Confirm Class Not Held'}
-                  </Button>
                 </div>
-              )}
+                <Button
+                  id={`confirm-not-held-btn-${leader.className}-${activePeriod.index}`}
+                  type="button"
+                  disabled={
+                    isEditingLocked ||
+                    !resolvedNotHeldReason ||
+                    Boolean(existingSubmission && !hasUnsavedChanges)
+                  }
+                  onClick={handleSaveClassNotHeld}
+                  className={cn(
+                    'h-10 rounded-full bg-red-600 px-4 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50 whitespace-nowrap shrink-0',
+                    initialAction === 'not_held' && 'ring-4 ring-red-500/40 animate-pulse',
+                  )}
+                >
+                  <ShieldAlert className="mr-1.5 size-4" aria-hidden="true" />
+                  {existingSubmission?.sessionStatus === 'not-held' && !hasUnsavedChanges
+                    ? 'Class Not Held Saved ✓'
+                    : 'Confirm Class Not Held'}
+                </Button>
+              </div>
             </div>
-          )}
+          ) : null}
         </div>
 
         {/* Active Period Banner + Live Counters */}
@@ -1611,7 +1714,7 @@ export function ClassLeaderAttendanceCard({
         {/* Student Roster List for Selected Period */}
         <div className="relative overflow-hidden rounded-2xl bg-muted/35">
           {isSessionNotHeld && (
-            <div className="flex items-center justify-between gap-3 bg-red-500/15 px-4 py-3 text-xs text-red-700 dark:text-red-300">
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-red-500/15 px-4 py-3 text-xs text-red-700 dark:text-red-300">
               <div className="flex items-start gap-2 font-semibold">
                 <AlertTriangle className="mt-0.5 size-4 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
                 <span>
@@ -1622,6 +1725,17 @@ export function ClassLeaderAttendanceCard({
                     : `Student attendance is locked because ${activePeriod.label} (${activePeriod.subject}) was not held.`}
                 </span>
               </div>
+              {isAutoNotHeldByUsthadLeave && canUnlockActivePeriodLeave && (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={handleUnlockSameDayLeavePeriod}
+                  className="h-8 rounded-full bg-[#0095F6] px-3 text-[11px] font-semibold text-white hover:bg-[#0077CC] whitespace-nowrap shrink-0"
+                >
+                  <Unlock className="mr-1 size-3.5" aria-hidden="true" />
+                  Unlock Period
+                </Button>
+              )}
             </div>
           )}
 
@@ -2061,6 +2175,12 @@ export function ClassLeaderAttendanceCard({
               <p className="text-xs font-medium text-amber-700 dark:text-amber-400">
                 Locked: Only {activePeriod.teacher} or the Class Leader can record/edit attendance for {activePeriod.label}.
               </p>
+            ) : isAutoNotHeldByUsthadLeave ? (
+              <p className="text-xs text-red-600 dark:text-red-400">
+                {canUnlockActivePeriodLeave
+                  ? `This period is Auto Not Held from your same-day leave. Click "Unlock ${activePeriod.label}" to record make-up attendance for this period only.`
+                  : 'Locked as Auto Not Held due to registered Usthad leave.'}
+              </p>
             ) : isSessionNotHeld ? (
               <p className="text-xs text-red-600 dark:text-red-400">
                 Click &ldquo;Record Class Not Held&rdquo; if the Usthad did not conduct this period. Student attendance will be locked.
@@ -2088,46 +2208,68 @@ export function ClassLeaderAttendanceCard({
               </Button>
             ) : null}
 
-            <Button
-              type="button"
-              disabled={isEditingLocked || Boolean(existingSubmission && !hasUnsavedChanges)}
-              onClick={handleSubmitPeriodAttendance}
-              className={cn(
-                'h-11 rounded-full px-6 text-sm font-semibold whitespace-nowrap shrink-0 disabled:opacity-55',
-                isSessionNotHeld
-                  ? 'bg-red-600 text-white hover:bg-red-700'
-                  : 'bg-[#0095F6] text-white hover:bg-[#0077CC]',
-              )}
-            >
-              {isLockedByUsthadForLeader ? (
-                <>
-                  <Lock className="mr-2 size-4" aria-hidden="true" />
-                  Locked by Usthad
-                </>
-              ) : isPeriodLockedForUsthad ? (
-                <>
-                  <Lock className="mr-2 size-4" aria-hidden="true" />
-                  {activePeriod.teacher} Only
-                </>
-              ) : existingSubmission && !hasUnsavedChanges ? (
-                <>
-                  <Check className="mr-2 size-4" aria-hidden="true" />
-                  {activePeriod.label} Saved
-                </>
-              ) : isSessionNotHeld ? (
-                <>
-                  <Ban className="mr-2 size-4" aria-hidden="true" />
-                  Record {activePeriod.label} Not Held
-                </>
+            {isAutoNotHeldByUsthadLeave ? (
+              canUnlockActivePeriodLeave ? (
+                <Button
+                  type="button"
+                  onClick={handleUnlockSameDayLeavePeriod}
+                  className="h-11 rounded-full bg-[#0095F6] px-6 text-sm font-semibold text-white hover:bg-[#0077CC] whitespace-nowrap shrink-0"
+                >
+                  <Unlock className="mr-2 size-4" aria-hidden="true" />
+                  Unlock {activePeriod.label}
+                </Button>
               ) : (
-                <>
-                  <Send className="mr-2 size-4" aria-hidden="true" />
-                  {existingSubmission
-                    ? `Update ${activePeriod.label} Attendance`
-                    : `Submit ${activePeriod.label} Attendance`}
-                </>
-              )}
-            </Button>
+                <Button
+                  type="button"
+                  disabled
+                  className="h-11 rounded-full bg-red-600 px-6 text-sm font-semibold text-white whitespace-nowrap shrink-0 disabled:opacity-55"
+                >
+                  <Lock className="mr-2 size-4" aria-hidden="true" />
+                  Not Held (On Leave)
+                </Button>
+              )
+            ) : (
+              <Button
+                type="button"
+                disabled={isEditingLocked || Boolean(existingSubmission && !hasUnsavedChanges)}
+                onClick={handleSubmitPeriodAttendance}
+                className={cn(
+                  'h-11 rounded-full px-6 text-sm font-semibold whitespace-nowrap shrink-0 disabled:opacity-55',
+                  isSessionNotHeld
+                    ? 'bg-red-600 text-white hover:bg-red-700'
+                    : 'bg-[#0095F6] text-white hover:bg-[#0077CC]',
+                )}
+              >
+                {isLockedByUsthadForLeader ? (
+                  <>
+                    <Lock className="mr-2 size-4" aria-hidden="true" />
+                    Locked by Usthad
+                  </>
+                ) : isPeriodLockedForUsthad ? (
+                  <>
+                    <Lock className="mr-2 size-4" aria-hidden="true" />
+                    {activePeriod.teacher} Only
+                  </>
+                ) : existingSubmission && !hasUnsavedChanges ? (
+                  <>
+                    <Check className="mr-2 size-4" aria-hidden="true" />
+                    {activePeriod.label} Saved
+                  </>
+                ) : isSessionNotHeld ? (
+                  <>
+                    <Ban className="mr-2 size-4" aria-hidden="true" />
+                    Record {activePeriod.label} Not Held
+                  </>
+                ) : (
+                  <>
+                    <Send className="mr-2 size-4" aria-hidden="true" />
+                    {existingSubmission
+                      ? `Update ${activePeriod.label} Attendance`
+                      : `Submit ${activePeriod.label} Attendance`}
+                  </>
+                )}
+              </Button>
+            )}
           </div>
         </div>
           </>
@@ -2391,7 +2533,11 @@ export function ClassLeaderAttendanceCard({
                             )}
                           >
                             <Ban className="size-3" aria-hidden="true" />
-                            Not Held
+                            {isStaffViewer &&
+                            isOwnedByRestrictedUsthad &&
+                            periodUsthadLeave?.canUnlockSameDayReturn
+                              ? 'Not Held · Tap to Unlock'
+                              : 'Not Held'}
                           </span>
                         ) : isSubmitted ? (
                           <span

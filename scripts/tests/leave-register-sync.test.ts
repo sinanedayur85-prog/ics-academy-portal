@@ -7,6 +7,7 @@ import {
   getStudentLeaveExecutiveRecipientIds,
   getStudentLeavePrincipalOnlyRecipientIds,
   getUsthadActiveLeaveForDate,
+  getUsthadRegisteredLeaveForPeriod,
   isLeaveDateTimeInFuture,
   LEAVE_RECORDS_UPDATED_EVENT,
   loadActiveOnLeaveStudentsForClass,
@@ -312,6 +313,120 @@ export async function runLeaveRegisterSyncTests(): Promise<number> {
           // Excluding acting Usthad avoids self-notification
           const execExcludingPrincipal = getStudentLeaveExecutiveRecipientIds('usthad-07')
           assert.equal(execExcludingPrincipal.includes('usthad-07'), false)
+        },
+      },
+      {
+        name: 'allows selective per-period unlock ONLY on same-day Usthad return, never on next-day return or active leave',
+        fn: () => {
+          harness.reset()
+
+          // Case 1: Same-day leave (08:00 AM -> 02:00 PM on 14 Dec 2026)
+          const sameDayEntries: UsthadLeaveEntry[] = [
+            {
+              id: 'ulv-sd-dep',
+              usthadId: classUsthad8th.id,
+              usthadName: classUsthad8th.name,
+              staffId: classUsthad8th.staffId,
+              recordType: 'application',
+              dateString: '14 Dec 2026',
+              timeString: '08:00 AM',
+              reason: 'Personal / Family Matter',
+              details: '',
+              createdAtMs: new Date(2026, 11, 14, 8, 0, 0).getTime(),
+            },
+            {
+              id: 'ulv-sd-ret',
+              usthadId: classUsthad8th.id,
+              usthadName: classUsthad8th.name,
+              staffId: classUsthad8th.staffId,
+              recordType: 'return',
+              dateString: '14 Dec 2026',
+              timeString: '02:00 PM',
+              reason: 'Returned to Campus',
+              details: '',
+              createdAtMs: new Date(2026, 11, 14, 14, 0, 0).getTime(),
+            },
+          ]
+          saveUsthadLeaveRecordsLocalAndSync(classUsthad8th.id, sameDayEntries)
+
+          // Before departure -> not marked Not Held
+          assert.equal(
+            getUsthadRegisteredLeaveForPeriod(classUsthad8th, '2026-12-14', '7:00 am – 7:45 am'),
+            null,
+          )
+          // During leave window -> stays Auto Not Held by default, AND eligible for selective Unlock
+          const sameDayMidPeriod = getUsthadRegisteredLeaveForPeriod(
+            classUsthad8th,
+            '2026-12-14',
+            '10:00 am – 10:45 am',
+          )
+          assert.ok(sameDayMidPeriod, 'Expected leave match during 8 AM – 2 PM window')
+          assert.equal(sameDayMidPeriod.isReturned, true)
+          assert.equal(sameDayMidPeriod.canUnlockSameDayReturn, true)
+
+          // At or after return -> not marked Not Held
+          assert.equal(
+            getUsthadRegisteredLeaveForPeriod(classUsthad8th, '2026-12-14', '2:00 pm – 2:45 pm'),
+            null,
+          )
+
+          // Case 2: Next-day return (14 Dec 2026 08:00 AM -> 15 Dec 2026 10:00 AM) -> strictly NO unlock
+          const nextDayEntries: UsthadLeaveEntry[] = [
+            {
+              id: 'ulv-nd-dep',
+              usthadId: classUsthad8th.id,
+              usthadName: classUsthad8th.name,
+              staffId: classUsthad8th.staffId,
+              recordType: 'application',
+              dateString: '14 Dec 2026',
+              timeString: '08:00 AM',
+              reason: 'Weekly leave',
+              details: '',
+              createdAtMs: new Date(2026, 11, 14, 8, 0, 0).getTime(),
+            },
+            {
+              id: 'ulv-nd-ret',
+              usthadId: classUsthad8th.id,
+              usthadName: classUsthad8th.name,
+              staffId: classUsthad8th.staffId,
+              recordType: 'return',
+              dateString: '15 Dec 2026',
+              timeString: '10:00 AM',
+              reason: 'Returned to Campus',
+              details: '',
+              createdAtMs: new Date(2026, 11, 15, 10, 0, 0).getTime(),
+            },
+          ]
+          saveUsthadLeaveRecordsLocalAndSync(classUsthad8th.id, nextDayEntries)
+
+          const nextDayDay1Period = getUsthadRegisteredLeaveForPeriod(
+            classUsthad8th,
+            '2026-12-14',
+            '10:00 am – 10:45 am',
+          )
+          assert.ok(nextDayDay1Period)
+          assert.equal(nextDayDay1Period.isReturned, true)
+          assert.equal(nextDayDay1Period.canUnlockSameDayReturn, false)
+
+          const nextDayDay2Period = getUsthadRegisteredLeaveForPeriod(
+            classUsthad8th,
+            '2026-12-15',
+            '8:30 am – 9:15 am',
+          )
+          assert.ok(nextDayDay2Period)
+          assert.equal(nextDayDay2Period.isReturned, true)
+          assert.equal(nextDayDay2Period.canUnlockSameDayReturn, false)
+
+          // Case 3: Still on leave (not returned yet) -> strictly NO unlock
+          saveUsthadLeaveRecordsLocalAndSync(classUsthad8th.id, [nextDayEntries[0]])
+          const activeLeavePeriod = getUsthadRegisteredLeaveForPeriod(
+            classUsthad8th,
+            '2026-12-14',
+            '10:00 am – 10:45 am',
+          )
+          assert.ok(activeLeavePeriod)
+          assert.equal(activeLeavePeriod.isReturned, false)
+          assert.equal(activeLeavePeriod.canUnlockSameDayReturn, false)
         },
       },
     ])

@@ -3316,7 +3316,9 @@ export function UsthadDashboard() {
                               >
                                 <Ban className="size-3.5 shrink-0" aria-hidden="true" />
                                 {slotStatus === 'not-held-leave'
-                                  ? 'Not Held · Usthad On Leave'
+                                  ? slotRegisteredLeave?.canUnlockSameDayReturn
+                                    ? 'Not Held · Tap to Unlock'
+                                    : 'Not Held · Usthad On Leave'
                                   : 'Not Held'}
                               </span>
                             ) : (

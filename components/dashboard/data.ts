@@ -8964,6 +8964,24 @@ export interface UsthadPeriodLeaveMatch extends ActiveUsthadLeaveInfo {
   isReturned: boolean
   returnDate?: string
   returnTime?: string
+  /**
+   * True ONLY when the Usthad registered a campus return on the EXACT SAME calendar
+   * date as the leave departure (e.g. left 08:00 AM and returned 02:00 PM same day).
+   * Allows the Usthad to selectively unlock individual Not Held periods to record
+   * make-up attendance without auto-unlocking all periods.
+   * Always false if still on leave or if returned on the next day / a later date.
+   */
+  canUnlockSameDayReturn: boolean
+}
+
+function formatEpochMsToLocalIsoDate(ms: number): string {
+  if (!Number.isFinite(ms)) return ''
+  const d = new Date(ms)
+  if (Number.isNaN(d.getTime())) return ''
+  const yyyy = d.getFullYear()
+  const mm = String(d.getMonth() + 1).padStart(2, '0')
+  const dd = String(d.getDate()).padStart(2, '0')
+  return `${yyyy}-${mm}-${dd}`
 }
 
 function parseSinglePeriodClockPart(rawPart: string): {
@@ -9149,6 +9167,18 @@ export function getUsthadRegisteredLeaveForPeriod(
   const ret = matchedInterval.returnEntry
   const actorMeta = extractLeaveActorMeta(dep)
   const cleanReason = getCleanLeaveReason(dep.reason)
+  const depDateIso = formatEpochMsToLocalIsoDate(matchedInterval.startMs)
+  const retDateIso = matchedInterval.isReturned
+    ? formatEpochMsToLocalIsoDate(matchedInterval.endMs)
+    : ''
+  const cleanTargetDateIso = String(dateIso || '').trim()
+  const canUnlockSameDayReturn = Boolean(
+    matchedInterval.isReturned &&
+      depDateIso &&
+      retDateIso &&
+      depDateIso === retDateIso &&
+      depDateIso === cleanTargetDateIso,
+  )
 
   return {
     usthadId: canonicalId,
@@ -9167,6 +9197,7 @@ export function getUsthadRegisteredLeaveForPeriod(
     isReturned: matchedInterval.isReturned,
     returnDate: ret ? String(ret.dateString ?? '') : undefined,
     returnTime: ret ? String(ret.timeString ?? '') : undefined,
+    canUnlockSameDayReturn,
   }
 }
 
