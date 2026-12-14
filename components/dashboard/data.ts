@@ -103,6 +103,8 @@ import {
 export * from '@/components/dashboard/campus-timetable-data'
 export * from '@/components/dashboard/campus-staff-data'
 
+export type HolidayDeductionScope = 'open-days' | 'working-days'
+
 export type OfficialHolidayMeta = {
   isOfficialHoliday: boolean
   holidayType:
@@ -110,7 +112,15 @@ export type OfficialHolidayMeta = {
     | 'festival-celebration'
     | 'festival-holiday'
     | 'class-leave'
+    | 'program-leave'
+    | 'study-leave'
     | 'custom-holiday'
+  /**
+   * 'open-days'    -> Campus/Hostel closed (students depart home). Reduces Open Days & locks periods as Official Leave.
+   * 'working-days' -> Campus remains OPEN, regular classes suspended (e.g. Gulzar Program Leave, Study Leave).
+   *                   Open Days stays unchanged; reduces Working Days & locks periods as Official Leave.
+   */
+  deductionScope?: HolidayDeductionScope
   monthId: string // e.g. '2026-11'
   departureDate: string // e.g. 'Friday, 13 Nov 2026'
   departureTime: string // e.g. '09:30 AM (Morning)' or '12:45 PM (After Jumu’ah)'
@@ -120,6 +130,69 @@ export type OfficialHolidayMeta = {
   announcedBy: string // e.g. 'Principal • ICS Academy' or Usthad name
   /** Optional list of target className strings (e.g. ['BS 3 • Batch 07']). Empty or ['ALL'] means all 11 batches. */
   targetClasses?: string[]
+}
+
+export function resolveHolidayDeductionScope(
+  meta?: OfficialHolidayMeta | null,
+): HolidayDeductionScope {
+  if (meta?.deductionScope === 'working-days' || meta?.deductionScope === 'open-days') {
+    return meta.deductionScope
+  }
+  if (
+    meta?.holidayType === 'program-leave' ||
+    meta?.holidayType === 'study-leave' ||
+    meta?.holidayType === 'class-leave'
+  ) {
+    return 'working-days'
+  }
+  return 'open-days'
+}
+
+export function getHolidayClassificationLabel(
+  holidayType?: OfficialHolidayMeta['holidayType'],
+): string {
+  switch (holidayType) {
+    case 'monthly-second-saturday':
+      return 'Monthly 2nd Saturday Leave'
+    case 'festival-celebration':
+    case 'festival-holiday':
+      return 'Festival / Special Holiday'
+    case 'program-leave':
+      return 'Program Leave (e.g. Gulzar / Campus Fest)'
+    case 'study-leave':
+      return 'Study Leave'
+    case 'class-leave':
+      return 'Class Leave Notice'
+    case 'custom-holiday':
+    default:
+      return 'Official Campus Leave'
+  }
+}
+
+export function calculateHolidaySpanDays(
+  departureDateIso: string,
+  departureTime24: string,
+  returnDateIso: string,
+  returnTime24: string,
+  deductionScope: HolidayDeductionScope = 'open-days',
+): number {
+  const dep = parseHolidayDateString(departureDateIso)
+  const ret = parseHolidayDateString(returnDateIso)
+  if (!dep || !ret) return 1
+  const depUtc = Date.UTC(dep.year, dep.month - 1, dep.day)
+  const retUtc = Date.UTC(ret.year, ret.month - 1, ret.day)
+  if (retUtc < depUtc) return 1
+  const diffDays = Math.round((retUtc - depUtc) / (24 * 60 * 60 * 1000))
+  if (diffDays === 0) return 1
+  const retMins = parseHolidayTimeToMinutes(returnTime24, 17 * 60)
+  if (deductionScope === 'working-days') {
+    // Campus open program/study leave (e.g. 14 Dec 07:30 AM -> 15 Dec 05:00 PM = 2 days)
+    return Math.max(1, Math.min(25, retMins >= 11 * 60 ? diffDays + 1 : diffDays))
+  }
+  // Campus closed departure -> return (e.g. 14 Dec 12:45 PM -> 17 Dec 07:30 AM = 3 days)
+  const depMins = parseHolidayTimeToMinutes(departureTime24, 12 * 60 + 45)
+  const extraFullDay = depMins <= 8 * 60 && retMins >= 16 * 60 ? 1 : 0
+  return Math.max(1, Math.min(25, diffDays + extraFullDay))
 }
 
 export type Notice = {
@@ -980,6 +1053,223 @@ export function getFullClosedDateKeysForNotice(meta?: OfficialHolidayMeta): stri
   return keys
 }
 
+function getAllSpannedDateKeysForNotice(meta?: OfficialHolidayMeta): string[] {
+  if (!meta?.isOfficialHoliday) return []
+  const dep = parseHolidayDateString(meta.departureDate)
+  const ret = parseHolidayDateString(meta.returnDate)
+  if (!dep || !ret) return []
+
+  const startUtc = Date.UTC(dep.year, dep.month - 1, dep.day)
+  const endUtc = Date.UTC(ret.year, ret.month - 1, ret.day)
+  if (endUtc < startUtc) return []
+
+  const keys: string[] = []
+  const oneDayMs = 24 * 60 * 60 * 1000
+  const maxSpan = 120
+  let cursor = startUtc
+  let count = 0
+  while (cursor <= endUtc && count < maxSpan) {
+    const d = new Date(cursor)
+    keys.push(formatDateKey(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate()))
+    cursor += oneDayMs
+    count++
+  }
+  return keys
+}
+
+function countFridaysInMonth(
+  year: number,
+  month1To12: number,
+  excludedDateKeys?: Set<string>,
+): number {
+  const daysInMonth = new Date(Date.UTC(year, month1To12, 0)).getUTCDate()
+  let count = 0
+  for (let day = 1; day <= daysInMonth; day++) {
+    const dt = new Date(Date.UTC(year, month1To12 - 1, day))
+    if (dt.getUTCDay() === 5) {
+      const key = formatDateKey(year, month1To12, day)
+      if (!excludedDateKeys || !excludedDateKeys.has(key)) {
+        count += 1
+      }
+    }
+  }
+  return count
+}
+
+function parsePeriodClockRangeToIstMs(
+  dateIso: string,
+  periodTimeRange: string,
+): { startMs: number; endMs: number } | null {
+  const cleanDate = String(dateIso || '').trim()
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) return null
+  const [y, m, d] = cleanDate.split('-').map((n) => Number.parseInt(n, 10))
+  if (Number.isNaN(y) || Number.isNaN(m) || Number.isNaN(d)) return null
+
+  const parts = String(periodTimeRange || '')
+    .split(/[–—-]|to/i)
+    .map((s) => s.trim())
+    .filter(Boolean)
+  if (parts.length === 0) return null
+
+  const parsePart = (raw: string) => {
+    const match = raw.match(/^(\d{1,2}):(\d{2})\s*(am|pm)?/i)
+    if (!match) return null
+    const hour = Number.parseInt(match[1], 10)
+    const minute = Number.parseInt(match[2], 10)
+    if (Number.isNaN(hour) || Number.isNaN(minute)) return null
+    const mer = (match[3] || '').toLowerCase() as 'am' | 'pm' | ''
+    return { hour, minute, mer }
+  }
+
+  const startParsed = parsePart(parts[0])
+  if (!startParsed) return null
+  const endParsed = parts[1] ? parsePart(parts[1]) : null
+
+  let startHour = startParsed.hour
+  let startMer = startParsed.mer
+  if (!startMer && endParsed?.mer === 'pm' && startHour >= 1 && startHour <= 6) {
+    startMer = 'pm'
+  } else if (!startMer && !endParsed?.mer && startHour >= 1 && startHour <= 5) {
+    startMer = 'pm'
+  }
+  if (startMer === 'pm' && startHour < 12) startHour += 12
+  else if (startMer === 'am' && startHour === 12) startHour = 0
+
+  const startMins = startHour * 60 + startParsed.minute
+  let endMins = startMins + 45
+  if (endParsed) {
+    let endHour = endParsed.hour
+    let endMer = endParsed.mer || startMer
+    if (!endMer && endHour >= 1 && endHour <= 5) {
+      endMer = 'pm'
+    }
+    if (endMer === 'pm' && endHour < 12) endHour += 12
+    else if (endMer === 'am' && endHour === 12) endHour = 0
+    endMins = endHour * 60 + endParsed.minute
+    if (endMins <= startMins) {
+      endMins = startMins + 45
+    }
+  }
+
+  return {
+    startMs: istDateTimeToUtcMs(y, m, d, startMins),
+    endMs: istDateTimeToUtcMs(y, m, d, endMins),
+  }
+}
+
+export type OfficialHolidayPeriodMatch = {
+  notice: Notice
+  title: string
+  holidayType: OfficialHolidayMeta['holidayType']
+  deductionScope: HolidayDeductionScope
+  classificationLabel: string
+  scheduleLabel: string
+  announcedBy: string
+  departureLabel: string
+  returnLabel: string
+}
+
+/**
+ * Checks whether a SPECIFIC class period (`dateIso` + `periodTimeRange`) falls inside
+ * an announced Official Leave window `[departureDate+departureTime, returnDate+returnTime)`
+ * for that class (either institution-wide OR class-specific).
+ *
+ * Periods before Departure Time on Departure Date or at/after Return Time on Return Date
+ * return `null` so normal attendance remains markable outside the announced leave window.
+ */
+export function getOfficialHolidayForPeriod(
+  className: string,
+  dateIso: string,
+  periodTimeRange: string,
+  customNoticesList?: Notice[],
+): OfficialHolidayPeriodMatch | null {
+  if (!dateIso) return null
+  const noticesSource = customNoticesList ?? loadCustomNotices()
+  const periodRange = parsePeriodClockRangeToIstMs(dateIso, periodTimeRange)
+
+  for (const nt of noticesSource) {
+    if (className && !isNoticeVisibleForClass(nt, className)) continue
+    const meta = nt.holidayMeta
+    if (meta?.isOfficialHoliday) {
+      const win = parseOfficialHolidayWindow(meta)
+      let matches = false
+      if (win && periodRange) {
+        matches = periodRange.endMs > win.departureMs && periodRange.startMs < win.returnMs
+      } else if (win) {
+        matches = dateIso > win.departureDayKey && dateIso < win.returnDayKey
+      } else {
+        const dep = parseHolidayDateString(meta.departureDate)
+        const depKey = dep ? formatDateKey(dep.year, dep.month, dep.day) : ''
+        matches = depKey ? depKey === dateIso : nt.date === dateIso
+      }
+      if (!matches) continue
+
+      const deductionScope = resolveHolidayDeductionScope(meta)
+      const departureLabel = [meta.departureDate, meta.departureTime].filter(Boolean).join(' · ')
+      const returnLabel = [meta.returnDate, meta.returnTime].filter(Boolean).join(' · ')
+      const scheduleLabel =
+        meta.departureDate && meta.returnDate
+          ? meta.departureDate === meta.returnDate
+            ? `${meta.departureDate}${meta.departureTime || meta.returnTime ? ` (${meta.departureTime || 'Start'} → ${meta.returnTime || 'End'})` : ''}`
+            : `${meta.departureDate}${meta.departureTime ? ` (${meta.departureTime})` : ''} → ${meta.returnDate}${meta.returnTime ? ` (${meta.returnTime})` : ''}`
+          : nt.date || dateIso
+
+      return {
+        notice: nt,
+        title: nt.title || getHolidayClassificationLabel(meta.holidayType),
+        holidayType: meta.holidayType,
+        deductionScope,
+        classificationLabel: getHolidayClassificationLabel(meta.holidayType),
+        scheduleLabel,
+        announcedBy: meta.announcedBy || 'Principal / Usthad',
+        departureLabel,
+        returnLabel,
+      }
+    }
+
+    // Plain notice without holidayMeta explicitly declaring a full-day Class/Official Leave on dateIso
+    if (nt.date === dateIso) {
+      const titleLower = (nt.title || '').toLowerCase()
+      if (
+        /\b(class\s+leave|no\s+class(es)?|classes?\s+(closed|cancelled|suspended)|study\s+leave|program\s+leave)\b/.test(
+          titleLower,
+        )
+      ) {
+        return {
+          notice: nt,
+          title: nt.title || 'Official Leave',
+          holidayType: 'class-leave',
+          deductionScope: 'working-days',
+          classificationLabel: 'Class / Program Leave',
+          scheduleLabel: nt.date,
+          announcedBy: 'Principal / Usthad',
+          departureLabel: nt.date,
+          returnLabel: nt.date,
+        }
+      }
+      if (
+        /\b(official\s+academy\s+leave|academy\s+leave|official\s+holiday|college\s+holiday)\b/.test(
+          titleLower,
+        )
+      ) {
+        return {
+          notice: nt,
+          title: nt.title || 'Official Academy Leave',
+          holidayType: 'custom-holiday',
+          deductionScope: 'open-days',
+          classificationLabel: 'Official Campus Leave',
+          scheduleLabel: nt.date,
+          announcedBy: 'Principal / Usthad',
+          departureLabel: nt.date,
+          returnLabel: nt.date,
+        }
+      }
+    }
+  }
+
+  return null
+}
+
 export type AcademyClosureStatus = {
   isClosed: boolean
   activeNotices: Notice[]
@@ -993,12 +1283,19 @@ export function getActiveAcademyClosure(
   customNoticesList?: Notice[],
   className?: string,
   nowMs: number = Date.now(),
+  options?: { includeWorkingDaysOnly?: boolean },
 ): AcademyClosureStatus {
   const noticesSource = customNoticesList ?? loadCustomNotices()
+  const includeWorkingOnly = Boolean(options?.includeWorkingDaysOnly)
   const activeNotices: Notice[] = []
 
   for (const nt of noticesSource) {
     if (!nt.holidayMeta?.isOfficialHoliday) continue
+    // Program/Study Leave keeps the campus OPEN (students remain at the institution),
+    // so only 'open-days' holidays represent campus closure unless explicitly requested.
+    if (!includeWorkingOnly && resolveHolidayDeductionScope(nt.holidayMeta) === 'working-days') {
+      continue
+    }
     if (className && !isNoticeVisibleForClass(nt, className)) continue
     const win = parseOfficialHolidayWindow(nt.holidayMeta)
     if (!win) continue
@@ -1046,6 +1343,7 @@ export function getActiveAcademyClosure(
 export type AttendanceDayHolidayStatus = {
   isHoliday: boolean
   kind: 'none' | 'friday' | 'class-leave' | 'official-holiday'
+  deductionScope?: HolidayDeductionScope
   title: string
   subtitle: string
   dateFormatted: string
@@ -1074,49 +1372,47 @@ export function isDateIsoFriday(dateIso: string): boolean {
   return !Number.isNaN(dt.getTime()) && dt.getUTCDay() === 5
 }
 
-function doesNoticeCoverAttendanceDate(nt: Notice, dateIso: string): 'class-leave' | 'official-holiday' | null {
+/**
+ * Checks whether a notice covers the ENTIRE teaching day on `dateIso`.
+ * Partial departure/return days (e.g. departing at 12:45 PM or returning at 10:00 AM)
+ * return `null` here so periods outside the window remain open and periods INSIDE
+ * `[departure, return)` are locked individually via `getOfficialHolidayForPeriod`.
+ */
+function doesNoticeCoverAttendanceDate(
+  nt: Notice,
+  dateIso: string,
+): 'class-leave' | 'official-holiday' | null {
   if (!dateIso) return null
   const meta = nt.holidayMeta
   if (meta?.isOfficialHoliday) {
-    const dep = parseHolidayDateString(meta.departureDate)
-    const ret = parseHolidayDateString(meta.returnDate)
-    const depKey = dep ? formatDateKey(dep.year, dep.month, dep.day) : ''
-    const retKey = ret ? formatDateKey(ret.year, ret.month, ret.day) : ''
-    const isClassLeave = meta.holidayType === 'class-leave'
+    const scope = resolveHolidayDeductionScope(meta)
+    const kind: 'class-leave' | 'official-holiday' =
+      scope === 'working-days' ? 'class-leave' : 'official-holiday'
 
-    if (isClassLeave) {
-      if (depKey && retKey) {
-        if (dateIso >= depKey && dateIso <= retKey) return 'class-leave'
-      } else if (depKey && dateIso === depKey) {
-        return 'class-leave'
-      } else if (retKey && dateIso === retKey) {
-        return 'class-leave'
-      } else if (nt.date === dateIso) {
-        return 'class-leave'
+    const win = parseOfficialHolidayWindow(meta)
+    if (win) {
+      if (dateIso > win.departureDayKey && dateIso < win.returnDayKey) {
+        return kind
+      }
+      const dateMatch = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(dateIso)
+      if (dateMatch) {
+        const y = Number(dateMatch[1])
+        const m = Number(dateMatch[2])
+        const d = Number(dateMatch[3])
+        // Standard academy teaching span: 06:30 AM to 04:30 PM IST
+        const teachingStartMs = istDateTimeToUtcMs(y, m, d, 6 * 60 + 30)
+        const teachingEndMs = istDateTimeToUtcMs(y, m, d, 16 * 60 + 30)
+        if (win.departureMs <= teachingStartMs && win.returnMs >= teachingEndMs) {
+          return kind
+        }
       }
       return null
     }
 
-    if (depKey && retKey) {
-      if (depKey === retKey && dateIso === depKey) {
-        return 'official-holiday'
-      }
-      if (dateIso > depKey && dateIso < retKey) {
-        return 'official-holiday'
-      }
-      if (dateIso === depKey) {
-        const depMins = parseHolidayTimeToMinutes(meta.departureTime, 12 * 60)
-        if (depMins <= 10 * 60 + 30) return 'official-holiday'
-      }
-      if (dateIso === retKey) {
-        const retMins = parseHolidayTimeToMinutes(meta.returnTime, 18 * 60)
-        if (retMins >= 13 * 60) return 'official-holiday'
-      }
-    } else if (depKey && dateIso === depKey) {
-      return 'official-holiday'
-    } else if (!depKey && !retKey && nt.date === dateIso) {
-      return 'official-holiday'
-    }
+    const dep = parseHolidayDateString(meta.departureDate)
+    const depKey = dep ? formatDateKey(dep.year, dep.month, dep.day) : ''
+    if (depKey && dateIso === depKey) return kind
+    if (!depKey && nt.date === dateIso) return kind
     return null
   }
 
@@ -1124,7 +1420,9 @@ function doesNoticeCoverAttendanceDate(nt: Notice, dateIso: string): 'class-leav
   if (nt.date === dateIso) {
     const titleLower = (nt.title || '').toLowerCase()
     if (
-      /\b(class\s+leave|no\s+class(es)?|classes?\s+(closed|cancelled|suspended))\b/.test(titleLower)
+      /\b(class\s+leave|no\s+class(es)?|classes?\s+(closed|cancelled|suspended)|study\s+leave|program\s+leave)\b/.test(
+        titleLower,
+      )
     ) {
       return 'class-leave'
     }
@@ -1140,8 +1438,8 @@ function doesNoticeCoverAttendanceDate(nt: Notice, dateIso: string): 'class-leav
 }
 
 /**
- * Checks whether a given date (YYYY-MM-DD) is a Friday, Class Leave Notice day,
- * or Official Academy Leave day for the specified class (or academy-wide when className is omitted).
+ * Checks whether a given date (YYYY-MM-DD) is a Friday, full-day Class/Program/Study Leave day,
+ * or full-day Official Academy Leave day for the specified class (or academy-wide when className is omitted).
  */
 export function getAttendanceDayHolidayStatus(
   dateIso: string,
@@ -1153,6 +1451,7 @@ export function getAttendanceDayHolidayStatus(
     return {
       isHoliday: true,
       kind: 'friday',
+      deductionScope: 'working-days',
       title: 'Friday — Weekly Holiday',
       subtitle:
         'Regular academy classes are closed on Fridays. Attendance marking is not required for this day.',
@@ -1176,23 +1475,29 @@ export function getAttendanceDayHolidayStatus(
     if (!matchKind) continue
 
     const meta = nt.holidayMeta
+    const deductionScope = meta
+      ? resolveHolidayDeductionScope(meta)
+      : matchKind === 'class-leave'
+        ? 'working-days'
+        : 'open-days'
     const scheduleLabel =
       meta?.departureDate && meta?.returnDate
         ? meta.departureDate === meta.returnDate
-          ? `${meta.departureDate}${meta.departureTime ? ` (${meta.departureTime})` : ''}`
+          ? `${meta.departureDate}${meta.departureTime || meta.returnTime ? ` (${meta.departureTime || 'Start'} → ${meta.returnTime || 'End'})` : ''}`
           : `${meta.departureDate} ${meta.departureTime ? `(${meta.departureTime})` : ''} → ${meta.returnDate} ${meta.returnTime ? `(${meta.returnTime})` : ''}`
         : nt.date || dateFormatted
 
     return {
       isHoliday: true,
       kind: matchKind,
+      deductionScope,
       title:
         nt.title ||
-        (matchKind === 'class-leave' ? 'Class Leave Notice' : 'Official Academy Leave'),
+        (matchKind === 'class-leave' ? 'Official Working-Days Leave' : 'Official Academy Leave'),
       subtitle:
         nt.body ||
         (matchKind === 'class-leave'
-          ? 'Classes are suspended for this date per the Class Leave Notice.'
+          ? 'Classes are suspended for this date while the campus remains open.'
           : 'The academy is on official leave for this date.'),
       dateFormatted,
       scheduleLabel,
@@ -1211,59 +1516,124 @@ export function getAttendanceDayHolidayStatus(
   }
 }
 
+function distributeHolidayDaysByMonth(
+  meta: OfficialHolidayMeta,
+  scope: HolidayDeductionScope,
+): {
+  daysByMonth: Record<string, number>
+  closedDateKeysByMonth: Record<string, Set<string>>
+} {
+  const daysByMonth: Record<string, number> = {}
+  const closedDateKeysByMonth: Record<string, Set<string>> = {}
+
+  const dep = parseHolidayDateString(meta.departureDate)
+  const ret = parseHolidayDateString(meta.returnDate)
+  const explicitDays = Math.max(0, Math.min(31, Number(meta.holidayDaysDeducted) || 0))
+
+  if (dep && ret) {
+    const depMonthId = formatDateKey(dep.year, dep.month, dep.day).slice(0, 7)
+    const retMonthId = formatDateKey(ret.year, ret.month, ret.day).slice(0, 7)
+    const interiorKeys = getFullClosedDateKeysForNotice(meta)
+    const spannedKeys = getAllSpannedDateKeysForNotice(meta)
+
+    for (const k of interiorKeys) {
+      const mId = k.slice(0, 7)
+      if (!closedDateKeysByMonth[mId]) closedDateKeysByMonth[mId] = new Set<string>()
+      closedDateKeysByMonth[mId].add(k)
+    }
+
+    if (depMonthId === retMonthId) {
+      // Single-month leave: honor Usthad's explicit day count if provided, else compute from date span
+      const fallbackSpan =
+        scope === 'working-days'
+          ? Math.max(1, spannedKeys.length)
+          : interiorKeys.length > 0
+            ? interiorKeys.length
+            : Math.max(1, spannedKeys.length)
+      const count = explicitDays > 0 ? explicitDays : fallbackSpan
+      daysByMonth[depMonthId] = (daysByMonth[depMonthId] ?? 0) + count
+      return { daysByMonth, closedDateKeysByMonth }
+    }
+
+    // Multi-month leave: split accurately across each month touched
+    const keysToCount =
+      scope === 'working-days'
+        ? spannedKeys
+        : interiorKeys.length > 0
+          ? interiorKeys
+          : spannedKeys
+    for (const k of keysToCount) {
+      const mId = k.slice(0, 7)
+      daysByMonth[mId] = (daysByMonth[mId] ?? 0) + 1
+    }
+    return { daysByMonth, closedDateKeysByMonth }
+  }
+
+  const fallbackMonthId = meta.monthId || ''
+  if (fallbackMonthId && explicitDays > 0) {
+    daysByMonth[fallbackMonthId] = (daysByMonth[fallbackMonthId] ?? 0) + explicitDays
+  }
+  return { daysByMonth, closedDateKeysByMonth }
+}
+
 function buildHolidayAnalyticsForClass(
   activeCustomNotices: Notice[],
   className: string,
 ): {
   closedDateKeysByMonth: Record<string, Set<string>>
-  fallbackClosedDaysByMonth: Record<string, number>
-  notesByMonth: Record<string, string[]>
+  openDaysDeductedByMonth: Record<string, number>
+  workingDaysExcludedByMonth: Record<string, number>
+  openDaysNotesByMonth: Record<string, string[]>
+  workingDaysNotesByMonth: Record<string, string[]>
 } {
   const closedDateKeysByMonth: Record<string, Set<string>> = {}
-  const fallbackClosedDaysByMonth: Record<string, number> = {}
-  const notesByMonth: Record<string, string[]> = {}
+  const openDaysDeductedByMonth: Record<string, number> = {}
+  const workingDaysExcludedByMonth: Record<string, number> = {}
+  const openDaysNotesByMonth: Record<string, string[]> = {}
+  const workingDaysNotesByMonth: Record<string, string[]> = {}
 
   for (const nt of activeCustomNotices) {
     if (!nt.holidayMeta?.isOfficialHoliday) continue
     if (!isNoticeVisibleForClass(nt, className)) continue
     const meta = nt.holidayMeta
+    const scope = resolveHolidayDeductionScope(meta)
     const noteLine = `${nt.title} (${meta.departureDate} ${meta.departureTime} → ${meta.returnDate} ${meta.returnTime})`
-    const fullKeys = getFullClosedDateKeysForNotice(meta)
+    const { daysByMonth, closedDateKeysByMonth: noticeClosedKeys } =
+      distributeHolidayDaysByMonth(meta, scope)
 
-    if (fullKeys.length > 0) {
-      const touchedMonths = new Set<string>()
-      for (const dateKey of fullKeys) {
-        const mId = dateKey.slice(0, 7)
-        if (!closedDateKeysByMonth[mId]) {
-          closedDateKeysByMonth[mId] = new Set<string>()
-        }
-        closedDateKeysByMonth[mId].add(dateKey)
-        touchedMonths.add(mId)
+    if (scope === 'open-days') {
+      for (const [mId, keySet] of Object.entries(noticeClosedKeys)) {
+        if (!closedDateKeysByMonth[mId]) closedDateKeysByMonth[mId] = new Set<string>()
+        for (const k of keySet) closedDateKeysByMonth[mId].add(k)
       }
-      for (const mId of touchedMonths) {
-        if (!notesByMonth[mId]) notesByMonth[mId] = []
-        notesByMonth[mId].push(noteLine)
+      for (const [mId, daysCount] of Object.entries(daysByMonth)) {
+        openDaysDeductedByMonth[mId] = (openDaysDeductedByMonth[mId] ?? 0) + daysCount
+        if (!openDaysNotesByMonth[mId]) openDaysNotesByMonth[mId] = []
+        openDaysNotesByMonth[mId].push(noteLine)
       }
     } else {
-      const parsedWin = parseOfficialHolidayWindow(meta)
-      const fallbackMonthId = parsedWin?.departureDayKey.slice(0, 7) || meta.monthId
-      if (fallbackMonthId) {
-        if (!parsedWin && meta.holidayDaysDeducted > 0) {
-          fallbackClosedDaysByMonth[fallbackMonthId] =
-            (fallbackClosedDaysByMonth[fallbackMonthId] ?? 0) + meta.holidayDaysDeducted
-        }
-        if (!notesByMonth[fallbackMonthId]) notesByMonth[fallbackMonthId] = []
-        notesByMonth[fallbackMonthId].push(noteLine)
+      // Campus remains OPEN — do NOT deduct from Open Days; deduct from Working Days ONLY
+      for (const [mId, daysCount] of Object.entries(daysByMonth)) {
+        workingDaysExcludedByMonth[mId] = (workingDaysExcludedByMonth[mId] ?? 0) + daysCount
+        if (!workingDaysNotesByMonth[mId]) workingDaysNotesByMonth[mId] = []
+        workingDaysNotesByMonth[mId].push(noteLine)
       }
     }
   }
 
-  return { closedDateKeysByMonth, fallbackClosedDaysByMonth, notesByMonth }
+  return {
+    closedDateKeysByMonth,
+    openDaysDeductedByMonth,
+    workingDaysExcludedByMonth,
+    openDaysNotesByMonth,
+    workingDaysNotesByMonth,
+  }
 }
 
 function buildPeriodDaysByMonthForStudent(
   student: Student,
   activePeriodSubmissions: Record<string, PeriodAttendanceSubmission>,
+  activeCustomNotices?: Notice[],
 ): Record<string, { present: number; absent: number; leave: number }> {
   const periodDaysByMonth: Record<string, { present: number; absent: number; leave: number }> = {}
   const dateStatusesByMonth: Record<string, Record<string, PeriodAttendanceStatus[]>> = {}
@@ -1271,6 +1641,14 @@ function buildPeriodDaysByMonthForStudent(
   for (const sub of Object.values(activePeriodSubmissions)) {
     if (normalizeClassName(sub.className) !== normalizeClassName(student.className)) continue
     if (sub.sessionStatus === 'not-held') continue
+    // Never count a period that falls inside an Official Leave time window as a class attendance day
+    if (
+      activeCustomNotices &&
+      activeCustomNotices.length > 0 &&
+      getOfficialHolidayForPeriod(student.className, sub.date, sub.periodTime, activeCustomNotices)
+    ) {
+      continue
+    }
     const stStatus = sub.records?.[student.id]
     if (!stStatus) continue
     const monthId = sub.date.slice(0, 7)
@@ -1310,9 +1688,18 @@ export function getEffectiveMonthAttendanceForId(
 ): MonthlyAttendance {
   const activeCustomNotices = customNoticesList ?? loadCustomNotices()
   const activePeriodSubmissions = loadPeriodAttendanceSubmissions()
-  const periodDaysByMonth = buildPeriodDaysByMonthForStudent(student, activePeriodSubmissions)
-  const { closedDateKeysByMonth, fallbackClosedDaysByMonth, notesByMonth } =
-    buildHolidayAnalyticsForClass(activeCustomNotices, student.className)
+  const periodDaysByMonth = buildPeriodDaysByMonthForStudent(
+    student,
+    activePeriodSubmissions,
+    activeCustomNotices,
+  )
+  const {
+    closedDateKeysByMonth,
+    openDaysDeductedByMonth,
+    workingDaysExcludedByMonth,
+    openDaysNotesByMonth,
+    workingDaysNotesByMonth,
+  } = buildHolidayAnalyticsForClass(activeCustomNotices, student.className)
 
   const baseMeta = buildMonthMetaForId(monthId)
   const key = `${student.id}__${baseMeta.id}`
@@ -1336,14 +1723,30 @@ export function getEffectiveMonthAttendanceForId(
       : 0
 
   const workingDays = present + absent + leave
-  const parsedClosedCount = closedDateKeysByMonth[baseMeta.id]?.size ?? 0
-  const fallbackClosedCount = fallbackClosedDaysByMonth[baseMeta.id] ?? 0
-  const closedDays = Math.min(baseMeta.calendarDays, Math.max(0, parsedClosedCount + fallbackClosedCount))
+  const closedDays = Math.min(
+    baseMeta.calendarDays,
+    Math.max(0, openDaysDeductedByMonth[baseMeta.id] ?? 0),
+  )
   const openDays = Math.max(0, baseMeta.calendarDays - closedDays)
   const officialHolidayDays = closedDays
-  const notes = notesByMonth[baseMeta.id]
+  const parsedMonth = parseMonthId(baseMeta.id)
+  const fridayDays = countFridaysInMonth(
+    parsedMonth.year,
+    parsedMonth.monthNumber,
+    closedDateKeysByMonth[baseMeta.id],
+  )
+  const workingDaysExcluded = Math.min(
+    Math.max(0, openDays - fridayDays),
+    Math.max(0, workingDaysExcludedByMonth[baseMeta.id] ?? 0),
+  )
+  const scheduledWorkingDays = Math.max(0, openDays - fridayDays - workingDaysExcluded)
+
+  const openNotes = openDaysNotesByMonth[baseMeta.id]
+  const workingNotes = workingDaysNotesByMonth[baseMeta.id]
   const officialHolidayNote =
-    notes && notes.length > 0 ? notes.join(' • ') : baseMeta.officialHolidayNote
+    openNotes && openNotes.length > 0 ? openNotes.join(' • ') : baseMeta.officialHolidayNote
+  const workingDaysLeaveNote =
+    workingNotes && workingNotes.length > 0 ? workingNotes.join(' • ') : ''
 
   return {
     id: baseMeta.id,
@@ -1356,6 +1759,10 @@ export function getEffectiveMonthAttendanceForId(
     officialHolidayDays,
     officialHolidayNote,
     workingDays,
+    workingDaysExcluded,
+    scheduledWorkingDays,
+    fridayDays,
+    workingDaysLeaveNote,
     present,
     absent,
     leave,
@@ -1374,6 +1781,9 @@ export function getEffectiveStudentAttendance(
     absent: number
     leave: number
     workingDays: number
+    workingDaysExcluded: number
+    scheduledWorkingDays: number
+    fridayDays: number
     openDays: number
     closedDays: number
     officialHolidayDays: number
@@ -1384,6 +1794,9 @@ export function getEffectiveStudentAttendance(
   let absentTotal = 0
   let leaveTotal = 0
   let workingDaysTotal = 0
+  let workingDaysExcludedTotal = 0
+  let scheduledWorkingDaysTotal = 0
+  let fridayDaysTotal = 0
   let openDaysTotal = 0
   let closedDaysTotal = 0
   let officialHolidaysTotal = 0
@@ -1391,9 +1804,18 @@ export function getEffectiveStudentAttendance(
 
   const activeCustomNotices = customNoticesList ?? loadCustomNotices()
   const activePeriodSubmissions = loadPeriodAttendanceSubmissions()
-  const periodDaysByMonth = buildPeriodDaysByMonthForStudent(student, activePeriodSubmissions)
-  const { closedDateKeysByMonth, fallbackClosedDaysByMonth, notesByMonth } =
-    buildHolidayAnalyticsForClass(activeCustomNotices, student.className)
+  const periodDaysByMonth = buildPeriodDaysByMonthForStudent(
+    student,
+    activePeriodSubmissions,
+    activeCustomNotices,
+  )
+  const {
+    closedDateKeysByMonth,
+    openDaysDeductedByMonth,
+    workingDaysExcludedByMonth,
+    openDaysNotesByMonth,
+    workingDaysNotesByMonth,
+  } = buildHolidayAnalyticsForClass(activeCustomNotices, student.className)
 
   const baseMonths: MonthMeta[] =
     typeof targetYear === 'number'
@@ -1431,19 +1853,38 @@ export function getEffectiveStudentAttendance(
         : 0
 
     const workingDays = present + absent + leave
-    const parsedClosedCount = closedDateKeysByMonth[m.id]?.size ?? 0
-    const fallbackClosedCount = fallbackClosedDaysByMonth[m.id] ?? 0
-    const closedDays = Math.min(m.calendarDays, Math.max(0, parsedClosedCount + fallbackClosedCount))
+    const closedDays = Math.min(
+      m.calendarDays,
+      Math.max(0, openDaysDeductedByMonth[m.id] ?? 0),
+    )
     const openDays = Math.max(0, m.calendarDays - closedDays)
     const officialHolidayDays = closedDays
-    const notes = notesByMonth[m.id]
+    const parsedMonth = parseMonthId(m.id)
+    const fridayDays = countFridaysInMonth(
+      parsedMonth.year,
+      parsedMonth.monthNumber,
+      closedDateKeysByMonth[m.id],
+    )
+    const workingDaysExcluded = Math.min(
+      Math.max(0, openDays - fridayDays),
+      Math.max(0, workingDaysExcludedByMonth[m.id] ?? 0),
+    )
+    const scheduledWorkingDays = Math.max(0, openDays - fridayDays - workingDaysExcluded)
+
+    const openNotes = openDaysNotesByMonth[m.id]
+    const workingNotes = workingDaysNotesByMonth[m.id]
     const officialHolidayNote =
-      notes && notes.length > 0 ? notes.join(' • ') : m.officialHolidayNote
+      openNotes && openNotes.length > 0 ? openNotes.join(' • ') : m.officialHolidayNote
+    const workingDaysLeaveNote =
+      workingNotes && workingNotes.length > 0 ? workingNotes.join(' • ') : ''
 
     presentTotal += present
     absentTotal += absent
     leaveTotal += leave
     workingDaysTotal += workingDays
+    workingDaysExcludedTotal += workingDaysExcluded
+    scheduledWorkingDaysTotal += scheduledWorkingDays
+    fridayDaysTotal += fridayDays
     openDaysTotal += openDays
     closedDaysTotal += closedDays
     officialHolidaysTotal += officialHolidayDays
@@ -1460,6 +1901,10 @@ export function getEffectiveStudentAttendance(
       officialHolidayDays,
       officialHolidayNote,
       workingDays,
+      workingDaysExcluded,
+      scheduledWorkingDays,
+      fridayDays,
+      workingDaysLeaveNote,
       present,
       absent,
       leave,
@@ -1473,6 +1918,9 @@ export function getEffectiveStudentAttendance(
       absent: absentTotal,
       leave: leaveTotal,
       workingDays: workingDaysTotal,
+      workingDaysExcluded: workingDaysExcludedTotal,
+      scheduledWorkingDays: scheduledWorkingDaysTotal,
+      fridayDays: fridayDaysTotal,
       openDays: openDaysTotal,
       closedDays: closedDaysTotal,
       officialHolidayDays: officialHolidaysTotal,
@@ -8129,7 +8577,11 @@ export function isClassOnOfficialHolidayNowOrDate(
   }
 
   const dayStatus = getAttendanceDayHolidayStatus(effectiveDate, normClass, notices)
-  if (dayStatus.isHoliday && dayStatus.kind !== 'friday') {
+  if (
+    dayStatus.isHoliday &&
+    dayStatus.kind !== 'friday' &&
+    dayStatus.deductionScope !== 'working-days'
+  ) {
     const sinceDate = dayStatus.notice?.holidayMeta?.departureDate || effectiveDate
     const sinceTime = dayStatus.notice?.holidayMeta?.departureTime || 'Official Notice'
     const returnLabel = dayStatus.notice?.holidayMeta?.returnDate || ''

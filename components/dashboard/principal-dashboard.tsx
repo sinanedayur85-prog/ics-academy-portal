@@ -112,6 +112,7 @@ import {
   assignClassLeadersByPrincipal,
   assignClassUsthadByPrincipal,
   awaitLatestCampusConfigFirebaseSync,
+  calculateHolidaySpanDays,
   compareAcademyClassOrder,
   computeUsthadTimeStats,
   ensureCleanLaunchStorage,
@@ -137,6 +138,7 @@ import {
   getLocalTodayIsoDate,
   getNextSuggestedAdmissionNo,
   getNoticeTargetClasses,
+  getOfficialHolidayForPeriod,
   getStudentLeaveExecutiveRecipientIds,
   getUsthadRegisteredLeaveForPeriod,
   isClassOnOfficialHolidayNowOrDate,
@@ -155,6 +157,7 @@ import {
   publishCampusNotification,
   removeStudentByPrincipal,
   resetClassTimetableByPrincipal,
+  resolveHolidayDeductionScope,
   restoreAllRemovedStudentsByPrincipal,
   saveAttendanceOverrides,
   saveClassTimetableByPrincipal,
@@ -171,6 +174,7 @@ import {
   type AttendanceOverrideMap,
   type ClassSemesterTimetable,
   type ClassUsthad,
+  type HolidayDeductionScope,
   type Notice,
   type OfficialHolidayMeta,
   type PeriodAttendanceSubmission,
@@ -506,6 +510,8 @@ export function PrincipalDashboard() {
   const [holidayType, setHolidayType] = useState<OfficialHolidayMeta['holidayType']>(
     'monthly-second-saturday',
   )
+  const [holidayDeductionScope, setHolidayDeductionScope] =
+    useState<HolidayDeductionScope>('open-days')
   const [holidayMonthId, setHolidayMonthId] = useState<string>(() => {
     const now = new Date()
     return toMonthId(now.getFullYear(), now.getMonth() + 1)
@@ -908,23 +914,38 @@ export function PrincipalDashboard() {
         }
         const isNonTeaching = isNonTeachingTimetableSlot(slot)
         const subKey = `${selectedDate}__${usthad.className}__${periodIndex}`
-        const sub = !isNonTeaching ? periodSubmissions[subKey] : undefined
-        const usthadLeave = !isNonTeaching
-          ? getUsthadRegisteredLeaveForPeriod(slot.teacher, selectedDate, p.time)
+        const officialLeaveMatch = !isNonTeaching
+          ? getOfficialHolidayForPeriod(usthad.className, selectedDate, p.time, customNotices)
           : null
+        const sub = !isNonTeaching ? periodSubmissions[subKey] : undefined
+        const usthadLeave =
+          !isNonTeaching && !officialLeaveMatch
+            ? getUsthadRegisteredLeaveForPeriod(slot.teacher, selectedDate, p.time)
+            : null
         const isSubstituted = Boolean(
-          sub?.sessionStatus === 'substituted' || sub?.substituteUsthad,
+          !officialLeaveMatch &&
+            (sub?.sessionStatus === 'substituted' || sub?.substituteUsthad),
         )
         const isAlreadyConducted = Boolean(
-          sub &&
+          !officialLeaveMatch &&
+            sub &&
             sub.sessionStatus !== 'not-held' &&
             sub.sessionStatus !== 'substituted' &&
             Object.keys(sub.records ?? {}).length > 0,
         )
-        const autoNotHeldByLeave = Boolean(usthadLeave && !isSubstituted && !isAlreadyConducted)
-        const state: 'conducted' | 'not-held' | 'substituted' | 'pending' | 'break' =
-          isNonTeaching
-            ? 'break'
+        const autoNotHeldByLeave = Boolean(
+          !officialLeaveMatch && usthadLeave && !isSubstituted && !isAlreadyConducted,
+        )
+        const state:
+          | 'conducted'
+          | 'not-held'
+          | 'substituted'
+          | 'official-leave'
+          | 'pending'
+          | 'break' = isNonTeaching
+          ? 'break'
+          : officialLeaveMatch
+            ? 'official-leave'
             : isSubstituted
               ? 'substituted'
               : autoNotHeldByLeave
@@ -942,6 +963,7 @@ export function PrincipalDashboard() {
           isNonTeaching,
           submission: sub,
           usthadLeave,
+          officialLeaveMatch,
           autoNotHeldByLeave,
           state,
         }
@@ -1823,10 +1845,11 @@ export function PrincipalDashboard() {
       body: cleanBody,
       ...(resolvedTargets ? { targetClasses: resolvedTargets } : {}),
       ...(isHolidayNotice
-        ? {
+          ? {
             holidayMeta: {
               isOfficialHoliday: true,
               holidayType,
+              deductionScope: holidayDeductionScope,
               monthId: holidayMonthId,
               departureDate: (() => {
                 const raw = holidayDepartureDate.trim()
@@ -1876,7 +1899,9 @@ export function PrincipalDashboard() {
     setNoticeBody('')
     setNoticeToast(
       isHolidayNotice
-        ? `Published official holiday notice "${cleanTitle}" for ${targetSummary} — deducted ${parsedDeduct} days from ${holidayMonthId} working days for those batches.`
+        ? holidayDeductionScope === 'working-days'
+          ? `Published "${cleanTitle}" for ${targetSummary} — Campus stays Open; deducted ${parsedDeduct} days from Working Days & locked periods in the announced time window as Official Leave.`
+          : `Published "${cleanTitle}" for ${targetSummary} — deducted ${parsedDeduct} days from Open Days & locked periods in the announced time window as Official Leave.`
         : `Published notice "${cleanTitle}" for ${targetSummary}.`,
     )
     window.setTimeout(() => setNoticeToast(null), 5000)
@@ -2919,18 +2944,24 @@ export function PrincipalDashboard() {
                                 {row.periodCells.map((cell) => (
                                   <span
                                     key={cell.periodIndex}
-                                    title={`${cell.label}: ${cell.subject} (${cell.regularTeacher}) — ${cell.state.toUpperCase()}`}
+                                    title={
+                                      cell.state === 'official-leave' && cell.officialLeaveMatch
+                                        ? `${cell.label}: Official Leave — ${cell.officialLeaveMatch.title} (${cell.officialLeaveMatch.scheduleLabel})`
+                                        : `${cell.label}: ${cell.subject} (${cell.regularTeacher}) — ${cell.state.toUpperCase()}`
+                                    }
                                     className={cn(
                                       'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-bold tabular-nums',
                                       cell.state === 'break'
                                         ? 'bg-muted/60 text-muted-foreground/80'
-                                        : cell.state === 'conducted'
-                                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
-                                          : cell.state === 'not-held'
-                                            ? 'bg-red-500/20 text-red-600 dark:text-red-400'
-                                            : cell.state === 'substituted'
-                                              ? 'bg-[#0095F6]/20 text-[#0077CC] dark:text-[#0095F6]'
-                                              : 'bg-popover text-muted-foreground',
+                                        : cell.state === 'official-leave'
+                                          ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300'
+                                          : cell.state === 'conducted'
+                                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                                            : cell.state === 'not-held'
+                                              ? 'bg-red-500/20 text-red-600 dark:text-red-400'
+                                              : cell.state === 'substituted'
+                                                ? 'bg-[#0095F6]/20 text-[#0077CC] dark:text-[#0095F6]'
+                                                : 'bg-popover text-muted-foreground',
                                     )}
                                   >
                                     P{cell.periodIndex}
@@ -2938,6 +2969,7 @@ export function PrincipalDashboard() {
                                       (cell.subject.toLowerCase().includes('refreshment')
                                         ? ' Break'
                                         : ' Free')}
+                                    {cell.state === 'official-leave' && ' Official'}
                                     {cell.state === 'conducted' && ' ✓'}
                                     {cell.state === 'not-held' && ' ✕'}
                                     {cell.state === 'substituted' && ' ⇄'}
@@ -4757,6 +4789,9 @@ export function PrincipalDashboard() {
                           <span className="mt-0.5 font-display text-base font-bold text-foreground tabular-nums">
                             {selectedMonthRecord?.openDays ?? 30}
                           </span>
+                          <span className="text-[10px] text-muted-foreground">
+                            Campus Open
+                          </span>
                         </div>
                         <div className="flex flex-col border-l border-border/40 pl-2.5">
                           <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
@@ -4765,6 +4800,14 @@ export function PrincipalDashboard() {
                           <span className="mt-0.5 font-display text-base font-bold text-foreground tabular-nums">
                             {editPresent + editAbsent + editLeave}
                           </span>
+                          <span className="text-[10px] text-muted-foreground tabular-nums">
+                            {selectedMonthRecord?.scheduledWorkingDays !== undefined
+                              ? `Max ${selectedMonthRecord.scheduledWorkingDays}d`
+                              : 'Class Days'}
+                            {(selectedMonthRecord?.workingDaysExcluded ?? 0) > 0
+                              ? ` (−${selectedMonthRecord?.workingDaysExcluded}d Leave)`
+                              : ''}
+                          </span>
                         </div>
                         <div className="flex flex-col border-l border-border/40 pl-2.5">
                           <span className="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
@@ -4772,6 +4815,9 @@ export function PrincipalDashboard() {
                           </span>
                           <span className="mt-0.5 font-display text-base font-bold text-amber-700 tabular-nums dark:text-amber-300">
                             {selectedMonthRecord?.closedDays ?? 0}
+                          </span>
+                          <span className="text-[10px] text-muted-foreground">
+                            Campus Leave
                           </span>
                         </div>
                       </div>
@@ -6047,7 +6093,7 @@ export function PrincipalDashboard() {
                       Declare Official Academy Holiday (Monthly 2nd Saturday / Festival Holiday)
                     </span>
                     <span className="text-xs text-muted-foreground">
-                      When enabled, official holiday days are automatically deducted from the working days of all {students.length} students for the selected month.
+                      When enabled, periods between Departure/Start and Return/End are automatically locked as Official Leave, and days are deducted from either Open Days (Campus Closed) or Working Days Only (Campus Open — e.g. Gulzar Program / Study Leave) for the targeted classes.
                     </span>
                   </div>
                   <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-bold text-[#0077CC] dark:text-[#0095F6]">
@@ -6082,7 +6128,7 @@ export function PrincipalDashboard() {
                       required
                       value={noticeTitle}
                       onChange={(e) => setNoticeTitle(e.target.value)}
-                      placeholder="e.g. Official Monthly 2nd Saturday Holiday Announcement..."
+                      placeholder="e.g. Official Monthly 2nd Saturday Holiday or Gulzar Program Leave..."
                       className="h-10 rounded-xl text-xs"
                     />
                   </div>
@@ -6109,6 +6155,89 @@ export function PrincipalDashboard() {
 
                 {isHolidayNotice && (
                   <div className="grid gap-3 rounded-2xl bg-muted/45 p-4 sm:grid-cols-3">
+                    {/* Deduction Mode Selector: Open Days (Campus Closed) vs Working Days Only (Campus Open) */}
+                    <div className="flex flex-col gap-2 sm:col-span-3">
+                      <span className="text-xs font-bold text-foreground">
+                        Deduction Mode (Open Days vs Working Days)
+                      </span>
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setHolidayDeductionScope('open-days')
+                            if (
+                              holidayType === 'program-leave' ||
+                              holidayType === 'study-leave' ||
+                              holidayType === 'class-leave'
+                            ) {
+                              setHolidayType('monthly-second-saturday')
+                            }
+                            setHolidayDaysDeducted(
+                              String(
+                                calculateHolidaySpanDays(
+                                  holidayDepartureDate,
+                                  holidayDepartureTime,
+                                  holidayReturnDate,
+                                  holidayReturnTime,
+                                  'open-days',
+                                ),
+                              ),
+                            )
+                          }}
+                          className={cn(
+                            'flex flex-col items-start gap-0.5 rounded-xl border px-3.5 py-2.5 text-left transition-all',
+                            holidayDeductionScope === 'open-days'
+                              ? 'border-[#0095F6] bg-[#0095F6]/15 text-foreground'
+                              : 'border-border/60 bg-popover text-muted-foreground hover:text-foreground',
+                          )}
+                        >
+                          <span className="text-xs font-bold">
+                            Campus Holiday — Deduct from Open Days
+                          </span>
+                          <span className="text-[11px] leading-snug text-muted-foreground">
+                            Students depart home (e.g. 2nd Saturday, Eid, Vacation). Reduces Open Days & locks periods as Official Leave.
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setHolidayDeductionScope('working-days')
+                            if (
+                              holidayType !== 'program-leave' &&
+                              holidayType !== 'study-leave' &&
+                              holidayType !== 'class-leave'
+                            ) {
+                              setHolidayType('program-leave')
+                            }
+                            setHolidayDaysDeducted(
+                              String(
+                                calculateHolidaySpanDays(
+                                  holidayDepartureDate,
+                                  holidayDepartureTime,
+                                  holidayReturnDate,
+                                  holidayReturnTime,
+                                  'working-days',
+                                ),
+                              ),
+                            )
+                          }}
+                          className={cn(
+                            'flex flex-col items-start gap-0.5 rounded-xl border px-3.5 py-2.5 text-left transition-all',
+                            holidayDeductionScope === 'working-days'
+                              ? 'border-amber-500 bg-amber-500/15 text-foreground'
+                              : 'border-border/60 bg-popover text-muted-foreground hover:text-foreground',
+                          )}
+                        >
+                          <span className="text-xs font-bold">
+                            Program / Study Leave — Deduct Working Days Only
+                          </span>
+                          <span className="text-[11px] leading-snug text-muted-foreground">
+                            Campus stays OPEN (e.g. Gulzar Program, Study Leave). Open Days unchanged; reduces Working Days & locks classes as Official Leave.
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+
                     <div className="flex flex-col gap-1.5">
                       <span className="text-xs font-medium text-foreground">
                         Target Month & Year
@@ -6124,13 +6253,15 @@ export function PrincipalDashboard() {
 
                     <div className="flex flex-col gap-1.5">
                       <Label htmlFor="pr-holiday-deduct" className="text-xs">
-                        Holiday Days Excluded from Working Days
+                        {holidayDeductionScope === 'working-days'
+                          ? 'No-Class Days Deducted from Working Days'
+                          : 'Holiday Days Deducted from Open Days'}
                       </Label>
                       <Input
                         id="pr-holiday-deduct"
                         type="number"
                         min={1}
-                        max={20}
+                        max={25}
                         value={holidayDaysDeducted}
                         onChange={(e) => setHolidayDaysDeducted(e.target.value)}
                         className="h-9 rounded-xl font-mono text-xs tabular-nums"
@@ -6144,74 +6275,181 @@ export function PrincipalDashboard() {
                       <ThemeSelect
                         id="pr-holiday-type"
                         value={holidayType}
-                        onChange={(e) =>
-                          setHolidayType(
-                            e.target.value as OfficialHolidayMeta['holidayType'],
+                        onChange={(e) => {
+                          const val = e.target.value as OfficialHolidayMeta['holidayType']
+                          setHolidayType(val)
+                          const nextScope: HolidayDeductionScope =
+                            val === 'program-leave' ||
+                            val === 'study-leave' ||
+                            val === 'class-leave'
+                              ? 'working-days'
+                              : 'open-days'
+                          setHolidayDeductionScope(nextScope)
+                          setHolidayDaysDeducted(
+                            String(
+                              calculateHolidaySpanDays(
+                                holidayDepartureDate,
+                                holidayDepartureTime,
+                                holidayReturnDate,
+                                holidayReturnTime,
+                                nextScope,
+                              ),
+                            ),
                           )
-                        }
+                          if (val === 'program-leave') {
+                            setNoticeCategory('Event')
+                            setNoticeTitle('Official Program Leave (Gulzar / Campus Event)')
+                            setNoticeBody(
+                              'Regular classes are suspended during the campus program. The institution remains open (Open Days unchanged); these days are deducted from Working Days only.',
+                            )
+                          } else if (val === 'study-leave') {
+                            setNoticeCategory('Exam')
+                            setNoticeTitle('Official Study Leave — Exam Preparation')
+                            setNoticeBody(
+                              'Regular classes are suspended for Study Leave. The campus remains open (Open Days unchanged); these days are deducted from Working Days only.',
+                            )
+                          }
+                        }}
                         className="h-9 rounded-xl bg-popover px-3 text-xs font-semibold text-foreground outline-none"
                       >
                         <option value="monthly-second-saturday">
-                          Monthly 2nd Saturday Leave
+                          Monthly 2nd Saturday Leave (Open Days)
                         </option>
-                        <option value="class-leave">Class Leave Notice</option>
-                        <option value="festival-holiday">Festival / Special Holiday</option>
-                        <option value="custom-holiday">Custom Official Holiday</option>
+                        <option value="festival-holiday">
+                          Festival / Special Holiday (Open Days)
+                        </option>
+                        <option value="custom-holiday">
+                          Custom Campus Holiday (Open Days)
+                        </option>
+                        <option value="program-leave">
+                          Program Leave — e.g. Gulzar (Working Days Only)
+                        </option>
+                        <option value="study-leave">
+                          Study Leave (Working Days Only)
+                        </option>
+                        <option value="class-leave">
+                          Class Leave — No Classes (Working Days Only)
+                        </option>
                       </ThemeSelect>
                     </div>
 
                     <div className="flex flex-col gap-1.5">
                       <Label htmlFor="pr-dep-date" className="text-xs">
-                        Departure Date (Calendar)
+                        {holidayDeductionScope === 'working-days'
+                          ? 'Leave Start Date (Calendar)'
+                          : 'Departure Date (Calendar)'}
                       </Label>
                       <CalendarDatePicker
                         id="pr-dep-date"
                         value={/^\d{4}-\d{2}-\d{2}$/.test(holidayDepartureDate) ? holidayDepartureDate : ''}
-                        onChange={(nextIso) => setHolidayDepartureDate(nextIso)}
-                        ariaLabel="Select holiday departure date"
-                        title="Departure Date"
+                        onChange={(nextIso) => {
+                          setHolidayDepartureDate(nextIso)
+                          if (/^\d{4}-\d{2}-\d{2}$/.test(nextIso)) {
+                            setHolidayMonthId(nextIso.slice(0, 7))
+                            setHolidayDaysDeducted(
+                              String(
+                                calculateHolidaySpanDays(
+                                  nextIso,
+                                  holidayDepartureTime,
+                                  holidayReturnDate,
+                                  holidayReturnTime,
+                                  holidayDeductionScope,
+                                ),
+                              ),
+                            )
+                          }
+                        }}
+                        ariaLabel="Select holiday start date"
+                        title={holidayDeductionScope === 'working-days' ? 'Leave Start Date' : 'Departure Date'}
                         className="h-9 w-full rounded-xl border-0 bg-popover px-3 text-xs"
                       />
                     </div>
 
                     <div className="flex flex-col gap-1.5">
                       <Label htmlFor="pr-dep-time" className="text-xs">
-                        Departure Time (Clock)
+                        {holidayDeductionScope === 'working-days'
+                          ? 'Start Time (Clock)'
+                          : 'Departure Time (Clock)'}
                       </Label>
                       <ClockTimePicker
                         id="pr-dep-time"
                         value={/^\d{2}:\d{2}$/.test(holidayDepartureTime) ? holidayDepartureTime : '12:45'}
-                        onChange={(next24) => setHolidayDepartureTime(next24)}
-                        ariaLabel="Select holiday departure time"
-                        title="Departure Time"
+                        onChange={(next24) => {
+                          setHolidayDepartureTime(next24)
+                          setHolidayDaysDeducted(
+                            String(
+                              calculateHolidaySpanDays(
+                                holidayDepartureDate,
+                                next24,
+                                holidayReturnDate,
+                                holidayReturnTime,
+                                holidayDeductionScope,
+                              ),
+                            ),
+                          )
+                        }}
+                        ariaLabel="Select holiday start time"
+                        title={holidayDeductionScope === 'working-days' ? 'Start Time' : 'Departure Time'}
                         className="h-9 w-full rounded-xl border-0 bg-popover px-3 text-xs"
                       />
                     </div>
 
                     <div className="flex flex-col gap-1.5">
                       <Label htmlFor="pr-ret-date" className="text-xs">
-                        Return Date (Calendar)
+                        {holidayDeductionScope === 'working-days'
+                          ? 'Leave End Date (Calendar)'
+                          : 'Return Date (Calendar)'}
                       </Label>
                       <CalendarDatePicker
                         id="pr-ret-date"
                         value={/^\d{4}-\d{2}-\d{2}$/.test(holidayReturnDate) ? holidayReturnDate : ''}
-                        onChange={(nextIso) => setHolidayReturnDate(nextIso)}
-                        ariaLabel="Select holiday return date"
-                        title="Return Date"
+                        onChange={(nextIso) => {
+                          setHolidayReturnDate(nextIso)
+                          if (/^\d{4}-\d{2}-\d{2}$/.test(nextIso)) {
+                            setHolidayDaysDeducted(
+                              String(
+                                calculateHolidaySpanDays(
+                                  holidayDepartureDate,
+                                  holidayDepartureTime,
+                                  nextIso,
+                                  holidayReturnTime,
+                                  holidayDeductionScope,
+                                ),
+                              ),
+                            )
+                          }
+                        }}
+                        ariaLabel="Select holiday end date"
+                        title={holidayDeductionScope === 'working-days' ? 'Leave End Date' : 'Return Date'}
                         className="h-9 w-full rounded-xl border-0 bg-popover px-3 text-xs"
                       />
                     </div>
 
                     <div className="flex flex-col gap-1.5">
                       <Label htmlFor="pr-ret-time" className="text-xs">
-                        Return Time (Clock)
+                        {holidayDeductionScope === 'working-days'
+                          ? 'End Time (Clock)'
+                          : 'Return Time (Clock)'}
                       </Label>
                       <ClockTimePicker
                         id="pr-ret-time"
                         value={/^\d{2}:\d{2}$/.test(holidayReturnTime) ? holidayReturnTime : '07:30'}
-                        onChange={(next24) => setHolidayReturnTime(next24)}
-                        ariaLabel="Select holiday return time"
-                        title="Return Time"
+                        onChange={(next24) => {
+                          setHolidayReturnTime(next24)
+                          setHolidayDaysDeducted(
+                            String(
+                              calculateHolidaySpanDays(
+                                holidayDepartureDate,
+                                holidayDepartureTime,
+                                holidayReturnDate,
+                                next24,
+                                holidayDeductionScope,
+                              ),
+                            ),
+                          )
+                        }}
+                        ariaLabel="Select holiday end time"
+                        title={holidayDeductionScope === 'working-days' ? 'End Time' : 'Return Time'}
                         className="h-9 w-full rounded-xl border-0 bg-popover px-3 text-xs"
                       />
                     </div>
@@ -6393,6 +6631,23 @@ export function PrincipalDashboard() {
                               <span>{n.date}</span>
                               <span>•</span>
                               <span className="font-semibold text-[#0077CC] dark:text-[#0095F6]">{nTargetBadge}</span>
+                              {n.holidayMeta?.isOfficialHoliday ? (
+                                <>
+                                  <span>•</span>
+                                  <span
+                                    className={cn(
+                                      'font-semibold',
+                                      resolveHolidayDeductionScope(n.holidayMeta) === 'working-days'
+                                        ? 'text-amber-700 dark:text-amber-300'
+                                        : 'text-emerald-700 dark:text-emerald-400',
+                                    )}
+                                  >
+                                    {resolveHolidayDeductionScope(n.holidayMeta) === 'working-days'
+                                      ? `−${n.holidayMeta.holidayDaysDeducted}d Working Days (Campus Open)`
+                                      : `−${n.holidayMeta.holidayDaysDeducted}d Open Days`}
+                                  </span>
+                                </>
+                              ) : null}
                             </p>
                           </div>
                           <div className="flex shrink-0 flex-wrap items-center gap-1.5">

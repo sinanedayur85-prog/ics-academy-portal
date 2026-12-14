@@ -7,6 +7,7 @@ import {
   getActiveSemester,
   getClassSemesterTimetableByClassName,
   getEffectiveStudentAttendance,
+  getOfficialHolidayForPeriod,
   getUsthadEffectivePeriodsForDate,
   getUsthadRegisteredLeaveForPeriod,
   isNonTeachingTimetableSlot,
@@ -351,36 +352,49 @@ export async function exportUsthadDailyAttendanceVectorPdf(params: {
   let totalAbsent = 0
   let totalLeave = 0
 
+  const pdfNotices = loadCustomNotices()
   const enrichedSlots = slots.map((slot) => {
     const key = `${dateIso}__${slot.className}__${slot.periodIndex}`
     const sub = subsMap[key]
-    const slotLeaveInfo = !slot.isSubstituteSlot
-      ? getUsthadRegisteredLeaveForPeriod(usthad, dateIso, slot.time)
-      : null
+    const officialHoliday = getOfficialHolidayForPeriod(
+      slot.className,
+      dateIso,
+      slot.time,
+      pdfNotices,
+    )
+    const slotLeaveInfo =
+      !officialHoliday && !slot.isSubstituteSlot
+        ? getUsthadRegisteredLeaveForPeriod(usthad, dateIso, slot.time)
+        : null
     const hasConductedRecords = Boolean(
-      sub &&
+      !officialHoliday &&
+        sub &&
         sub.sessionStatus !== 'not-held' &&
         sub.sessionStatus !== 'substituted' &&
         Object.keys(sub.records ?? {}).length > 0,
     )
     const isAutoNotHeld = Boolean(
-      slotLeaveInfo &&
+      !officialHoliday &&
+        slotLeaveInfo &&
         !slot.isSubstituteSlot &&
         !slot.substitutedToUsthad &&
         !hasConductedRecords &&
         sub?.sessionStatus !== 'substituted',
     )
-    const counts = isAutoNotHeld
-      ? summarizeSubmissionCounts(undefined, slot.className, dateIso)
-      : summarizeSubmissionCounts(sub, slot.className, dateIso)
-    const hasRecords = Boolean(!isAutoNotHeld && sub?.records && Object.keys(sub.records).length > 0)
-    if (isAutoNotHeld || (sub && (sub.sessionStatus === 'not-held' || hasRecords))) {
+    const counts =
+      officialHoliday || isAutoNotHeld
+        ? summarizeSubmissionCounts(undefined, slot.className, dateIso)
+        : summarizeSubmissionCounts(sub, slot.className, dateIso)
+    const hasRecords = Boolean(
+      !officialHoliday && !isAutoNotHeld && sub?.records && Object.keys(sub.records).length > 0,
+    )
+    if (officialHoliday || isAutoNotHeld || (sub && (sub.sessionStatus === 'not-held' || hasRecords))) {
       markedPeriods += 1
       totalPresent += counts.present
       totalAbsent += counts.absent
       totalLeave += counts.leave
     }
-    return { slot, sub, counts, hasRecords, isAutoNotHeld, slotLeaveInfo }
+    return { slot, sub, counts, hasRecords, isAutoNotHeld, slotLeaveInfo, officialHoliday }
   })
 
   // KPI strip
@@ -452,10 +466,13 @@ export async function exportUsthadDailyAttendanceVectorPdf(params: {
     pdf.text('No scheduled or substitute periods found for this date.', marginX + 4, y + 5.7)
     y += 12
   } else {
-    enrichedSlots.forEach(({ slot, sub, counts, hasRecords, isAutoNotHeld }, idx) => {
+    enrichedSlots.forEach(({ slot, sub, counts, hasRecords, isAutoNotHeld, officialHoliday }, idx) => {
       ensureSpace(8)
       const rowH = 7.4
-      if (isAutoNotHeld || sub?.sessionStatus === 'not-held') {
+      if (officialHoliday) {
+        pdf.setFillColor(255, 251, 235)
+        pdf.rect(marginX, y, contentW, rowH, 'F')
+      } else if (isAutoNotHeld || sub?.sessionStatus === 'not-held') {
         pdf.setFillColor(254, 242, 242)
         pdf.rect(marginX, y, contentW, rowH, 'F')
       } else if (idx % 2 === 1) {
@@ -466,22 +483,24 @@ export async function exportUsthadDailyAttendanceVectorPdf(params: {
       pdf.setLineWidth(0.2)
       pdf.line(marginX, y + rowH, marginX + contentW, y + rowH)
 
-      const statusText = slot.substitutedToUsthad
-        ? `Sub -> ${slot.substitutedToUsthad.usthadName}`
-        : isAutoNotHeld
-          ? 'Not Held (Usthad On Leave)'
-          : !sub
-            ? 'Pending'
-            : sub.sessionStatus === 'not-held'
-              ? `Not Held (${sub.notHeldReason || 'Reason'})`
-              : slot.isSubstituteSlot
-                ? hasRecords
-                  ? 'Substitute (Marked)'
-                  : 'Substitute (Pending)'
-                : 'Conducted (Marked)'
+      const statusText = officialHoliday
+        ? `Official Leave (${officialHoliday.title})`
+        : slot.substitutedToUsthad
+          ? `Sub -> ${slot.substitutedToUsthad.usthadName}`
+          : isAutoNotHeld
+            ? 'Not Held (Usthad On Leave)'
+            : !sub
+              ? 'Pending'
+              : sub.sessionStatus === 'not-held'
+                ? `Not Held (${sub.notHeldReason || 'Reason'})`
+                : slot.isSubstituteSlot
+                  ? hasRecords
+                    ? 'Substitute (Marked)'
+                    : 'Substitute (Pending)'
+                  : 'Conducted (Marked)'
 
       const palText =
-        isAutoNotHeld || (sub && sub.sessionStatus === 'not-held')
+        officialHoliday || isAutoNotHeld || (sub && sub.sessionStatus === 'not-held')
           ? 'Locked'
           : hasRecords
             ? `${counts.present}P · ${counts.absent}A · ${counts.leave}L`
@@ -547,7 +566,8 @@ export async function exportUsthadDailyAttendanceVectorPdf(params: {
   y += 6
 
   // Detailed Student Attendance Breakdown per Marked Period
-  for (const { slot, sub, counts, hasRecords, isAutoNotHeld, slotLeaveInfo } of enrichedSlots) {
+  for (const { slot, sub, counts, hasRecords, isAutoNotHeld, slotLeaveInfo, officialHoliday } of enrichedSlots) {
+    if (officialHoliday) continue
     if (!isAutoNotHeld && (!sub || (!hasRecords && sub.sessionStatus !== 'not-held'))) continue
 
     ensureSpace(22)
@@ -764,6 +784,7 @@ export async function exportPrincipalDailyAttendanceVectorPdf(params: {
   let campusAbsentTotal = 0
   let campusLeaveTotal = 0
 
+  const campusNotices = loadCustomNotices()
   const classBlocks = targetClasses.map((className) => {
     const tt = getClassSemesterTimetableByClassName(className)
     const semSlots = semester === 1 ? tt.semester1 : tt.semester2
@@ -790,25 +811,41 @@ export async function exportPrincipalDailyAttendanceVectorPdf(params: {
         campusTotalPeriods += 1
         const subKey = `${dateIso}__${className}__${periodIndex}`
         const sub = subsMap[subKey]
-        const teacherLeave = getUsthadRegisteredLeaveForPeriod(slot.teacher, dateIso, pDef.time)
+        const officialHoliday = getOfficialHolidayForPeriod(
+          className,
+          dateIso,
+          pDef.time,
+          campusNotices,
+        )
+        const teacherLeave = !officialHoliday
+          ? getUsthadRegisteredLeaveForPeriod(slot.teacher, dateIso, pDef.time)
+          : null
         const hasConductedRecords = Boolean(
-          sub &&
+          !officialHoliday &&
+            sub &&
             sub.sessionStatus !== 'not-held' &&
             sub.sessionStatus !== 'substituted' &&
             Object.keys(sub.records ?? {}).length > 0,
         )
         const isAutoNotHeld = Boolean(
-          teacherLeave &&
+          !officialHoliday &&
+            teacherLeave &&
             !hasConductedRecords &&
             sub?.sessionStatus !== 'substituted' &&
             !sub?.substituteUsthad,
         )
-        const counts = isAutoNotHeld
-          ? summarizeSubmissionCounts(undefined, className, dateIso)
-          : summarizeSubmissionCounts(sub, className, dateIso)
-        const hasRecords = Boolean(!isAutoNotHeld && sub?.records && Object.keys(sub.records).length > 0)
+        const counts =
+          officialHoliday || isAutoNotHeld
+            ? summarizeSubmissionCounts(undefined, className, dateIso)
+            : summarizeSubmissionCounts(sub, className, dateIso)
+        const hasRecords = Boolean(
+          !officialHoliday && !isAutoNotHeld && sub?.records && Object.keys(sub.records).length > 0,
+        )
 
-        if (isAutoNotHeld) {
+        if (officialHoliday) {
+          clsMarked += 1
+          campusMarkedPeriods += 1
+        } else if (isAutoNotHeld) {
           clsMarked += 1
           campusMarkedPeriods += 1
           clsNotHeld += 1
@@ -851,6 +888,7 @@ export async function exportPrincipalDailyAttendanceVectorPdf(params: {
           hasRecords,
           isAutoNotHeld,
           teacherLeave,
+          officialHoliday,
         }
       })
       .filter((item): item is NonNullable<typeof item> => Boolean(item))
@@ -1033,7 +1071,11 @@ export async function exportPrincipalDailyAttendanceVectorPdf(params: {
 
     blk.periodItems.forEach((p, pIdx) => {
       const notesParts: string[] = []
-      if (p.isAutoNotHeld) {
+      if (p.officialHoliday) {
+        notesParts.push(
+          `Official Leave: ${p.officialHoliday.title} (${p.officialHoliday.scheduleLabel})`,
+        )
+      } else if (p.isAutoNotHeld) {
         notesParts.push(
           `Not Held (Auto): Usthad On Leave (${p.teacherLeave?.reason || 'On Leave'})`,
         )
@@ -1077,7 +1119,10 @@ export async function exportPrincipalDailyAttendanceVectorPdf(params: {
         drawDetailHeader()
       }
 
-      if (p.isAutoNotHeld || p.sub?.sessionStatus === 'not-held') {
+      if (p.officialHoliday) {
+        pdf.setFillColor(255, 251, 235)
+        pdf.rect(marginX, y, contentW, rowH, 'F')
+      } else if (p.isAutoNotHeld || p.sub?.sessionStatus === 'not-held') {
         pdf.setFillColor(254, 242, 242)
         pdf.rect(marginX, y, contentW, rowH, 'F')
       } else if (p.counts.leaveDetails.length > 0) {
@@ -1129,19 +1174,22 @@ export async function exportPrincipalDailyAttendanceVectorPdf(params: {
       })
       dx += detCols[2].w
 
-      const statusLabel = p.isAutoNotHeld
-        ? 'Not Held'
-        : !p.sub
-          ? 'Pending'
-          : p.sub.sessionStatus === 'not-held'
-            ? 'Not Held'
-            : p.sub.sessionStatus === 'substituted'
-              ? p.hasRecords
-                ? 'Sub (Marked)'
-                : 'Substituted'
-              : 'Conducted'
+      const statusLabel = p.officialHoliday
+        ? 'Official Leave'
+        : p.isAutoNotHeld
+          ? 'Not Held'
+          : !p.sub
+            ? 'Pending'
+            : p.sub.sessionStatus === 'not-held'
+              ? 'Not Held'
+              : p.sub.sessionStatus === 'substituted'
+                ? p.hasRecords
+                  ? 'Sub (Marked)'
+                  : 'Substituted'
+                : 'Conducted'
 
-      if (statusLabel === 'Not Held') pdf.setTextColor(220, 38, 38)
+      if (statusLabel === 'Official Leave') pdf.setTextColor(180, 83, 9)
+      else if (statusLabel === 'Not Held') pdf.setTextColor(220, 38, 38)
       else if (statusLabel === 'Conducted' || statusLabel === 'Sub (Marked)')
         pdf.setTextColor(0, 130, 62)
       else if (statusLabel === 'Substituted') pdf.setTextColor(0, 119, 204)
@@ -1156,7 +1204,7 @@ export async function exportPrincipalDailyAttendanceVectorPdf(params: {
       pdf.setFontSize(7)
       pdf.setTextColor(15, 23, 42)
       const pal =
-        p.isAutoNotHeld || p.sub?.sessionStatus === 'not-held'
+        p.officialHoliday || p.isAutoNotHeld || p.sub?.sessionStatus === 'not-held'
           ? 'Locked'
           : p.hasRecords
             ? `${p.counts.present}P · ${p.counts.absent}A · ${p.counts.leave}L`
@@ -1499,8 +1547,16 @@ export async function exportPrincipalMonthlyAttendanceVectorPdf(params: {
       const remarkParts: string[] = []
       if (ov?.absentReason) remarkParts.push(`A: ${ov.absentReason}`)
       if (ov?.leaveReason) remarkParts.push(`L: ${ov.leaveReason}`)
-      if (mRec?.officialHolidayNote && !clsHolidayNote) {
-        clsHolidayNote = mRec.officialHolidayNote
+      if (!clsHolidayNote) {
+        const noteChunks = [
+          mRec?.closedDays && mRec.officialHolidayNote ? mRec.officialHolidayNote : '',
+          mRec?.workingDaysExcluded && mRec.workingDaysLeaveNote
+            ? mRec.workingDaysLeaveNote
+            : '',
+        ].filter(Boolean)
+        if (noteChunks.length > 0) {
+          clsHolidayNote = noteChunks.join('  |  ')
+        }
       }
 
       clsPresent += present

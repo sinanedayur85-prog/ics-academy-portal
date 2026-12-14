@@ -14,6 +14,10 @@ export type MonthlyAttendance = {
   officialHolidayDays: number
   officialHolidayNote: string
   workingDays: number
+  workingDaysExcluded?: number
+  scheduledWorkingDays?: number
+  fridayDays?: number
+  workingDaysLeaveNote?: string
   present: number
   absent: number
   leave: number
@@ -551,6 +555,10 @@ export function buildStudentMonthlyAttendance(_seedIndex: number): {
     officialHolidayDays: 0,
     officialHolidayNote: m.officialHolidayNote,
     workingDays: 0,
+    workingDaysExcluded: 0,
+    scheduledWorkingDays: 0,
+    fridayDays: 0,
+    workingDaysLeaveNote: '',
     present: 0,
     absent: 0,
     leave: 0,

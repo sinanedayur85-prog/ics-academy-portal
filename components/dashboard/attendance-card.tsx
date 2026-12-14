@@ -79,6 +79,12 @@ export function AttendanceCard({ student }: { student: Student }) {
   const totalWorkingDays = present + absent + leave
   const openDays = selectedMonth ? selectedMonth.openDays : effective.attendance.openDays
   const closedDays = selectedMonth ? selectedMonth.closedDays : effective.attendance.closedDays
+  const workingDaysExcluded = selectedMonth
+    ? (selectedMonth.workingDaysExcluded ?? 0)
+    : (effective.attendance.workingDaysExcluded ?? 0)
+  const scheduledWorkingDays = selectedMonth
+    ? (selectedMonth.scheduledWorkingDays ?? Math.max(0, openDays - (selectedMonth.fridayDays ?? 0) - workingDaysExcluded))
+    : (effective.attendance.scheduledWorkingDays ?? Math.max(0, openDays - (effective.attendance.fridayDays ?? 0) - workingDaysExcluded))
   const rate = totalWorkingDays > 0 ? Math.round((present / totalWorkingDays) * 1000) / 10 : 0
 
   const periodLabel = selectedMonth
@@ -120,6 +126,7 @@ export function AttendanceCard({ student }: { student: Student }) {
         m.shortMonth.toLowerCase().includes(q) ||
         String(m.year).includes(q) ||
         m.officialHolidayNote.toLowerCase().includes(q) ||
+        (m.workingDaysLeaveNote ?? '').toLowerCase().includes(q) ||
         absR.toLowerCase().includes(q) ||
         lvR.toLowerCase().includes(q)
       )
@@ -195,7 +202,11 @@ export function AttendanceCard({ student }: { student: Student }) {
               <span className="mt-0.5 font-display text-base font-bold text-foreground tabular-nums">
                 {totalWorkingDays}
               </span>
-              <span className="text-[10px] text-muted-foreground">Class Days</span>
+              <span className="text-[10px] text-muted-foreground">
+                {workingDaysExcluded > 0
+                  ? `Max ${scheduledWorkingDays}d · −${workingDaysExcluded}d Leave`
+                  : 'Class Days'}
+              </span>
             </div>
             <div className="flex flex-col border-l border-border/40 pl-2.5">
               <span className="text-[10px] font-semibold tracking-wider text-amber-700 uppercase dark:text-amber-300">
@@ -257,12 +268,20 @@ export function AttendanceCard({ student }: { student: Student }) {
               <strong className="text-foreground">{totalWorkingDays} Working Days</strong> in{' '}
               <span className="font-medium text-foreground">{periodLabel}</span>
             </p>
-            {selectedMonth && selectedMonth.closedDays > 0 ? (
-              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-700 dark:text-amber-300">
-                <CalendarClock className="size-3" aria-hidden="true" />
-                {selectedMonth.officialHolidayNote}
-              </span>
-            ) : null}
+            <div className="flex flex-wrap items-center gap-2">
+              {selectedMonth && selectedMonth.closedDays > 0 ? (
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                  <CalendarClock className="size-3" aria-hidden="true" />
+                  {selectedMonth.officialHolidayNote}
+                </span>
+              ) : null}
+              {selectedMonth && (selectedMonth.workingDaysExcluded ?? 0) > 0 && selectedMonth.workingDaysLeaveNote ? (
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0077CC] dark:text-[#0095F6]">
+                  <CalendarClock className="size-3" aria-hidden="true" />
+                  {selectedMonth.workingDaysLeaveNote}
+                </span>
+              ) : null}
+            </div>
           </div>
         </dl>
       </div>
@@ -275,7 +294,7 @@ export function AttendanceCard({ student }: { student: Student }) {
               Monthly Breakdown ({selectedYear})
             </h3>
             <p className="mt-0.5 text-[11px] text-muted-foreground">
-              Fridays are counted in Open Days and excluded from Working Days
+              Fridays &amp; Program/Study Leave stay in Open Days and are excluded from Working Days
             </p>
           </div>
           <button
@@ -378,10 +397,20 @@ export function AttendanceCard({ student }: { student: Student }) {
                           • {m.closedDays} Closed
                         </span>
                       ) : null}
+                      {(m.workingDaysExcluded ?? 0) > 0 ? (
+                        <span className="text-[10px] font-semibold text-[#0077CC] tabular-nums dark:text-[#0095F6]">
+                          • −{m.workingDaysExcluded}d Program/Study Leave
+                        </span>
+                      ) : null}
                     </div>
                     {m.closedDays > 0 ? (
                       <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
                         {m.officialHolidayNote}
+                      </p>
+                    ) : null}
+                    {(m.workingDaysExcluded ?? 0) > 0 && m.workingDaysLeaveNote ? (
+                      <p className="mt-0.5 truncate text-[11px] text-[#0077CC] dark:text-[#0095F6]">
+                        {m.workingDaysLeaveNote}
                       </p>
                     ) : null}
                   </div>

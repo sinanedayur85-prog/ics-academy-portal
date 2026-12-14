@@ -48,8 +48,8 @@ import {
   getClassLeadersForClass,
   getClassSemesterTimetable,
   getLocalTodayIsoDate,
+  getOfficialHolidayForPeriod,
   getUsthadRegisteredLeaveForPeriod,
-  isClassOnOfficialHolidayNowOrDate,
   isNonTeachingTimetableSlot,
   loadActiveOnLeaveStudentsForClass,
   loadCustomNotices,
@@ -326,26 +326,44 @@ export function ClassLeaderAttendanceCard({
   const dayHolidayStatus = useMemo(() => {
     const base = getAttendanceDayHolidayStatus(selectedDate, leader.className, customNotices)
     if (base.isHoliday) return base
-    const officialWindow = isClassOnOfficialHolidayNowOrDate(
-      leader.className,
-      selectedDate,
-      customNotices,
-    )
-    if (officialWindow.isHoliday && officialWindow.notice) {
-      return {
-        ...base,
-        isHoliday: true,
-        kind: 'official-leave' as const,
-        title: officialWindow.notice.title || 'Official Academy Leave',
-        subtitle:
-          officialWindow.notice.body ||
-          `Official holiday announced for ${leader.className}. Attendance marking is locked during this holiday period.`,
-        scheduleLabel: officialWindow.scheduleLabel,
-        notice: officialWindow.notice,
+    const teachSlots = periods.filter((p) => !p.isNonTeaching)
+    if (teachSlots.length > 0) {
+      const matchedPeriods = teachSlots.map((p) =>
+        getOfficialHolidayForPeriod(leader.className, selectedDate, p.time, customNotices),
+      )
+      if (matchedPeriods.every(Boolean)) {
+        const firstMatch = matchedPeriods[0]!
+        return {
+          ...base,
+          isHoliday: true,
+          kind:
+            firstMatch.deductionScope === 'working-days'
+              ? ('class-leave' as const)
+              : ('official-leave' as const),
+          title: firstMatch.title || 'Official Academy Leave',
+          subtitle:
+            firstMatch.notice.body ||
+            (firstMatch.deductionScope === 'working-days'
+              ? `Working-Days leave announced for ${leader.className} (campus open, no regular classes). Attendance marking is locked.`
+              : `Official holiday announced for ${leader.className}. Attendance marking is locked during this holiday period.`),
+          scheduleLabel: firstMatch.scheduleLabel,
+          notice: firstMatch.notice,
+        }
       }
     }
     return base
-  }, [selectedDate, leader.className, customNotices])
+  }, [selectedDate, leader.className, customNotices, periods])
+
+  const activePeriodOfficialHoliday = useMemo(
+    () =>
+      getOfficialHolidayForPeriod(
+        leader.className,
+        selectedDate,
+        activePeriod.time,
+        customNotices,
+      ),
+    [leader.className, selectedDate, activePeriod.time, customNotices],
+  )
 
   const isLockedByUsthadForLeader = useMemo(
     () => !isStaffViewer && isSubmissionRecordedByStaff(existingSubmission),
@@ -361,6 +379,7 @@ export function ClassLeaderAttendanceCard({
     isPeriodLockedForUsthad ||
     isLockedByUsthadForLeader ||
     dayHolidayStatus.isHoliday ||
+    Boolean(activePeriodOfficialHoliday) ||
     activePeriodTimeLock.isLocked
 
   const activePeriodUsthadLeave = useMemo(
@@ -703,8 +722,13 @@ export function ClassLeaderAttendanceCard({
     let conducted = 0
     let notHeld = 0
     let substituted = 0
+    let officialLeave = 0
     for (const p of periods) {
       if (p.isNonTeaching) continue
+      if (getOfficialHolidayForPeriod(leader.className, selectedDate, p.time, customNotices)) {
+        officialLeave += 1
+        continue
+      }
       const sub = submissions[`${selectedDate}__${leader.className}__${p.index}`]
       const hasConducted = Boolean(
         sub &&
@@ -727,12 +751,13 @@ export function ClassLeaderAttendanceCard({
       }
     }
     return {
-      totalSubmitted: conducted + notHeld + substituted,
+      totalSubmitted: conducted + notHeld + substituted + officialLeave,
       conducted,
       notHeld,
       substituted,
+      officialLeave,
     }
-  }, [periods, submissions, selectedDate, leader.className, configVersion])
+  }, [periods, submissions, selectedDate, leader.className, customNotices, configVersion])
 
   function handleStatusChange(studentId: string, status: PeriodAttendanceStatus) {
     if (isSessionNotHeld || isEditingLocked || onLeaveStudentIds.has(studentId)) return
@@ -837,6 +862,7 @@ export function ClassLeaderAttendanceCard({
 
   function handleSaveClassNotHeld() {
     if (isEditingLocked) return
+    if (getOfficialHolidayForPeriod(leader.className, selectedDate, activePeriod.time, customNotices)) return
     if (getAttendancePeriodTimeLockStatus(selectedDate, activePeriod.time).isLocked) return
     if (!resolvedNotHeldReason) return
     if (existingSubmission && !hasUnsavedChanges) return
@@ -896,6 +922,7 @@ export function ClassLeaderAttendanceCard({
 
   function handleSubmitPeriodAttendance() {
     if (isEditingLocked) return
+    if (getOfficialHolidayForPeriod(leader.className, selectedDate, activePeriod.time, customNotices)) return
     if (getAttendancePeriodTimeLockStatus(selectedDate, activePeriod.time).isLocked) return
     if (existingSubmission && !hasUnsavedChanges) return
     if (isSessionNotHeld) {
@@ -2145,10 +2172,41 @@ export function ClassLeaderAttendanceCard({
     </div>
   ) : null
 
+  const activePeriodOfficialHolidayCard = activePeriodOfficialHoliday ? (
+    <div className="flex flex-col gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/[0.08] p-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/20 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+          <Lock className="size-3.5" aria-hidden="true" />
+          Official Leave
+        </span>
+        <span className="text-xs font-medium text-muted-foreground tabular-nums">
+          {activePeriod.label} · {activePeriod.time}
+        </span>
+      </div>
+      <div className="space-y-1">
+        <h4 className="font-display text-sm font-bold text-foreground sm:text-base">
+          {activePeriodOfficialHoliday.title}
+        </h4>
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          {activePeriodOfficialHoliday.deductionScope === 'working-days'
+            ? 'Campus remains open without regular classes during this scheduled leave window. Attendance marking is automatically locked as Official Leave.'
+            : 'This period falls inside the declared official holiday schedule. Attendance marking is automatically locked as Official Leave.'}
+        </p>
+      </div>
+      <p className="rounded-xl bg-amber-500/12 px-3 py-2 text-xs font-medium text-foreground">
+        Schedule: <span className="font-semibold">{activePeriodOfficialHoliday.scheduleLabel}</span>
+      </p>
+    </div>
+  ) : null
+
   const contentBody = (
     <div className={cn('flex min-w-0 flex-col', inlineFocusedMode ? 'gap-3.5' : 'gap-4')}>
       {inlineFocusedMode ? (
-        dayHolidayStatus.isHoliday ? dayHolidayCard : activePeriodEditor
+        dayHolidayStatus.isHoliday
+          ? dayHolidayCard
+          : activePeriodOfficialHoliday
+            ? activePeriodOfficialHolidayCard
+            : activePeriodEditor
       ) : (
         <>
           {/* Compact Date Picker & Leader Bar */}
@@ -2221,6 +2279,12 @@ export function ClassLeaderAttendanceCard({
             {teachingPeriods.map((period) => {
               const periodKey = `${selectedDate}__${leader.className}__${period.index}`
               const sub = submissions[periodKey]
+              const periodOfficialHoliday = getOfficialHolidayForPeriod(
+                leader.className,
+                selectedDate,
+                period.time,
+                customNotices,
+              )
               const isSubmitted = Boolean(sub)
               const hasConductedRecords = Boolean(
                 sub &&
@@ -2232,30 +2296,34 @@ export function ClassLeaderAttendanceCard({
                 sub?.sessionStatus === 'substituted' || sub?.substituteUsthad,
               )
               const periodUsthadLeave =
-                !isPeriodSubstituted && !hasConductedRecords
+                !periodOfficialHoliday && !isPeriodSubstituted && !hasConductedRecords
                   ? getUsthadRegisteredLeaveForPeriod(period.teacher, selectedDate, period.time)
                   : null
-              const sessionState = isPeriodSubstituted
-                ? 'substituted'
-                : periodUsthadLeave
-                  ? 'not-held'
-                  : (sub?.sessionStatus ?? (isSubmitted ? 'conducted' : 'pending'))
-              const isExpanded = expandedPeriodIndex === period.index
+              const sessionState = periodOfficialHoliday
+                ? 'official-leave'
+                : isPeriodSubstituted
+                  ? 'substituted'
+                  : periodUsthadLeave
+                    ? 'not-held'
+                    : (sub?.sessionStatus ?? (isSubmitted ? 'conducted' : 'pending'))
+              const isExpanded = !periodOfficialHoliday && expandedPeriodIndex === period.index
               const isOwnedByRestrictedUsthad = restrictedUsthad
                 ? doesUsthadMatchTeacherName(restrictedUsthad, period.teacher)
                 : true
-              const isPeriodLockedByUsthad = !isStaffViewer && isSubmissionRecordedByStaff(sub)
+              const isPeriodLockedByUsthad =
+                !periodOfficialHoliday && !isStaffViewer && isSubmissionRecordedByStaff(sub)
               const periodTimeLock = getAttendancePeriodTimeLockStatus(selectedDate, period.time)
-              const isFuturePeriodLocked = periodTimeLock.isLocked
+              const isFuturePeriodLocked = !periodOfficialHoliday && periodTimeLock.isLocked
+              const isButtonDisabled = Boolean(periodOfficialHoliday) || isFuturePeriodLocked
 
               return (
                 <div key={period.index} className="min-w-0 flex flex-col">
                   <button
                     type="button"
-                    disabled={isFuturePeriodLocked}
-                    aria-expanded={isExpanded && !isFuturePeriodLocked}
+                    disabled={isButtonDisabled}
+                    aria-expanded={isExpanded && !isButtonDisabled}
                     onClick={() => {
-                      if (isFuturePeriodLocked) return
+                      if (isButtonDisabled) return
                       if (isExpanded) {
                         setExpandedPeriodIndex(null)
                       } else {
@@ -2266,17 +2334,19 @@ export function ClassLeaderAttendanceCard({
                     }}
                     className={cn(
                       'flex w-full min-w-0 items-center justify-between gap-3 rounded-2xl px-3.5 py-3 text-left transition-all duration-150',
-                      isFuturePeriodLocked
-                        ? 'cursor-not-allowed bg-muted/25 text-muted-foreground opacity-65'
-                        : isExpanded
-                          ? sessionState === 'not-held'
-                            ? 'bg-red-600 text-white shadow-sm active:scale-[0.99]'
-                            : 'bg-[#0095F6] text-white shadow-sm active:scale-[0.99]'
-                          : sessionState === 'not-held'
-                            ? 'bg-red-500/[0.08] text-foreground hover:bg-red-500/14 active:scale-[0.99]'
-                            : !isOwnedByRestrictedUsthad
-                              ? 'bg-muted/30 text-foreground opacity-80 hover:opacity-100 active:scale-[0.99]'
-                              : 'bg-muted/45 text-foreground hover:bg-muted/75 active:scale-[0.99]',
+                      periodOfficialHoliday
+                        ? 'cursor-not-allowed border border-amber-500/30 bg-amber-500/[0.09] text-foreground'
+                        : isFuturePeriodLocked
+                          ? 'cursor-not-allowed bg-muted/25 text-muted-foreground opacity-65'
+                          : isExpanded
+                            ? sessionState === 'not-held'
+                              ? 'bg-red-600 text-white shadow-sm active:scale-[0.99]'
+                              : 'bg-[#0095F6] text-white shadow-sm active:scale-[0.99]'
+                            : sessionState === 'not-held'
+                              ? 'bg-red-500/[0.08] text-foreground hover:bg-red-500/14 active:scale-[0.99]'
+                              : !isOwnedByRestrictedUsthad
+                                ? 'bg-muted/30 text-foreground opacity-80 hover:opacity-100 active:scale-[0.99]'
+                                : 'bg-muted/45 text-foreground hover:bg-muted/75 active:scale-[0.99]',
                     )}
                   >
                     <div className="min-w-0 flex-1">
@@ -2284,11 +2354,13 @@ export function ClassLeaderAttendanceCard({
                         <span
                           className={cn(
                             'rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider',
-                            isExpanded && !isFuturePeriodLocked
-                              ? 'bg-white/20 text-white'
-                              : isFuturePeriodLocked
-                                ? 'bg-muted text-muted-foreground'
-                                : 'bg-[#0095F6]/14 text-[#0077CC] dark:text-[#0095F6]',
+                            periodOfficialHoliday
+                              ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300'
+                              : isExpanded && !isFuturePeriodLocked
+                                ? 'bg-white/20 text-white'
+                                : isFuturePeriodLocked
+                                  ? 'bg-muted text-muted-foreground'
+                                  : 'bg-[#0095F6]/14 text-[#0077CC] dark:text-[#0095F6]',
                           )}
                         >
                           {period.label}
@@ -2296,12 +2368,17 @@ export function ClassLeaderAttendanceCard({
                         <span
                           className={cn(
                             'text-[11px] font-medium tabular-nums',
-                            isExpanded && !isFuturePeriodLocked ? 'text-white/85' : 'text-muted-foreground',
+                            isExpanded && !isButtonDisabled ? 'text-white/85' : 'text-muted-foreground',
                           )}
                         >
                           {period.time}
                         </span>
-                        {isFuturePeriodLocked ? (
+                        {periodOfficialHoliday ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                            <Lock className="size-2.5" aria-hidden="true" />
+                            Official Leave
+                          </span>
+                        ) : isFuturePeriodLocked ? (
                           <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
                             <Lock className="size-2.5" aria-hidden="true" />
                             Starts at {periodTimeLock.startLabel || period.time}
@@ -2367,7 +2444,11 @@ export function ClassLeaderAttendanceCard({
                         </p>
                       </div>
 
-                      {period.teacher.trim() && (
+                      {periodOfficialHoliday ? (
+                        <p className="mt-0.5 truncate text-[11px] font-medium text-amber-800 dark:text-amber-300">
+                          {periodOfficialHoliday.title} · {periodOfficialHoliday.scheduleLabel}
+                        </p>
+                      ) : period.teacher.trim() ? (
                         <p
                           className={cn(
                             'mt-0.5 truncate text-xs',
@@ -2377,19 +2458,26 @@ export function ClassLeaderAttendanceCard({
                           {period.teacher}
                           {restrictedUsthad && !isOwnedByRestrictedUsthad ? ' · View Only' : ''}
                         </p>
-                      )}
+                      ) : null}
                     </div>
 
-                    <ChevronDown
-                      className={cn(
-                        'size-5 shrink-0 transition-transform duration-150',
-                        isExpanded ? 'rotate-180 text-white' : 'text-muted-foreground',
-                      )}
-                      aria-hidden="true"
-                    />
+                    {periodOfficialHoliday ? (
+                      <Lock
+                        className="size-4 shrink-0 text-amber-700 dark:text-amber-300"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <ChevronDown
+                        className={cn(
+                          'size-5 shrink-0 transition-transform duration-150',
+                          isExpanded ? 'rotate-180 text-white' : 'text-muted-foreground',
+                        )}
+                        aria-hidden="true"
+                      />
+                    )}
                   </button>
 
-                  {isExpanded && (
+                  {isExpanded && !periodOfficialHoliday && (
                     <div className="mt-2 min-w-0 rounded-2xl border border-[#0095F6]/25 bg-card p-3 shadow-xs sm:p-4">
                       {activePeriodEditor}
                     </div>
@@ -2471,6 +2559,12 @@ export function ClassLeaderAttendanceCard({
           </span>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
+            {periodStatusCountsForDate.officialLeave > 0 && (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/18 px-3 py-1 text-xs font-semibold text-amber-800 dark:text-amber-300 tabular-nums">
+                <Lock className="size-3.5" aria-hidden="true" />
+                {periodStatusCountsForDate.officialLeave} Official Leave
+              </span>
+            )}
             {periodStatusCountsForDate.notHeld > 0 && (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-red-500/15 px-3 py-1 text-xs font-semibold text-red-600 dark:text-red-400 tabular-nums">
                 <Ban className="size-3.5" aria-hidden="true" />
