@@ -31,10 +31,14 @@ export interface TurathExactBaytInfo {
 }
 
 export interface TurathDirectReference {
-  type: 'alfiyyah_bayt' | 'book_page'
+  type: 'alfiyyah_bayt' | 'alfiyyah_bayt_range' | 'book_page'
   bookId: number
   baytNumber?: number
   sharhBookId?: number
+  startBayt?: number
+  endBayt?: number
+  requestedEnd?: number
+  directAnswerOnly?: boolean
   pageNumber?: number
   volume?: string
 }
@@ -43,13 +47,23 @@ export interface TurathDirectLookupResult {
   queryLabel: string
   sources: TurathSourceReference[]
   exactBayt?: TurathExactBaytInfo
+  directReply?: string
+  modelTag?: string
 }
 
 export function getTurathApiKey(): string
 export function clearTurathSearchCache(): void
 export function stripTurathHtml(raw: string): string
-export function detectDirectTurathReference(userMessage: string): TurathDirectReference | null
+export function detectDirectTurathReference(
+  userMessage: string,
+  history?: Array<{ role?: string; text?: string }>,
+): TurathDirectReference | null
 export function lookupAlfiyyahBaytFromTurath(baytNumber: number): Promise<TurathDirectLookupResult | null>
+export function lookupAlfiyyahBaytRangeFromTurath(
+  startBayt: number,
+  endBayt: number,
+  options?: { language?: string; directAnswerOnly?: boolean; requestedEnd?: number },
+): Promise<TurathDirectLookupResult | null>
 export function lookupTurathBookPage(
   bookId: number,
   pageNumber: number,
@@ -57,6 +71,8 @@ export function lookupTurathBookPage(
 ): Promise<TurathDirectLookupResult | null>
 export function resolveTurathDirectLookup(
   userMessage: string,
+  history?: Array<{ role?: string; text?: string }>,
+  language?: string,
 ): Promise<TurathDirectLookupResult | null>
 export function deriveTurathSearchPlan(
   userMessage: string,

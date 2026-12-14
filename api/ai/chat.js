@@ -82,7 +82,7 @@ function createAiClient(apiKey) {
 // Warm-instance model caches so unavailable (404) models are skipped in 0ms
 // and temporarily overloaded (503/429) models cool down so healthy models run first
 const UNAVAILABLE_MODEL_TTL_MS = 15 * 60 * 1000
-const BUSY_MODEL_COOLDOWN_MS = 45 * 1000
+const BUSY_MODEL_COOLDOWN_MS = 90 * 1000
 const unavailableModels = new Map()
 const busyModels = new Map()
 const preferredWorkingModelByTier = new Map()
@@ -656,19 +656,27 @@ async function tryBackupProviders({
               if (!headersOpened) {
                 clearTimeout(timer)
                 headersOpened = true
-                res.status(200)
-                res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
-                res.setHeader('Cache-Control', 'no-cache, no-transform')
-                res.setHeader('Connection', 'keep-alive')
-                res.setHeader('X-Accel-Buffering', 'no')
-                if (typeof res.flushHeaders === 'function') res.flushHeaders()
-                writeSseEvent(res, {
-                  type: 'meta',
-                  modelUsed: modelTag,
-                  role,
-                  language: validLanguage,
-                  ...(turathSources.length > 0 ? { sources: turathSources } : {}),
-                })
+                if (!res.headersSent) {
+                  res.status(200)
+                  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+                  res.setHeader('Cache-Control', 'no-cache, no-transform')
+                  res.setHeader('Connection', 'keep-alive')
+                  res.setHeader('X-Accel-Buffering', 'no')
+                  if (typeof res.flushHeaders === 'function') res.flushHeaders()
+                  writeSseEvent(res, {
+                    type: 'meta',
+                    modelUsed: modelTag,
+                    role,
+                    language: validLanguage,
+                    ...(turathSources.length > 0 ? { sources: turathSources } : {}),
+                  })
+                } else {
+                  writeSseEvent(res, {
+                    type: 'reset',
+                    modelUsed: modelTag,
+                    ...(turathSources.length > 0 ? { sources: turathSources } : {}),
+                  })
+                }
               }
               writeSseEvent(res, { type: 'delta', text: cleanDelta })
             }
@@ -857,14 +865,55 @@ export default async function handler(req, res) {
       return
     }
 
-    // Live Turath (تراث) & Shamela classical book grounding (direct bayt/page lookup first, then keyword search)
+    // Live Turath (تراث) & Shamela classical book grounding (direct bayt/range/page lookup first, then keyword search)
     let turathSources = []
     let turathContextBlock = ''
     if (useTurathLibrary && rawText) {
       try {
-        const directLookup = await resolveTurathDirectLookup(rawText)
+        const directLookup = await resolveTurathDirectLookup(rawText, safeHistory, validLanguage)
         if (directLookup && Array.isArray(directLookup.sources) && directLookup.sources.length > 0) {
           turathSources = directLookup.sources
+
+          // Instant verbatim Turath delivery (e.g. ordered Alfiyyah verses 1..100 in ~400ms without LLM latency or 503 drops)
+          if (typeof directLookup.directReply === 'string' && directLookup.directReply.trim()) {
+            const directText = directLookup.directReply.trim()
+            const directModel = directLookup.modelTag || 'turath-direct:alfiyyah-1091'
+            if (isCacheableQuery) {
+              setCachedReply(cacheKey, directText, directModel, turathSources)
+            }
+            if (wantsStream) {
+              res.status(200)
+              res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+              res.setHeader('Cache-Control', 'no-cache, no-transform')
+              res.setHeader('Connection', 'keep-alive')
+              res.setHeader('X-Accel-Buffering', 'no')
+              if (typeof res.flushHeaders === 'function') res.flushHeaders()
+              writeSseEvent(res, {
+                type: 'meta',
+                modelUsed: directModel,
+                role,
+                language: validLanguage,
+                sources: turathSources,
+              })
+              writeSseEvent(res, { type: 'delta', text: directText })
+              writeSseEvent(res, {
+                type: 'done',
+                modelUsed: directModel,
+                sources: turathSources,
+              })
+              res.end()
+              return
+            }
+            res.status(200).json({
+              reply: directText,
+              modelUsed: directModel,
+              role,
+              language: validLanguage,
+              sources: turathSources,
+            })
+            return
+          }
+
           turathContextBlock = formatTurathSourcesForSystemPrompt(
             directLookup.queryLabel,
             turathSources,
@@ -949,9 +998,36 @@ export default async function handler(req, res) {
       let lastErr = null
       const startedAt = Date.now()
       const firstChunkTimeoutMs =
-        longFormInfo.isLongForm || validAttachments.length > 0 ? 18000 : 12000
+        longFormInfo.isLongForm || validAttachments.length > 0 ? 12000 : 6500
       const maxRetryBudgetMs =
-        longFormInfo.isLongForm || validAttachments.length > 0 ? 32000 : 22000
+        longFormInfo.isLongForm || validAttachments.length > 0 ? 36000 : 26000
+
+      const openOrResetSseStream = (modelName) => {
+        if (!res.headersSent) {
+          res.status(200)
+          res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+          res.setHeader('Cache-Control', 'no-cache, no-transform')
+          res.setHeader('Connection', 'keep-alive')
+          res.setHeader('X-Accel-Buffering', 'no')
+          if (typeof res.flushHeaders === 'function') {
+            res.flushHeaders()
+          }
+          writeSseEvent(res, {
+            type: 'meta',
+            modelUsed: modelName,
+            role,
+            language: validLanguage,
+            ...(turathSources.length > 0 ? { sources: turathSources } : {}),
+          })
+        } else {
+          // Seamless mid-stream recovery: tell client to replace broken partial output with fresh stream
+          writeSseEvent(res, {
+            type: 'reset',
+            modelUsed: modelName,
+            ...(turathSources.length > 0 ? { sources: turathSources } : {}),
+          })
+        }
+      }
 
       for (let keyIdx = 0; keyIdx < geminiKeys.length; keyIdx++) {
         const ai = createAiClient(geminiKeys[keyIdx])
@@ -967,16 +1043,17 @@ export default async function handler(req, res) {
             if (clientClosed || passModels.length === 0 || Date.now() - startedAt > maxRetryBudgetMs) {
               break
             }
-            await sleep(550 + Math.floor(Math.random() * 350))
+            await sleep(450 + Math.floor(Math.random() * 300))
           }
 
           let stopRetries = false
 
           for (const modelName of passModels) {
             if (clientClosed) return
+            if (Date.now() - startedAt > maxRetryBudgetMs) break
             try {
               const config = buildModelConfig(modelName, systemInstruction, longFormInfo.isLongForm)
-              const attemptTimeoutMs = pass > 0 ? firstChunkTimeoutMs + 2500 : firstChunkTimeoutMs
+              const attemptTimeoutMs = pass > 0 ? firstChunkTimeoutMs + 2000 : firstChunkTimeoutMs
               const streamIterable = await withTimeout(
                 ai.models.generateContentStream({
                   model: modelName,
@@ -1011,32 +1088,14 @@ export default async function handler(req, res) {
                 continue
               }
 
-              preferredWorkingModelByTier.set(tierKey, modelName)
-              busyModels.delete(modelName)
-
               if (clientClosed) return
 
-              res.status(200)
-              res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
-              res.setHeader('Cache-Control', 'no-cache, no-transform')
-              res.setHeader('Connection', 'keep-alive')
-              res.setHeader('X-Accel-Buffering', 'no')
-              if (typeof res.flushHeaders === 'function') {
-                res.flushHeaders()
-              }
-
-              writeSseEvent(res, {
-                type: 'meta',
-                modelUsed: modelName,
-                role,
-                language: validLanguage,
-                ...(turathSources.length > 0 ? { sources: turathSources } : {}),
-              })
+              openOrResetSseStream(modelName)
               writeSseEvent(res, { type: 'delta', text: firstText })
 
               let fullReply = firstText
               while (!clientClosed) {
-                const nextStep = await withTimeout(iterator.next(), 28000, `${modelName} chunk`)
+                const nextStep = await withTimeout(iterator.next(), 24000, `${modelName} chunk`)
                 if (nextStep.done) break
                 const fr = nextStep.value?.candidates?.[0]?.finishReason
                 if (fr) lastFinishReason = String(fr)
@@ -1052,6 +1111,12 @@ export default async function handler(req, res) {
                 (lastFinishReason &&
                   !['STOP', 'FINISH_REASON_UNSPECIFIED'].includes(lastFinishReason.toUpperCase())) ||
                 /(?:^|\n)\s*\d+[.)]\s*$/.test(fullReply.trim())
+
+              // Only promote model to preferred AFTER full stream succeeds cleanly
+              if (!endedAbruptly && fullReply.trim().length >= 8) {
+                preferredWorkingModelByTier.set(tierKey, modelName)
+                busyModels.delete(modelName)
+              }
 
               if (isCacheableQuery && fullReply.trim() && !endedAbruptly) {
                 setCachedReply(cacheKey, fullReply.trim(), modelName, turathSources)
@@ -1074,19 +1139,8 @@ export default async function handler(req, res) {
               } else if (isTransientOrFallbackError(err)) {
                 markModelBusy(modelName)
               }
-              if (res.headersSent) {
-                if (!clientClosed) {
-                  const formatted = formatFriendlyAiError(err)
-                  writeSseEvent(res, {
-                    type: 'error',
-                    error: formatted.message,
-                    retryable: formatted.retryable,
-                  })
-                  res.end()
-                }
-                return
-              }
-              if (isTransientOrFallbackError(err)) {
+              // Even if res.headersSent is true (mid-stream 503 drop!), DO NOT give up — seamlessly recover on next model!
+              if (isTransientOrFallbackError(err) && Date.now() - startedAt < maxRetryBudgetMs) {
                 continue
               }
               stopRetries = true
@@ -1098,8 +1152,55 @@ export default async function handler(req, res) {
         }
       }
 
-      // Automatic Multi-Provider Backup Fallback (Groq / OpenRouter / OpenAI) if Gemini is overloaded
-      if (!res.headersSent && !clientClosed && backupProviders.length > 0) {
+      // Atomic non-streaming fallback if Google's streaming gateway dropped mid-stream (avoids SSE 503 drops)
+      if (!clientClosed && geminiKeys.length > 0 && Date.now() - startedAt < maxRetryBudgetMs + 10000) {
+        const atomicModels = ['gemini-2.5-flash', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite'].filter(
+          (m) => !isModelMarkedUnavailable(m),
+        )
+        const ai = createAiClient(geminiKeys[0])
+        for (const atomicModel of atomicModels) {
+          if (clientClosed) return
+          try {
+            const config = buildModelConfig(atomicModel, systemInstruction, longFormInfo.isLongForm)
+            const response = await withTimeout(
+              ai.models.generateContent({
+                model: atomicModel,
+                contents,
+                config,
+              }),
+              14000,
+              `${atomicModel} atomic`,
+            )
+            const replyText = redactPrivateIds(String(response.text || '').trim())
+            if (replyText && replyText.length >= 6) {
+              preferredWorkingModelByTier.set(tierKey, atomicModel)
+              busyModels.delete(atomicModel)
+              if (isCacheableQuery) {
+                setCachedReply(cacheKey, replyText, atomicModel, turathSources)
+              }
+              if (!clientClosed) {
+                openOrResetSseStream(atomicModel)
+                writeSseEvent(res, { type: 'delta', text: replyText })
+                writeSseEvent(res, {
+                  type: 'done',
+                  modelUsed: atomicModel,
+                  ...(turathSources.length > 0 ? { sources: turathSources } : {}),
+                })
+                res.end()
+              }
+              return
+            }
+          } catch (atomicErr) {
+            lastErr = atomicErr
+            if (isNotFoundModelError(atomicErr)) {
+              markModelUnavailable(atomicModel)
+            }
+          }
+        }
+      }
+
+      // Automatic Multi-Provider Backup Fallback (Groq / OpenRouter / OpenAI) — works even after a mid-stream Gemini 503!
+      if (!clientClosed && backupProviders.length > 0) {
         const openAiMessages = buildOpenAiMessages(
           systemInstruction,
           sanitizedHistory,
@@ -1134,6 +1235,14 @@ export default async function handler(req, res) {
           error: formatted.message,
           retryable: formatted.retryable,
         })
+      } else if (!clientClosed) {
+        const formatted = formatFriendlyAiError(lastErr)
+        writeSseEvent(res, {
+          type: 'error',
+          error: formatted.message,
+          retryable: formatted.retryable,
+        })
+        res.end()
       }
       return
     }

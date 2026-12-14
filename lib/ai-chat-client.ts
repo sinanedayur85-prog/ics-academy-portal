@@ -287,7 +287,11 @@ export async function streamAiChatReply(
                   options?.onSourcesResolved?.(evt.sources)
                 }
 
-                if (evt.type === 'delta' && typeof evt.text === 'string' && evt.text.length > 0) {
+                if (evt.type === 'reset') {
+                  accumulated = ''
+                  streamError = ''
+                  options?.onDelta?.('', '')
+                } else if (evt.type === 'delta' && typeof evt.text === 'string' && evt.text.length > 0) {
                   accumulated += evt.text
                   options?.onDelta?.(evt.text, accumulated)
                 } else if (evt.type === 'done') {
@@ -340,6 +344,17 @@ export async function streamAiChatReply(
             }
           }
 
+          // CRITICAL: If the server emitted a mid-stream error (e.g. Gemini 503 after 1 character "و"),
+          // NEVER accept the broken partial text as a complete answer — retry automatically instead!
+          if (streamError) {
+            lastErrorMsg = streamError
+            if (isRetryableClientError(streamError)) {
+              retryableFailure = true
+            }
+            options?.onDelta?.('', '')
+            continue
+          }
+
           if (accumulated.trim()) {
             return {
               reply: accumulated.trim(),
@@ -347,14 +362,7 @@ export async function streamAiChatReply(
               ...(resolvedSources?.length ? { sources: resolvedSources } : {}),
             }
           }
-          if (streamError) {
-            lastErrorMsg = streamError
-            if (isRetryableClientError(streamError)) {
-              retryableFailure = true
-            }
-          } else {
-            retryableFailure = true
-          }
+          retryableFailure = true
           continue
         }
 

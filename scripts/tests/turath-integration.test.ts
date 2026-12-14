@@ -120,6 +120,37 @@ export async function runTurathIntegrationTests(): Promise<number> {
             detectDirectTurathReference('ഫത്ഹുൽ മുഈൻ കുറിച്ച് 5 പേജ് നോട്ട് എഴുതുക'),
             null,
           )
+
+          // History-aware Alfiyyah range requests (e.g. follow-up without repeating "അൽഫിയ")
+          const alfiyyahHistory = [
+            { role: 'user', text: 'അൽഫിയയിലെ 110 ആം ബൈത്ത്' },
+            { role: 'model', text: 'ألفية ابن مالك — البيت 110' },
+          ]
+          const first100 = detectDirectTurathReference(
+            'ആദ്യത്തെ 100 ബൈത്ത് order ആയി അയക്കുമോ',
+            alfiyyahHistory,
+          )
+          assert.ok(first100, 'Expected history-aware Alfiyyah bayt range detection')
+          assert.equal(first100.type, 'alfiyyah_bayt_range')
+          assert.equal(first100.startBayt, 1)
+          assert.equal(first100.endBayt, 100)
+          assert.equal(first100.directAnswerOnly, true)
+
+          const next50 = detectDirectTurathReference('അടുത്ത 50 ബൈത്ത്', [
+            { role: 'model', text: 'അൽഫിയ്യുബ്നു മാലിക് — 1 മുതൽ 100 വരെയുള്ള ബൈത്തുകൾ' },
+          ])
+          assert.ok(next50)
+          assert.equal(next50.type, 'alfiyyah_bayt_range')
+          assert.equal(next50.startBayt, 101)
+          assert.equal(next50.endBayt, 150)
+
+          const explicitRange = detectDirectTurathReference(
+            'അൽഫിയയിലെ 1 മുതൽ 20 വരെയുള്ള ബൈത്തുകൾ അയക്കൂ',
+          )
+          assert.ok(explicitRange)
+          assert.equal(explicitRange.type, 'alfiyyah_bayt_range')
+          assert.equal(explicitRange.startBayt, 1)
+          assert.equal(explicitRange.endBayt, 20)
         },
       },
       {

@@ -1920,7 +1920,17 @@ export function GeminiChatbot({
     const flushStreamingText = () => {
       rafId = null
       const textSnapshot = sanitizeBotText(latestStreamText)
-      if (!textSnapshot) return
+      if (!textSnapshot) {
+        if (hasInsertedBotBubble) {
+          hasInsertedBotBubble = false
+          setStreamingMessageId(null)
+          setThreads((prev) => ({
+            ...prev,
+            [targetRole]: (prev[targetRole] ?? []).filter((msg) => msg.id !== botMsgId),
+          }))
+        }
+        return
+      }
 
       if (!hasInsertedBotBubble) {
         hasInsertedBotBubble = true

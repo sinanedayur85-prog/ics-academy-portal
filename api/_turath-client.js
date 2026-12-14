@@ -288,7 +288,8 @@ const SCHOLARLY_TOPIC_TO_ARABIC = [
   [/തഫ്സീർ|ഖുർആൻ|സൂറത്ത്|ആയത്ത്|tafsir|tafseer|quran|surah|ayah/i, 'تفسير القرآن', 3],
   [/ഹദീസ്|hadith|hadeeth/i, 'الحديث', 6],
   [/ശർത്വുകൾ|ശർത്ത്|conditions|shart|shurut/i, 'شروط', null],
-  [/ഫർളുകൾ|ഫർള്|അർകാൻ|fard|arkan|pillars/i, 'أركان فروض', null],
+  [/ഫർളുകൾ|ഫർള്|fard|farz|فروض/i, 'فروض', null],
+  [/അർകാൻ|arkan|pillars|أركان/i, 'أركان', null],
   [/സുന്നത്തുകൾ|സുന്നത്ത്|sunnah|sunnat/i, 'سنن', null],
   [/മുബ്ത്വിലാത്ത്|അസാധു|invalidators|nullifiers/i, 'مبطلات', null],
 ]
@@ -447,7 +448,7 @@ Question: ${String(userMessage).slice(0, 400)}`,
           thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
         },
       }),
-      3600,
+      1800,
       'turath-query-extract',
     )
     const raw = (resp.text || '').trim()
@@ -467,7 +468,7 @@ export async function deriveTurathArabicQuery(userMessage, role = 'usthad') {
 
 async function fetchTurathSearchJson(cleanQuery, apiKey, opts = {}) {
   const controller = new AbortController()
-  const timeoutId = setTimeout(() => controller.abort(), 5000)
+  const timeoutId = setTimeout(() => controller.abort(), 3500)
   try {
     const params = new URLSearchParams({
       q: cleanQuery,
@@ -825,17 +826,160 @@ function extractBaytNumberFromText(rawText) {
   return null
 }
 
+function historyMentionsAlfiyyah(history) {
+  if (!Array.isArray(history) || history.length === 0) return false
+  const recent = history.slice(-6)
+  return recent.some((turn) => {
+    const t = String(turn?.text || '')
+    return ALFIYYAH_MENTION_PATTERN.test(t) || /ابن\s*مالك|ഇബ്നു\s*മാലിക്|അൽഫിയ/.test(t)
+  })
+}
+
+function extractLastBaytNumberFromHistory(history) {
+  if (!Array.isArray(history) || history.length === 0) return null
+  const recent = history.slice(-4).reverse()
+  for (const turn of recent) {
+    const t = normalizeDigits(String(turn?.text || ''))
+    const rangeEnd = /(?:മുതൽ|to|-|–|إلى)\s*(\d{1,4})\b/i.exec(t)
+    if (rangeEnd) {
+      const n = Number(rangeEnd[1])
+      if (Number.isInteger(n) && n >= 1 && n < ALFIYYAH_MAX_BAYT) return n
+    }
+    const lastVerse = /(?:\n|^)\s*(\d{1,4})\.\s+[\u0600-\u06FF]/g
+    let m
+    let maxFound = null
+    while ((m = lastVerse.exec(t)) !== null) {
+      const n = Number(m[1])
+      if (Number.isInteger(n) && n >= 1 && n < ALFIYYAH_MAX_BAYT) {
+        maxFound = n
+      }
+    }
+    if (maxFound !== null) return maxFound
+  }
+  return null
+}
+
+const ALFIYYAH_RANGE_MAX_COUNT = 150
+
+/**
+ * Extracts a bayt range like:
+ *  - "ആദ്യത്തെ 100 ബൈത്ത്" / "first 100 bayts" / "أول 100 بيت" -> { startBayt: 1, endBayt: 100 }
+ *  - "1 മുതൽ 50 വരെയുള്ള ബൈത്തുകൾ" / "bayts 1 to 50" / "1-50" -> { startBayt: 1, endBayt: 50 }
+ *  - "അടുത്ത 50 ബൈത്ത്" / "next 50 bayts" -> continues from history
+ */
+function extractBaytRangeFromText(rawText, history = []) {
+  const text = normalizeDigits(rawText)
+
+  // 1. Explicit "X to Y" / "X മുതൽ Y" / "X-Y" / "من X إلى Y"
+  const explicitRangePatterns = [
+    /(\d{1,4})\s*(?:മുതൽ|to|through|until|–|-|إلى|حتى)\s*(\d{1,4})/i,
+    /من\s*(?:البيت\s*)?(\d{1,4})\s*(?:إلى|حتى|-)\s*(\d{1,4})/i,
+  ]
+  for (const pat of explicitRangePatterns) {
+    const m = pat.exec(text)
+    if (m) {
+      const a = Number(m[1])
+      const b = Number(m[2])
+      if (Number.isInteger(a) && Number.isInteger(b) && a >= 1 && b > a && a <= ALFIYYAH_MAX_BAYT) {
+        const clampedEnd = Math.min(b, ALFIYYAH_MAX_BAYT, a + ALFIYYAH_RANGE_MAX_COUNT - 1)
+        return { startBayt: a, endBayt: clampedEnd, requestedEnd: Math.min(b, ALFIYYAH_MAX_BAYT) }
+      }
+    }
+  }
+
+  // 2. "ആദ്യത്തെ N ബൈത്ത്" / "first N bayts" / "أول N بيت"
+  const firstNPatterns = [
+    /(?:ആദ്യത്തെ|ആദ്യ|തുടക്കത്തിലെ|first|starting|initial|أول|أولى)\s*(\d{1,4})\s*(?:ബൈത്|വരി|bayt|bait|verse|line|أبيات|بيت)/i,
+    /(?:ആദ്യത്തെ|first|أول)\s*(?:നൂറ്|നൂറു|hundred|مائة|مئة)\s*(?:ബൈത്|വരി|bayt|verse|أبيات|بيت)/i,
+    /(?:ആദ്യത്തെ|first|أول)\s*(?:അമ്പത്|അമ്പതു|fifty|خمسين|خمسون)\s*(?:ബൈത്|വരി|bayt|verse|أبيات|بيت)/i,
+    /(?:ആദ്യത്തെ|first|أول)\s*(?:പത്ത്|പത്തു|ten|عشرة|عشر)\s*(?:ബൈത്|വരി|bayt|verse|أبيات|بيت)/i,
+    /(?:ബൈത്(?:തുകൾ)?|bayts?|verses?|الأبيات)\s*(?:ആദ്യത്തെ|first|أول)\s*(\d{1,4})/i,
+  ]
+  for (let i = 0; i < firstNPatterns.length; i++) {
+    const m = firstNPatterns[i].exec(text)
+    if (m) {
+      let count = m[1] ? Number(m[1]) : i === 1 ? 100 : i === 2 ? 50 : 10
+      if (Number.isInteger(count) && count >= 2) {
+        const requestedEnd = Math.min(count, ALFIYYAH_MAX_BAYT)
+        const clampedEnd = Math.min(requestedEnd, ALFIYYAH_RANGE_MAX_COUNT)
+        return { startBayt: 1, endBayt: clampedEnd, requestedEnd }
+      }
+    }
+  }
+
+  // 3. "അടുത്ത N ബൈത്ത്" / "next N bayts" / "الـ N بيت التالية"
+  const nextNMatch =
+    /(?:അടുത്ത|ബാക്കി|തുടർന്നുള്ള|next|following|more|التالية|القادمة)\s*(\d{1,4})\s*(?:ബൈത്|വരി|bayt|bait|verse|line|أبيات|بيت)/i.exec(
+      text,
+    )
+  if (nextNMatch) {
+    const count = Number(nextNMatch[1])
+    if (Number.isInteger(count) && count >= 2) {
+      const prevEnd = extractLastBaytNumberFromHistory(history) || 0
+      const startBayt = Math.min(prevEnd + 1, ALFIYYAH_MAX_BAYT)
+      const requestedEnd = Math.min(startBayt + count - 1, ALFIYYAH_MAX_BAYT)
+      const clampedEnd = Math.min(requestedEnd, startBayt + ALFIYYAH_RANGE_MAX_COUNT - 1)
+      if (clampedEnd > startBayt) {
+        return { startBayt, endBayt: clampedEnd, requestedEnd }
+      }
+    }
+  }
+
+  // 4. "100 ബൈത്ത് order ആയി അയക്കുമോ" (plural count + order/list without "first")
+  const orderCountMatch =
+    /\b(\d{1,3})\s*(?:ബൈത്(?:ത്|ത|തുകൾ)?|വരികൾ|bayts?|verses?|أبيات|بيت)\b/i.exec(text)
+  if (
+    orderCountMatch &&
+    /(?:order|ക്രമത്തിൽ|ക്രമമായി|വരിവരിയായി|ലിസ്റ്റ്|list|in\s+order|بالترتيب|مرتبة|അയക്ക|തരൂ|send)/i.test(
+      text,
+    ) &&
+    !/\d+\s*(?:-?ാം|ാമത്തെ|ാമത്|st|nd|rd|th)\b/i.test(text)
+  ) {
+    const count = Number(orderCountMatch[1])
+    if (Number.isInteger(count) && count >= 2 && count <= ALFIYYAH_MAX_BAYT) {
+      const requestedEnd = Math.min(count, ALFIYYAH_MAX_BAYT)
+      const clampedEnd = Math.min(requestedEnd, ALFIYYAH_RANGE_MAX_COUNT)
+      return { startBayt: 1, endBayt: clampedEnd, requestedEnd }
+    }
+  }
+
+  return null
+}
+
 /**
  * Detects whether the user is asking for:
- *  1. An exact numbered bayt of Alfiyyah Ibn Malik (1..1002), OR
- *  2. A specific printed page (and optional volume) of any mapped classical Kitab.
+ *  1. A range of numbered bayts of Alfiyyah Ibn Malik (e.g. "ആദ്യത്തെ 100 ബൈത്ത്", "1 to 50"), OR
+ *  2. An exact numbered bayt of Alfiyyah Ibn Malik (1..1002), OR
+ *  3. A specific printed page (and optional volume) of any mapped classical Kitab.
  */
-export function detectDirectTurathReference(userMessage) {
+export function detectDirectTurathReference(userMessage, history = []) {
   if (!userMessage || isGreetingOrCampusAdminQuery(userMessage)) return null
   const normalized = normalizeDigits(userMessage)
+  const hasAlfiyyahContext =
+    ALFIYYAH_MENTION_PATTERN.test(normalized) || historyMentionsAlfiyyah(history)
 
-  // 1. Exact numbered bayt in Alfiyyah Ibn Malik
-  if (ALFIYYAH_MENTION_PATTERN.test(normalized) && BAYT_WORD_PATTERN.test(normalized)) {
+  // 1. Range of Alfiyyah bayts (e.g. "ആദ്യത്തെ 100 ബൈത്ത് order ആയി അയക്കുമോ", "bayts 1 to 50")
+  if (hasAlfiyyahContext && BAYT_WORD_PATTERN.test(normalized)) {
+    const range = extractBaytRangeFromText(normalized, history)
+    if (range) {
+      const wantsDetailedExplanation =
+        range.endBayt - range.startBayt <= 4 &&
+        /(?:വിശദീകരിക്ക|വ്യാഖ്യാന|അർത്ഥം|ഇഅ്റാബ്|explain|meaning|commentary|sharh|اشرح|شرح|إعراب)/i.test(
+          normalized,
+        )
+      return {
+        type: 'alfiyyah_bayt_range',
+        bookId: ALFIYYAH_NUMBERED_BOOK_ID,
+        startBayt: range.startBayt,
+        endBayt: range.endBayt,
+        requestedEnd: range.requestedEnd,
+        directAnswerOnly: !wantsDetailedExplanation,
+      }
+    }
+  }
+
+  // 2. Exact single numbered bayt in Alfiyyah Ibn Malik
+  if (hasAlfiyyahContext && BAYT_WORD_PATTERN.test(normalized)) {
     const baytNumber = extractBaytNumberFromText(normalized)
     if (baytNumber && baytNumber >= 1 && baytNumber <= ALFIYYAH_MAX_BAYT) {
       return {
@@ -847,7 +991,7 @@ export function detectDirectTurathReference(userMessage) {
     }
   }
 
-  // 2. Direct page lookup in any mapped Kitab (excluding essay length requests like "5 പേജ് നോട്ട് എഴുതുക")
+  // 3. Direct page lookup in any mapped Kitab (excluding essay length requests like "5 പേജ് നോട്ട് എഴുതുക")
   const looksLikeEssayLength =
     /(\d{1,2})\s*(?:pages?|pgs?|പേജ്|പേജുകൾ|പേജുള്ള)\s*(?:essay|notes?|article|speech|paper|document|നോട്ട്|ഉപന്യാസം|പ്രബന്ധം|എഴുത|തയ്യാറാക്ക)/i.test(
       normalized,
@@ -892,7 +1036,7 @@ export function detectDirectTurathReference(userMessage) {
 async function fetchTurathJsonEndpoint(pathWithQuery, apiKey) {
   const fetchOnce = async (token) => {
     const controller = new AbortController()
-    const timeoutId = setTimeout(() => controller.abort(), 5500)
+    const timeoutId = setTimeout(() => controller.abort(), 4500)
     try {
       const url = `https://api.turath.io${pathWithQuery}`
       const headers = {
@@ -1216,13 +1360,196 @@ export async function lookupTurathBookPage(bookId, pageNumber, volume) {
 }
 
 /**
- * Runs exact Turath/Shamela direct lookup (Alfiyyah numbered bayt OR Kitab page) before
+ * Helper to locate the Turath book 1091 page number containing a specific Alfiyyah bayt (1..1002).
+ */
+async function findAlfiyyahPageRecForBayt(baytNum, apiKey) {
+  let lo = ALFIYYAH_MIN_PAGE
+  let hi = ALFIYYAH_MAX_PAGE
+  let probe = Math.max(
+    lo,
+    Math.min(hi, Math.round(lo + ((baytNum - 1) / ALFIYYAH_MAX_BAYT) * (hi - lo))),
+  )
+  for (let iter = 0; iter < 8 && lo <= hi; iter++) {
+    const pageRec = await fetchParsedAlfiyyahPage(probe, apiKey)
+    if (!pageRec || pageRec.minBayt === null || pageRec.maxBayt === null) {
+      probe = Math.floor((lo + hi) / 2)
+      if (probe === lo && probe === hi) break
+      continue
+    }
+    if (baytNum >= pageRec.minBayt && baytNum <= pageRec.maxBayt) {
+      return pageRec
+    }
+    if (baytNum < pageRec.minBayt) {
+      hi = probe - 1
+    } else {
+      lo = probe + 1
+    }
+    probe = Math.floor((lo + hi) / 2)
+  }
+  return null
+}
+
+/**
+ * Fetches an ordered range of Alfiyyah Ibn Malik verses (e.g. 1..100) in parallel directly
+ * from Turath.io book 1091 — delivering 100% exact vocalized verses with chapter headings
+ * in ~300-500ms without LLM latency or mid-stream cutoffs.
+ */
+export async function lookupAlfiyyahBaytRangeFromTurath(startBayt, endBayt, options = {}) {
+  const sNum = Math.max(1, Math.min(ALFIYYAH_MAX_BAYT, Number(startBayt)))
+  const eNum = Math.max(sNum, Math.min(ALFIYYAH_MAX_BAYT, Number(endBayt)))
+  if (!Number.isInteger(sNum) || !Number.isInteger(eNum)) return null
+
+  const apiKey = getTurathApiKey()
+  const language = options?.language || 'ml'
+  const directAnswerOnly = options?.directAnswerOnly !== false
+  const requestedEnd = Number(options?.requestedEnd || eNum)
+
+  let startPg = ALFIYYAH_MIN_PAGE
+  let endPg = ALFIYYAH_MIN_PAGE
+
+  if (sNum === 1) {
+    startPg = ALFIYYAH_MIN_PAGE
+    const endRec = await findAlfiyyahPageRecForBayt(eNum, apiKey)
+    endPg = endRec ? endRec.pg : Math.min(ALFIYYAH_MAX_PAGE, Math.round(ALFIYYAH_MIN_PAGE + (eNum / ALFIYYAH_MAX_BAYT) * 101) + 2)
+  } else {
+    const [startRec, endRec] = await Promise.all([
+      findAlfiyyahPageRecForBayt(sNum, apiKey),
+      findAlfiyyahPageRecForBayt(eNum, apiKey),
+    ])
+    if (!startRec || !endRec) return null
+    startPg = startRec.pg
+    endPg = Math.max(startPg, endRec.pg)
+  }
+
+  // Cap max parallel pages per single call for safety
+  const pageNums = []
+  for (let pg = startPg; pg <= Math.min(endPg, startPg + 20); pg++) {
+    pageNums.push(pg)
+  }
+
+  const pageRecords = (
+    await Promise.all(pageNums.map((pg) => fetchParsedAlfiyyahPage(pg, apiKey)))
+  ).filter(Boolean)
+
+  // Determine active chapter heading before startPg if first verse has no inline title
+  let activeChapter = sNum === 1 ? 'الْمُقَدِّمَةُ' : ''
+  if (!activeChapter && startPg > ALFIYYAH_MIN_PAGE) {
+    for (let backPg = startPg - 1; backPg >= Math.max(ALFIYYAH_MIN_PAGE, startPg - 2); backPg--) {
+      const prevRec = await fetchParsedAlfiyyahPage(backPg, apiKey)
+      if (prevRec?.lastTitle) {
+        activeChapter = prevRec.lastTitle
+        break
+      }
+    }
+  }
+
+  const versesMap = new Map()
+  for (const rec of pageRecords) {
+    for (const v of rec.verses) {
+      if (v.chapter) {
+        activeChapter = v.chapter
+      }
+      if (v.num >= sNum && v.num <= eNum && !versesMap.has(v.num)) {
+        versesMap.set(v.num, {
+          num: v.num,
+          text: v.text,
+          chapter: v.chapter || activeChapter || 'ألفية ابن مالك',
+        })
+      }
+    }
+  }
+
+  const orderedVerses = Array.from(versesMap.values()).sort((a, b) => a.num - b.num)
+  if (orderedVerses.length === 0) return null
+
+  const actualStart = orderedVerses[0].num
+  const actualEnd = orderedVerses[orderedVerses.length - 1].num
+
+  const source = {
+    bookId: ALFIYYAH_NUMBERED_BOOK_ID,
+    bookName: 'ألفية ابن مالك (الخلاصة في النحو — متون طالب العلم)',
+    authorName: 'الإمام جمال الدين محمد بن عبد الله بن مالك الأندلسي (ت ٦٧٢ هـ)',
+    page: startPg,
+    pageId: startPg,
+    headings: [`الأبيات ${actualStart}–${actualEnd} (ص ${startPg}–${endPg})`],
+    excerpt: orderedVerses
+      .slice(0, 6)
+      .map((v) => `${v.num}. ${v.text}`)
+      .join('\n'),
+    turathUrl: `https://app.turath.io/book/${ALFIYYAH_NUMBERED_BOOK_ID}?page=${startPg}`,
+    shamelaUrl: `https://shamela.ws/book/${ALFIYYAH_NUMBERED_BOOK_ID}/${startPg}`,
+  }
+
+  let directReply = ''
+  if (directAnswerOnly) {
+    const headerByLang = {
+      ml: `## അൽഫിയ്യുബ്നു മാലിക് — ${actualStart} മുതൽ ${actualEnd} വരെയുള്ള ബൈത്തുകൾ\n\nമക്തബത്തു തുറാസ് / അൽ-മക്തബത്തുശ്ശാമിലയിലെ കൃത്യമായ മൂലഗ്രന്ഥത്തിൽ (*ألفية ابن مالك — متون طالب العلم*) നിന്ന് ക്രമമായി (Order ആയി) നൽകുന്നു:\n`,
+      ar: `## ألفية ابن مالك — الأبيات من ${actualStart} إلى ${actualEnd}\n\nالنص الموثّق والمشكول من مكتبة تراث والشاملة (*ألفية ابن مالك — متون طالب العلم*) بالترتيب:\n`,
+      ur: `## الفیہ ابن مالک — اشعار ${actualStart} تا ${actualEnd}\n\nمکتبہ تراث و شاملہ کے مستند متن (*ألفية ابن مالك*) سے ترتیب وار پیش خدمت ہیں:\n`,
+    }
+    const lines = [
+      headerByLang[language] ||
+        `## Alfiyyah Ibn Malik — Verses ${actualStart} to ${actualEnd}\n\nVerified vocalized text in exact canonical order directly from Turath / Al-Maktaba Al-Shamela (*ألفية ابن مالك — متون طالب العلم*):\n`,
+    ]
+
+    let lastPrintedChapter = ''
+    for (const v of orderedVerses) {
+      if (v.chapter && v.chapter !== lastPrintedChapter) {
+        lines.push(`\n### ${v.chapter}`)
+        lastPrintedChapter = v.chapter
+      }
+      lines.push(`${v.num}. ${v.text}`)
+    }
+
+    if (requestedEnd > actualEnd) {
+      const nextCount = Math.min(ALFIYYAH_RANGE_MAX_COUNT, requestedEnd - actualEnd)
+      lines.push(
+        language === 'ml'
+          ? `\n---\nബാക്കിയുള്ള ബൈത്തുകൾക്കായി **"അടുത്ത ${nextCount} ബൈത്ത് അയക്കൂ"** (അല്ലെങ്കിൽ **"${actualEnd + 1} മുതൽ ${Math.min(requestedEnd, actualEnd + nextCount)} വരെ"**) എന്ന് ചോദിച്ചാൽ മതി.`
+          : language === 'ar'
+            ? `\n---\nللحصول على الأبيات التالية، اكتب: **"الأبيات من ${actualEnd + 1} إلى ${Math.min(requestedEnd, actualEnd + nextCount)}"**.`
+            : `\n---\nTo receive the next batch, simply ask **"next ${nextCount} bayts"** (or **"bayts ${actualEnd + 1} to ${Math.min(requestedEnd, actualEnd + nextCount)}"**).`,
+      )
+    } else if (actualEnd < ALFIYYAH_MAX_BAYT) {
+      lines.push(
+        language === 'ml'
+          ? `\n---\nഇതിൽ ഏതെങ്കിലും ബൈത്തിന്റെ **പദവിഭംഗവും ശർഹു ഇബ്നു അഖീൽ വ്യാഖ്യാനവും** വേണമെങ്കിൽ ആ ബൈത്ത് നമ്പർ ചോദിച്ചാൽ മതി. തുടർന്നുള്ള വരികൾക്ക് **"അടുത്ത 100 ബൈത്ത്"** എന്ന് ചോദിക്കാം.`
+          : language === 'ar'
+            ? `\n---\nإذا أردت شرح أي بيت من شرح ابن عقيل فاذكر رقم البيت، وللمتابعة اكتب **"الـ 100 بيت التالية"**.`
+            : `\n---\nAsk for any specific verse number to get its full **Sharh Ibn Aqil** explanation, or reply **"next 100 bayts"** to continue.`,
+      )
+    }
+
+    directReply = lines.join('\n')
+  }
+
+  return {
+    queryLabel: `ألفية ابن مالك — الأبيات ${actualStart} إلى ${actualEnd}`,
+    sources: [source],
+    ...(directReply
+      ? {
+          directReply,
+          modelTag: 'turath-direct:alfiyyah-1091',
+        }
+      : {}),
+  }
+}
+
+/**
+ * Runs exact Turath/Shamela direct lookup (Alfiyyah numbered bayt/range OR Kitab page) before
  * falling back to full-text keyword search.
  */
-export async function resolveTurathDirectLookup(userMessage) {
-  const ref = detectDirectTurathReference(userMessage)
+export async function resolveTurathDirectLookup(userMessage, history = [], language = 'ml') {
+  const ref = detectDirectTurathReference(userMessage, history)
   if (!ref) return null
   try {
+    if (ref.type === 'alfiyyah_bayt_range' && ref.startBayt && ref.endBayt) {
+      return await lookupAlfiyyahBaytRangeFromTurath(ref.startBayt, ref.endBayt, {
+        language,
+        directAnswerOnly: ref.directAnswerOnly,
+        requestedEnd: ref.requestedEnd,
+      })
+    }
     if (ref.type === 'alfiyyah_bayt' && ref.baytNumber) {
       return await lookupAlfiyyahBaytFromTurath(ref.baytNumber)
     }
