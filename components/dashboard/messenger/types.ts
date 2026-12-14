@@ -152,6 +152,10 @@ export interface LightboxImageState {
   messageId?: string
   url: string
   name: string
+  senderName?: string
+  createdAtMs?: number
+  caption?: string
+  isMine?: boolean
   quality?: 'standard' | 'hd'
   dimensions?: string
 }

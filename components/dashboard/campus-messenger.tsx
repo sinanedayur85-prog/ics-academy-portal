@@ -541,13 +541,7 @@ export function CampusMessenger({
   } | null>(null)
   const [showPhotoQualitySheet, setShowPhotoQualitySheet] = useState(false)
   const [photoQualityToast, setPhotoQualityToast] = useState<string | null>(null)
-  const [lightboxImage, setLightboxImage] = useState<{
-    messageId?: string
-    url: string
-    name: string
-    quality?: 'standard' | 'hd'
-    dimensions?: string
-  } | null>(null)
+  const [lightboxImage, setLightboxImage] = useState<LightboxImageState | null>(null)
   const [profilePhotoViewer, setProfilePhotoViewer] = useState<{
     url: string
     name: string
@@ -2888,6 +2882,7 @@ export function CampusMessenger({
       locationMeta?: ChatLocationMeta
       contactMeta?: ChatContactMeta
       pollMeta?: ChatPollMeta
+      replyToOverride?: ChatReplyRef
     }) => {
       if (activeRoomMeta.onlyAdminsCanPost && !isActiveRoomAdmin) return
       unlockNotificationAudio()
@@ -2912,7 +2907,7 @@ export function CampusMessenger({
         locationMeta: params.locationMeta,
         contactMeta: params.contactMeta,
         pollMeta: params.pollMeta,
-        replyTo: replyingTo ?? undefined,
+        replyTo: params.replyToOverride ?? replyingTo ?? undefined,
         reactions: {},
         deliveredTo: [actor.id],
         deliveredAtMap: {},
@@ -7202,6 +7197,12 @@ export function CampusMessenger({
                                     messageId: msg.id,
                                     url: msg.mediaUrl!,
                                     name: msg.mediaName || 'Campus Photo',
+                                    senderName: isMine
+                                      ? 'You'
+                                      : formatMessengerDisplayName(msg.senderName),
+                                    createdAtMs: msg.createdAtMs,
+                                    caption: msg.text || undefined,
+                                    isMine,
                                     quality: msg.imageQuality,
                                     dimensions: msg.imageDimensions,
                                   })
@@ -8453,18 +8454,67 @@ export function CampusMessenger({
         </div>
       )}
 
-      {/* PHOTO LIGHTBOX MODAL */}
-      <PhotoLightboxModal
-        lightboxImage={lightboxImage}
-        onClose={() => setLightboxImage(null)}
-        onDeleteByMessageId={(messageId) => {
-          const found = activeMessages.find((m) => m.id === messageId)
-          if (found) {
-            setLightboxImage(null)
-            setDeleteModalMessages([found])
-          }
-        }}
-      />
+      {/* FULL-SCREEN PINCH-ZOOM PHOTO LIGHTBOX MODAL */}
+      {(() => {
+        const liveLightboxMsg = lightboxImage?.messageId
+          ? activeMessages.find((m) => m.id === lightboxImage.messageId) ?? null
+          : null
+        const lightboxIsStarred = Boolean(liveLightboxMsg?.starredBy?.includes(actor.id))
+        const lightboxMyReactions = liveLightboxMsg
+          ? Object.entries(liveLightboxMsg.reactions ?? {})
+              .filter(([, users]) => Array.isArray(users) && users.includes(actor.id))
+              .map(([emoji]) => emoji)
+          : []
+        const canReplyInRoom = !(activeRoomMeta.onlyAdminsCanPost && !isActiveRoomAdmin)
+
+        return (
+          <PhotoLightboxModal
+            lightboxImage={lightboxImage}
+            isStarred={lightboxIsStarred}
+            myReactions={lightboxMyReactions}
+            canReply={Boolean(liveLightboxMsg && canReplyInRoom)}
+            onClose={() => setLightboxImage(null)}
+            onDeleteByMessageId={(messageId) => {
+              const found = activeMessages.find((m) => m.id === messageId)
+              if (found) {
+                setLightboxImage(null)
+                setDeleteModalMessages([found])
+              }
+            }}
+            onForwardByMessageId={(messageId) => {
+              const found = activeMessages.find((m) => m.id === messageId)
+              if (found && !found.isDeleted) {
+                setLightboxImage(null)
+                setForwardMessageIds([found.id])
+                setForwardTargetRoomIds([])
+                setForwardSearchQuery('')
+                setForwardBatchFilter('ALL')
+              }
+            }}
+            onToggleStarByMessageId={(messageId) => {
+              const found = activeMessages.find((m) => m.id === messageId)
+              if (found && !found.isDeleted) {
+                handleToggleStarMessages([found])
+              }
+            }}
+            onReactByMessageId={(messageId, emoji) => {
+              handleToggleReaction(messageId, emoji)
+            }}
+            onReplyByMessageId={(messageId, replyText) => {
+              const found = activeMessages.find((m) => m.id === messageId)
+              if (!found || !replyText.trim()) return
+              dispatchMessage({
+                text: replyText.trim(),
+                replyToOverride: {
+                  messageId: found.id,
+                  senderName: found.senderName,
+                  previewText: found.text?.trim() || '📷 Photo',
+                },
+              })
+            }}
+          />
+        )
+      })()}
 
       {/* FULL-SCREEN PROFILE PHOTO VIEWER MODAL (For Viewing Other Users' Chat Photos Large) */}
       <ProfilePhotoViewerModal

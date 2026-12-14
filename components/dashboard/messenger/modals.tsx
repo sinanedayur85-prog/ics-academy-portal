@@ -1,22 +1,30 @@
 'use client'
 
+import type React from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
+  ArrowLeft,
   BarChart3,
   Check,
   Crown,
   Download,
   Forward,
   MapPin,
+  MoreVertical,
   Navigation,
   Plus,
+  RotateCcw,
   Search,
   Send,
+  SmilePlus,
   Star,
   Trash2,
   User,
   Users,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react'
 import { ACADEMY_CLASSES } from '@/components/dashboard/data'
 import { ThemeSelect } from '@/components/ui/theme-select'
@@ -433,79 +441,972 @@ export function StarredMessagesModal({
   )
 }
 
+function formatLightboxTimestamp(createdAtMs?: number): string {
+  if (!createdAtMs || !Number.isFinite(createdAtMs)) return ''
+  try {
+    const d = new Date(createdAtMs)
+    const day = d.getDate()
+    const month = d.toLocaleString('en-US', { month: 'long' })
+    const time = d
+      .toLocaleTimeString('en-US', {
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true,
+      })
+      .toLowerCase()
+    return `${day} ${month}, ${time}`
+  } catch {
+    return ''
+  }
+}
+
+const LIGHTBOX_QUICK_EMOJIS = ['❤️', '😂', '😮', '😢', '🙏', '👍']
+
 export function PhotoLightboxModal({
   lightboxImage,
+  isStarred = false,
+  myReactions = [],
+  canReply = false,
   onClose,
   onDeleteByMessageId,
+  onForwardByMessageId,
+  onToggleStarByMessageId,
+  onReactByMessageId,
+  onReplyByMessageId,
 }: {
   lightboxImage: LightboxImageState | null
+  isStarred?: boolean
+  myReactions?: string[]
+  canReply?: boolean
   onClose: () => void
   onDeleteByMessageId: (messageId: string) => void
+  onForwardByMessageId?: (messageId: string) => void
+  onToggleStarByMessageId?: (messageId: string) => void
+  onReactByMessageId?: (messageId: string, emoji: string) => void
+  onReplyByMessageId?: (messageId: string, replyText: string) => void
 }) {
-  if (!lightboxImage) return null
+  const [scale, setScale] = useState(1)
+  const [tx, setTx] = useState(0)
+  const [ty, setTy] = useState(0)
+  const [dismissY, setDismissY] = useState(0)
+  const [isAnimating, setIsAnimating] = useState(false)
+  const [showChrome, setShowChrome] = useState(true)
+  const [showMoreMenu, setShowMoreMenu] = useState(false)
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false)
+  const [captionExpanded, setCaptionExpanded] = useState(false)
+  const [replyDraft, setReplyDraft] = useState('')
+  const [toastText, setToastText] = useState<string | null>(null)
+  const [isSaving, setIsSaving] = useState(false)
 
-  return (
+  const stageRef = useRef<HTMLDivElement | null>(null)
+  const imgRef = useRef<HTMLImageElement | null>(null)
+  const toastTimerRef = useRef<number | null>(null)
+  const singleTapTimerRef = useRef<number | null>(null)
+  const animTimerRef = useRef<number | null>(null)
+
+  // Live transform ref so multi-touch frames stay 60fps without stale closures
+  const transformRef = useRef({ scale: 1, tx: 0, ty: 0, dismissY: 0 })
+  transformRef.current = { scale, tx, ty, dismissY }
+
+  const gestureRef = useRef<{
+    mode: 'none' | 'pan' | 'pinch' | 'dismiss'
+    startX: number
+    startY: number
+    startTx: number
+    startTy: number
+    startScale: number
+    pinchStartDist: number
+    pinchImgX: number
+    pinchImgY: number
+    moved: boolean
+    hadPinch: boolean
+    lastTapTime: number
+    lastTapX: number
+    lastTapY: number
+    startTime: number
+    mouseDown: boolean
+  }>({
+    mode: 'none',
+    startX: 0,
+    startY: 0,
+    startTx: 0,
+    startTy: 0,
+    startScale: 1,
+    pinchStartDist: 0,
+    pinchImgX: 0,
+    pinchImgY: 0,
+    moved: false,
+    hadPinch: false,
+    lastTapTime: 0,
+    lastTapX: 0,
+    lastTapY: 0,
+    startTime: 0,
+    mouseDown: false,
+  })
+
+  const showToast = useCallback((msg: string) => {
+    setToastText(msg)
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+    toastTimerRef.current = window.setTimeout(() => setToastText(null), 2200)
+  }, [])
+
+  const triggerSmoothTransition = useCallback(() => {
+    setIsAnimating(true)
+    if (animTimerRef.current) window.clearTimeout(animTimerRef.current)
+    animTimerRef.current = window.setTimeout(() => setIsAnimating(false), 220)
+  }, [])
+
+  const clampPan = useCallback((nextScale: number, rawTx: number, rawTy: number) => {
+    if (nextScale <= 1.01) return { x: 0, y: 0 }
+    const stage = stageRef.current
+    const img = imgRef.current
+    if (!stage) return { x: rawTx, y: rawTy }
+    const stageRect = stage.getBoundingClientRect()
+    const baseW = img && img.offsetWidth > 0 ? img.offsetWidth : stageRect.width
+    const baseH = img && img.offsetHeight > 0 ? img.offsetHeight : stageRect.height * 0.7
+    const maxX = Math.max(0, (baseW * nextScale - stageRect.width) / 2 + 24)
+    const maxY = Math.max(0, (baseH * nextScale - stageRect.height) / 2 + 24)
+    return {
+      x: Math.max(-maxX, Math.min(maxX, rawTx)),
+      y: Math.max(-maxY, Math.min(maxY, rawTy)),
+    }
+  }, [])
+
+  const applyZoom = useCallback(
+    (targetScale: number, focalClientX?: number, focalClientY?: number, animate = true) => {
+      const clampedScale = Math.max(1, Math.min(5, targetScale))
+      if (animate) triggerSmoothTransition()
+      if (clampedScale <= 1.01) {
+        setScale(1)
+        setTx(0)
+        setTy(0)
+        setDismissY(0)
+        return
+      }
+      const stage = stageRef.current
+      const cur = transformRef.current
+      if (stage && focalClientX !== undefined && focalClientY !== undefined) {
+        const rect = stage.getBoundingClientRect()
+        const relX = focalClientX - (rect.left + rect.width / 2)
+        const relY = focalClientY - (rect.top + rect.height / 2)
+        const imgX = (relX - cur.tx) / cur.scale
+        const imgY = (relY - cur.ty) / cur.scale
+        const clamped = clampPan(
+          clampedScale,
+          relX - imgX * clampedScale,
+          relY - imgY * clampedScale,
+        )
+        setScale(clampedScale)
+        setTx(clamped.x)
+        setTy(clamped.y)
+      } else {
+        const ratio = clampedScale / cur.scale
+        const clamped = clampPan(clampedScale, cur.tx * ratio, cur.ty * ratio)
+        setScale(clampedScale)
+        setTx(clamped.x)
+        setTy(clamped.y)
+      }
+    },
+    [clampPan, triggerSmoothTransition],
+  )
+
+  // Reset zoom & overlays whenever a new photo opens
+  useEffect(() => {
+    if (!lightboxImage) return
+    setScale(1)
+    setTx(0)
+    setTy(0)
+    setDismissY(0)
+    setIsAnimating(false)
+    setShowChrome(true)
+    setShowMoreMenu(false)
+    setShowEmojiPicker(false)
+    setCaptionExpanded(false)
+    setReplyDraft('')
+    setToastText(null)
+  }, [lightboxImage?.url, lightboxImage?.messageId])
+
+  // Lock background scroll & support keyboard shortcuts
+  useEffect(() => {
+    if (!lightboxImage || typeof document === 'undefined') return
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const tag = (event.target as HTMLElement | null)?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA') {
+        if (event.key === 'Escape') {
+          ;(event.target as HTMLElement).blur()
+        }
+        return
+      }
+      if (event.key === 'Escape') {
+        if (showMoreMenu) {
+          setShowMoreMenu(false)
+          return
+        }
+        if (transformRef.current.scale > 1.05) {
+          applyZoom(1)
+          return
+        }
+        onClose()
+      } else if (event.key === '+' || event.key === '=') {
+        event.preventDefault()
+        applyZoom(transformRef.current.scale + 0.65)
+      } else if (event.key === '-') {
+        event.preventDefault()
+        applyZoom(transformRef.current.scale - 0.65)
+      } else if (event.key === '0') {
+        event.preventDefault()
+        applyZoom(1)
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.body.style.overflow = prevOverflow
+      document.removeEventListener('keydown', handleKeyDown)
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+      if (singleTapTimerRef.current) window.clearTimeout(singleTapTimerRef.current)
+      if (animTimerRef.current) window.clearTimeout(animTimerRef.current)
+    }
+  }, [lightboxImage, showMoreMenu, applyZoom, onClose])
+
+  // Native non-passive wheel listener for smooth desktop zoom
+  useEffect(() => {
+    const stage = stageRef.current
+    if (!lightboxImage || !stage) return
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault()
+      const factor = event.deltaY < 0 ? 1.18 : 0.85
+      const next = transformRef.current.scale * factor
+      applyZoom(next < 1.04 ? 1 : next, event.clientX, event.clientY, false)
+    }
+    stage.addEventListener('wheel', onWheel, { passive: false })
+    return () => {
+      stage.removeEventListener('wheel', onWheel)
+    }
+  }, [lightboxImage, applyZoom])
+
+  const handleDownloadPhoto = useCallback(async () => {
+    if (!lightboxImage || isSaving) return
+    setIsSaving(true)
+    setShowMoreMenu(false)
+    const rawName = (lightboxImage.name || 'Campus_Photo.jpg').replace(/[^\w.-]+/g, '_')
+    const hasExt = /\.(jpe?g|png|webp|gif)$/i.test(rawName)
+    const safeFileName = hasExt ? rawName : `${rawName}.jpg`
+
+    try {
+      const nativeBridge =
+        typeof window !== 'undefined' ? window.ICSNativeBridge : undefined
+
+      if (typeof nativeBridge?.saveAndOpenFile === 'function') {
+        let dataUrl = lightboxImage.url
+        if (!dataUrl.startsWith('data:')) {
+          const resp = await fetch(dataUrl)
+          const blob = await resp.blob()
+          dataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader()
+            reader.onloadend = () => resolve(String(reader.result || ''))
+            reader.onerror = () => reject(new Error('read_failed'))
+            reader.readAsDataURL(blob)
+          })
+        }
+        const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/)
+        if (match) {
+          nativeBridge.saveAndOpenFile(match[2], safeFileName, match[1] || 'image/jpeg', 'download')
+          showToast('Photo saved to device')
+          return
+        }
+      }
+
+      // Standard web / PWA download (fetches blob for remote URLs so download always triggers)
+      let href = lightboxImage.url
+      let revokeAfter = false
+      if (!href.startsWith('data:') && !href.startsWith('blob:')) {
+        try {
+          const resp = await fetch(href)
+          const blob = await resp.blob()
+          href = URL.createObjectURL(blob)
+          revokeAfter = true
+        } catch {
+          // Fall back directly to URL if CORS disallows fetch
+        }
+      }
+
+      const link = document.createElement('a')
+      link.href = href
+      link.download = safeFileName
+      link.rel = 'noopener'
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      if (revokeAfter) {
+        window.setTimeout(() => URL.revokeObjectURL(href), 2000)
+      }
+      showToast('Photo downloaded')
+    } catch {
+      showToast('Could not download photo')
+    } finally {
+      setIsSaving(false)
+    }
+  }, [lightboxImage, isSaving, showToast])
+
+  if (!lightboxImage || typeof document === 'undefined') return null
+
+  const beginPinchFromTouches = (t1: React.Touch, t2: React.Touch) => {
+    const stage = stageRef.current
+    if (!stage) return
+    const rect = stage.getBoundingClientRect()
+    const midX = (t1.clientX + t2.clientX) / 2 - (rect.left + rect.width / 2)
+    const midY = (t1.clientY + t2.clientY) / 2 - (rect.top + rect.height / 2)
+    const dist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY)
+    const cur = transformRef.current
+    const g = gestureRef.current
+    g.mode = 'pinch'
+    g.hadPinch = true
+    g.moved = true
+    g.pinchStartDist = Math.max(dist, 10)
+    g.startScale = cur.scale
+    g.pinchImgX = (midX - cur.tx) / cur.scale
+    g.pinchImgY = (midY - cur.ty) / cur.scale
+    setIsAnimating(false)
+    setDismissY(0)
+  }
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    const g = gestureRef.current
+    if (e.touches.length >= 2) {
+      if (singleTapTimerRef.current) {
+        window.clearTimeout(singleTapTimerRef.current)
+        singleTapTimerRef.current = null
+      }
+      beginPinchFromTouches(e.touches[0], e.touches[1])
+      return
+    }
+    if (e.touches.length === 1) {
+      const t = e.touches[0]
+      const cur = transformRef.current
+      g.mode = cur.scale > 1.02 ? 'pan' : 'dismiss'
+      g.startX = t.clientX
+      g.startY = t.clientY
+      g.startTx = cur.tx
+      g.startTy = cur.ty
+      g.startScale = cur.scale
+      g.moved = false
+      g.hadPinch = false
+      g.startTime = Date.now()
+      setIsAnimating(false)
+    }
+  }
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    const g = gestureRef.current
+    if (e.touches.length >= 2) {
+      const stage = stageRef.current
+      if (!stage) return
+      if (g.mode !== 'pinch') {
+        beginPinchFromTouches(e.touches[0], e.touches[1])
+        return
+      }
+      const t1 = e.touches[0]
+      const t2 = e.touches[1]
+      const rect = stage.getBoundingClientRect()
+      const midX = (t1.clientX + t2.clientX) / 2 - (rect.left + rect.width / 2)
+      const midY = (t1.clientY + t2.clientY) / 2 - (rect.top + rect.height / 2)
+      const dist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY)
+      const rawScale = g.startScale * (dist / g.pinchStartDist)
+      const nextScale = Math.max(0.85, Math.min(5, rawScale))
+      const rawTx = midX - g.pinchImgX * nextScale
+      const rawTy = midY - g.pinchImgY * nextScale
+      const clamped =
+        nextScale >= 1 ? clampPan(nextScale, rawTx, rawTy) : { x: rawTx * 0.35, y: rawTy * 0.35 }
+      setScale(nextScale)
+      setTx(clamped.x)
+      setTy(clamped.y)
+      return
+    }
+
+    if (e.touches.length === 1) {
+      const t = e.touches[0]
+      const dx = t.clientX - g.startX
+      const dy = t.clientY - g.startY
+      if (Math.hypot(dx, dy) > 8) {
+        g.moved = true
+      }
+      if (g.mode === 'pan') {
+        const clamped = clampPan(transformRef.current.scale, g.startTx + dx, g.startTy + dy)
+        setTx(clamped.x)
+        setTy(clamped.y)
+      } else if (g.mode === 'dismiss') {
+        if (dy > 10 && Math.abs(dy) > Math.abs(dx) * 1.1) {
+          setDismissY(dy)
+        } else if (dy <= 0 && transformRef.current.dismissY !== 0) {
+          setDismissY(0)
+        }
+      }
+    }
+  }
+
+  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const g = gestureRef.current
+    // Transition seamlessly from 2-finger pinch to 1-finger pan when 1 finger stays down
+    if (e.touches.length === 1) {
+      const t = e.touches[0]
+      const cur = transformRef.current
+      g.mode = cur.scale > 1.02 ? 'pan' : 'none'
+      g.startX = t.clientX
+      g.startY = t.clientY
+      g.startTx = cur.tx
+      g.startTy = cur.ty
+      return
+    }
+
+    if (e.touches.length === 0) {
+      const cur = transformRef.current
+      if (g.mode === 'dismiss' && cur.dismissY > 0) {
+        const elapsed = Math.max(1, Date.now() - g.startTime)
+        const velocity = cur.dismissY / elapsed
+        if (cur.dismissY > 105 || (cur.dismissY > 55 && velocity > 0.45)) {
+          onClose()
+          return
+        }
+        triggerSmoothTransition()
+        setDismissY(0)
+        g.mode = 'none'
+        return
+      }
+
+      if (cur.scale <= 1.06) {
+        if (cur.scale !== 1 || cur.tx !== 0 || cur.ty !== 0) {
+          triggerSmoothTransition()
+          setScale(1)
+          setTx(0)
+          setTy(0)
+        }
+      } else {
+        const clamped = clampPan(cur.scale, cur.tx, cur.ty)
+        if (clamped.x !== cur.tx || clamped.y !== cur.ty) {
+          triggerSmoothTransition()
+          setTx(clamped.x)
+          setTy(clamped.y)
+        }
+      }
+
+      // Single-tap vs double-tap detection
+      if (!g.moved && !g.hadPinch && e.changedTouches.length > 0) {
+        const touch = e.changedTouches[0]
+        const now = Date.now()
+        const isDoubleTap =
+          now - g.lastTapTime < 280 &&
+          Math.hypot(touch.clientX - g.lastTapX, touch.clientY - g.lastTapY) < 48
+
+        if (isDoubleTap) {
+          if (singleTapTimerRef.current) {
+            window.clearTimeout(singleTapTimerRef.current)
+            singleTapTimerRef.current = null
+          }
+          g.lastTapTime = 0
+          if (cur.scale > 1.15) {
+            applyZoom(1)
+          } else {
+            applyZoom(2.6, touch.clientX, touch.clientY, true)
+          }
+        } else {
+          g.lastTapTime = now
+          g.lastTapX = touch.clientX
+          g.lastTapY = touch.clientY
+          if (singleTapTimerRef.current) window.clearTimeout(singleTapTimerRef.current)
+          singleTapTimerRef.current = window.setTimeout(() => {
+            setShowMoreMenu(false)
+            setShowEmojiPicker(false)
+            setShowChrome((prev) => !prev)
+            singleTapTimerRef.current = null
+          }, 250)
+        }
+      }
+
+      g.mode = 'none'
+      g.hadPinch = false
+    }
+  }
+
+  // Desktop mouse drag-to-pan + double-click zoom + single-click chrome toggle
+  const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return
+    const g = gestureRef.current
+    const cur = transformRef.current
+    g.mouseDown = true
+    g.startX = e.clientX
+    g.startY = e.clientY
+    g.startTx = cur.tx
+    g.startTy = cur.ty
+    g.moved = false
+    if (cur.scale > 1.02) {
+      g.mode = 'pan'
+      setIsAnimating(false)
+    }
+  }
+
+  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    const g = gestureRef.current
+    if (!g.mouseDown) return
+    const dx = e.clientX - g.startX
+    const dy = e.clientY - g.startY
+    if (Math.hypot(dx, dy) > 6) {
+      g.moved = true
+    }
+    if (g.mode === 'pan') {
+      const clamped = clampPan(transformRef.current.scale, g.startTx + dx, g.startTy + dy)
+      setTx(clamped.x)
+      setTy(clamped.y)
+    }
+  }
+
+  const handleMouseUp = (e: React.MouseEvent<HTMLDivElement>) => {
+    const g = gestureRef.current
+    if (!g.mouseDown) return
+    g.mouseDown = false
+    const wasMoved = g.moved
+    g.mode = 'none'
+    if (wasMoved) return
+
+    const now = Date.now()
+    const isDoubleClick =
+      now - g.lastTapTime < 280 && Math.hypot(e.clientX - g.lastTapX, e.clientY - g.lastTapY) < 30
+    if (isDoubleClick) {
+      if (singleTapTimerRef.current) {
+        window.clearTimeout(singleTapTimerRef.current)
+        singleTapTimerRef.current = null
+      }
+      g.lastTapTime = 0
+      if (transformRef.current.scale > 1.15) {
+        applyZoom(1)
+      } else {
+        applyZoom(2.6, e.clientX, e.clientY, true)
+      }
+    } else {
+      g.lastTapTime = now
+      g.lastTapX = e.clientX
+      g.lastTapY = e.clientY
+      if (singleTapTimerRef.current) window.clearTimeout(singleTapTimerRef.current)
+      singleTapTimerRef.current = window.setTimeout(() => {
+        setShowMoreMenu(false)
+        setShowEmojiPicker(false)
+        setShowChrome((prev) => !prev)
+        singleTapTimerRef.current = null
+      }, 240)
+    }
+  }
+
+  const senderTitle =
+    lightboxImage.senderName || (lightboxImage.isMine ? 'You' : lightboxImage.name || 'Photo')
+  const timestampLabel = formatLightboxTimestamp(lightboxImage.createdAtMs)
+  const captionText = (lightboxImage.caption || '').trim()
+  const isLongCaption = captionText.length > 78 || captionText.includes('\n')
+  const isZoomed = scale > 1.06
+  const bgOpacity = dismissY > 0 ? Math.max(0.25, 1 - dismissY / 360) : 1
+  const dismissScale = dismissY > 0 ? Math.max(0.84, 1 - dismissY / 950) : 1
+  const effectiveScale = dismissY > 0 ? dismissScale : scale
+  const effectiveTx = dismissY > 0 ? 0 : tx
+  const effectiveTy = dismissY > 0 ? dismissY : ty
+
+  const handleSubmitQuickReply = (e: React.FormEvent) => {
+    e.preventDefault()
+    const trimmed = replyDraft.trim()
+    if (!trimmed || !lightboxImage.messageId || !onReplyByMessageId) return
+    onReplyByMessageId(lightboxImage.messageId, trimmed)
+    setReplyDraft('')
+    showToast('Reply sent')
+  }
+
+  return createPortal(
     <div
-      className="fixed inset-0 z-[70] flex flex-col items-center justify-center bg-black/92 px-4 pt-[max(var(--safe-top),2.75rem)] pb-[max(env(safe-area-inset-bottom,0px),1rem)]"
-      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Photo from ${senderTitle}`}
+      className="fixed inset-0 z-[140] flex flex-col overflow-hidden text-white select-none"
+      style={{ backgroundColor: `rgba(0, 0, 0, ${bgOpacity})` }}
     >
+      {/* FULL-SCREEN INTERACTIVE PINCH-ZOOM & PAN STAGE */}
       <div
-        className="relative flex max-h-full w-full max-w-4xl flex-col overflow-hidden rounded-3xl bg-[#0B1014] p-2.5 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
+        ref={stageRef}
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        onTouchCancel={handleTouchEnd}
+        onMouseDown={handleMouseDown}
+        onMouseMove={handleMouseMove}
+        onMouseUp={handleMouseUp}
+        onMouseLeave={() => {
+          gestureRef.current.mouseDown = false
+          gestureRef.current.mode = 'none'
+        }}
+        style={{ touchAction: 'none' }}
+        className={cn(
+          'relative flex h-full w-full flex-1 items-center justify-center overflow-hidden',
+          isZoomed ? 'cursor-grab active:cursor-grabbing' : 'cursor-zoom-in',
+        )}
       >
-        <div className="flex shrink-0 items-center justify-between gap-2 px-3 py-2 text-xs text-white">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="truncate font-semibold">{lightboxImage.name}</span>
-            {lightboxImage.quality === 'hd' && (
-              <span className="rounded-full bg-[#0095F6]/20 px-2 py-0.5 font-poppins text-[9px] font-bold tracking-wider text-[#0095F6]">
-                HD
-              </span>
-            )}
-            {lightboxImage.dimensions && (
-              <span className="text-[11px] text-zinc-400 tabular-nums">
-                ({lightboxImage.dimensions})
-              </span>
-            )}
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            {lightboxImage.messageId && (
-              <button
-                type="button"
-                onClick={() => onDeleteByMessageId(lightboxImage.messageId!)}
-                className="inline-flex items-center gap-1 rounded-full bg-red-500/20 px-3 py-1.5 text-[11px] font-bold text-red-300 transition-colors hover:bg-red-500/30"
-              >
-                <Trash2 className="size-3.5" aria-hidden="true" />
-                <span>Delete</span>
-              </button>
-            )}
-            <a
-              href={lightboxImage.url}
-              download={lightboxImage.name}
-              className="inline-flex items-center gap-1 rounded-full bg-[#0095F6] px-3.5 py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-[#0084DC]"
-            >
-              <Download className="size-3.5" aria-hidden="true" />
-              <span>Download</span>
-            </a>
+        <img
+          ref={imgRef}
+          src={lightboxImage.url}
+          alt={lightboxImage.name || 'Shared photo'}
+          draggable={false}
+          referrerPolicy="no-referrer"
+          className={cn(
+            'max-h-full max-w-full object-contain will-change-transform',
+            isAnimating && 'transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]',
+          )}
+          style={{
+            transform: `translate3d(${effectiveTx}px, ${effectiveTy}px, 0) scale(${effectiveScale})`,
+            transformOrigin: 'center center',
+          }}
+        />
+      </div>
+
+      {/* TOP OVERLAY HEADER BAR (WhatsApp-Style: Back + Sender/Time on Left · Download, Forward, Star, More on Right) */}
+      <header
+        onClick={(e) => e.stopPropagation()}
+        style={{ paddingTop: 'max(var(--safe-top, env(safe-area-inset-top, 0px)), 0.5rem)' }}
+        className={cn(
+          'pointer-events-auto fixed inset-x-0 top-0 z-20 bg-gradient-to-b from-black/88 via-black/62 to-transparent pb-5 transition-all duration-200 ease-out',
+          showChrome && dismissY === 0
+            ? 'translate-y-0 opacity-100'
+            : 'pointer-events-none -translate-y-3 opacity-0',
+        )}
+      >
+        <div className="flex items-center justify-between gap-2 px-2 py-1.5 sm:px-4">
+          {/* Left: Back Arrow + Sender Name & Timestamp */}
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close photo viewer"
-              className="flex size-8 items-center justify-center rounded-full bg-[#141A1F] text-white transition-colors hover:bg-[#1C2329]"
+              aria-label="Back to chat"
+              className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full text-white transition-colors hover:bg-white/12 active:scale-95"
             >
-              <X className="size-4" aria-hidden="true" />
+              <ArrowLeft className="size-6" aria-hidden="true" />
             </button>
+
+            <div className="min-w-0 flex-1 pr-2">
+              <p className="truncate text-[16px] font-semibold leading-tight tracking-tight text-white">
+                {senderTitle}
+              </p>
+              <p className="mt-0.5 truncate text-[12px] leading-tight text-white/75 tabular-nums">
+                {timestampLabel || lightboxImage.name}
+                {lightboxImage.quality === 'hd' ? ' · HD' : ''}
+              </p>
+            </div>
+          </div>
+
+          {/* Right: Download, Forward, Star, More Menu */}
+          <div className="relative flex shrink-0 items-center gap-0.5 sm:gap-1">
+            <button
+              type="button"
+              onClick={() => void handleDownloadPhoto()}
+              disabled={isSaving}
+              aria-label="Download photo"
+              title="Download"
+              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-white transition-colors hover:bg-white/12 active:scale-95 disabled:opacity-60"
+            >
+              <Download className="size-[22px]" aria-hidden="true" />
+            </button>
+
+            {lightboxImage.messageId && onForwardByMessageId && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMoreMenu(false)
+                  onForwardByMessageId(lightboxImage.messageId!)
+                }}
+                aria-label="Forward photo"
+                title="Forward"
+                className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-white transition-colors hover:bg-white/12 active:scale-95"
+              >
+                <Forward className="size-[22px]" aria-hidden="true" />
+              </button>
+            )}
+
+            {lightboxImage.messageId && onToggleStarByMessageId && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMoreMenu(false)
+                  onToggleStarByMessageId(lightboxImage.messageId!)
+                  showToast(isStarred ? 'Removed from starred' : 'Photo starred')
+                }}
+                aria-label={isStarred ? 'Unstar photo' : 'Star photo'}
+                title={isStarred ? 'Unstar' : 'Star'}
+                className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-white transition-colors hover:bg-white/12 active:scale-95"
+              >
+                <Star
+                  className={cn(
+                    'size-[21px]',
+                    isStarred ? 'fill-amber-400 text-amber-400' : 'text-white',
+                  )}
+                  aria-hidden="true"
+                />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowMoreMenu((prev) => !prev)}
+              aria-label="More photo options"
+              aria-expanded={showMoreMenu}
+              title="More options"
+              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-white transition-colors hover:bg-white/12 active:scale-95"
+            >
+              <MoreVertical className="size-[22px]" aria-hidden="true" />
+            </button>
+
+            {/* Anchored More Options Menu */}
+            {showMoreMenu && (
+              <div
+                role="menu"
+                className="absolute right-1 top-12 z-30 w-52 overflow-hidden rounded-2xl border border-white/12 bg-[#161C22]/96 py-1.5 text-sm text-white shadow-2xl backdrop-blur-md"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    applyZoom(transformRef.current.scale + 0.8)
+                    setShowMoreMenu(false)
+                  }}
+                  className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-[13px] font-medium text-white transition-colors hover:bg-white/10"
+                >
+                  <ZoomIn className="size-4 text-white/80" aria-hidden="true" />
+                  <span>Zoom in</span>
+                  <span className="ml-auto text-[11px] text-white/50 tabular-nums">
+                    {Math.round(scale * 100)}%
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={scale <= 1.02}
+                  onClick={() => {
+                    applyZoom(transformRef.current.scale - 0.8)
+                    setShowMoreMenu(false)
+                  }}
+                  className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-[13px] font-medium text-white transition-colors hover:bg-white/10 disabled:opacity-40"
+                >
+                  <ZoomOut className="size-4 text-white/80" aria-hidden="true" />
+                  <span>Zoom out</span>
+                </button>
+
+                {isZoomed && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      applyZoom(1)
+                      setShowMoreMenu(false)
+                    }}
+                    className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-[13px] font-medium text-white transition-colors hover:bg-white/10"
+                  >
+                    <RotateCcw className="size-4 text-white/80" aria-hidden="true" />
+                    <span>Reset zoom</span>
+                  </button>
+                )}
+
+                <div className="my-1 border-t border-white/10" />
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => void handleDownloadPhoto()}
+                  className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-[13px] font-medium text-white transition-colors hover:bg-white/10"
+                >
+                  <Download className="size-4 text-white/80" aria-hidden="true" />
+                  <span>Download</span>
+                </button>
+
+                {lightboxImage.messageId && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setShowMoreMenu(false)
+                      onDeleteByMessageId(lightboxImage.messageId!)
+                    }}
+                    className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-[13px] font-medium text-red-400 transition-colors hover:bg-red-500/15"
+                  >
+                    <Trash2 className="size-4" aria-hidden="true" />
+                    <span>Delete</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
-        <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden p-1">
-          <img
-            src={lightboxImage.url}
-            alt={lightboxImage.name}
-            referrerPolicy="no-referrer"
-            className="max-h-[72vh] w-auto rounded-2xl object-contain"
-          />
+      </header>
+
+      {/* SUBTLE ZOOM RESET BUTTON WHEN ZOOMED IN */}
+      {isZoomed && showChrome && (
+        <div className="pointer-events-none fixed inset-x-0 top-20 z-20 flex justify-center">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation()
+              applyZoom(1)
+            }}
+            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full bg-black/70 px-3 py-1 text-[11px] font-medium text-white/90 ring-1 ring-white/15 backdrop-blur-md transition-colors hover:bg-black/85 tabular-nums"
+          >
+            <span>{scale.toFixed(1)}×</span>
+            <span aria-hidden="true">·</span>
+            <span>Reset</span>
+          </button>
         </div>
-      </div>
-    </div>
+      )}
+
+      {/* SUBTLE ACTION TOAST */}
+      {toastText && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-24 z-30 flex justify-center px-4">
+          <div className="rounded-full bg-[#1C242B]/95 px-4 py-2 text-xs font-medium text-white shadow-xl ring-1 ring-white/12 backdrop-blur-md">
+            {toastText}
+          </div>
+        </div>
+      )}
+
+      {/* BOTTOM OVERLAY: CAPTION + QUICK REPLY & REACTION BAR (Matching Screenshot Layout) */}
+      {(captionText || (lightboxImage.messageId && (canReply || onReactByMessageId))) && (
+        <footer
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            paddingBottom: 'max(var(--safe-bottom, env(safe-area-inset-bottom, 0px)), 0.85rem)',
+          }}
+          className={cn(
+            'pointer-events-auto fixed inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/92 via-black/72 to-transparent px-3 pt-8 transition-all duration-200 ease-out sm:px-6',
+            showChrome && !isZoomed && dismissY === 0
+              ? 'translate-y-0 opacity-100'
+              : 'pointer-events-none translate-y-4 opacity-0',
+          )}
+        >
+          <div className="mx-auto flex w-full max-w-xl flex-col gap-3">
+            {/* Optional Caption with Read More */}
+            {captionText && (
+              <div className="px-2 text-center">
+                <p
+                  className={cn(
+                    'whitespace-pre-wrap break-words text-[14px] leading-relaxed text-white/95',
+                    !captionExpanded && isLongCaption && 'line-clamp-2',
+                  )}
+                >
+                  {captionText}
+                </p>
+                {isLongCaption && (
+                  <button
+                    type="button"
+                    onClick={() => setCaptionExpanded((prev) => !prev)}
+                    className="mt-1 text-[13px] font-semibold text-white/90 hover:underline"
+                  >
+                    {captionExpanded ? 'Show less' : 'Read more ...'}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Floating Quick Emoji Tray */}
+            {showEmojiPicker && lightboxImage.messageId && onReactByMessageId && (
+              <div className="flex items-center justify-center">
+                <div className="flex items-center gap-1 rounded-full border border-white/12 bg-[#1B232A]/96 px-2.5 py-1.5 shadow-2xl backdrop-blur-md">
+                  {LIGHTBOX_QUICK_EMOJIS.map((emoji) => {
+                    const active = myReactions.includes(emoji)
+                    return (
+                      <button
+                        key={emoji}
+                        type="button"
+                        onClick={() => {
+                          onReactByMessageId(lightboxImage.messageId!, emoji)
+                          setShowEmojiPicker(false)
+                          showToast(active ? `Removed ${emoji}` : `Reacted ${emoji}`)
+                        }}
+                        className={cn(
+                          'flex size-10 items-center justify-center rounded-full text-xl transition-transform hover:scale-115 active:scale-95',
+                          active && 'bg-white/18',
+                        )}
+                      >
+                        {emoji}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Quick Reply + Quick Reaction Pill Bar */}
+            {lightboxImage.messageId && (canReply || onReactByMessageId) && (
+              <form
+                onSubmit={handleSubmitQuickReply}
+                className="flex min-h-[48px] items-center gap-1.5 rounded-full border border-white/12 bg-[#1B2228]/92 pl-4 pr-2 shadow-lg backdrop-blur-md"
+              >
+                {canReply && onReplyByMessageId ? (
+                  <input
+                    type="text"
+                    value={replyDraft}
+                    onChange={(e) => setReplyDraft(e.target.value)}
+                    placeholder="Reply"
+                    aria-label="Reply to photo"
+                    className="min-w-0 flex-1 bg-transparent py-2.5 text-[15px] text-white placeholder:text-white/55 focus:outline-none"
+                  />
+                ) : (
+                  <span className="flex-1 py-2.5 text-[14px] text-white/55">
+                    React to this photo
+                  </span>
+                )}
+
+                {replyDraft.trim().length > 0 && canReply && onReplyByMessageId ? (
+                  <button
+                    type="submit"
+                    aria-label="Send reply"
+                    className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-full bg-[#0095F6] text-white transition-colors hover:bg-[#0084DC] active:scale-95"
+                  >
+                    <Send className="size-4" aria-hidden="true" />
+                  </button>
+                ) : (
+                  onReactByMessageId && (
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      {['❤️', '😂'].map((emoji) => {
+                        const active = myReactions.includes(emoji)
+                        return (
+                          <button
+                            key={emoji}
+                            type="button"
+                            onClick={() => {
+                              onReactByMessageId(lightboxImage.messageId!, emoji)
+                              showToast(active ? `Removed ${emoji}` : `Reacted ${emoji}`)
+                            }}
+                            aria-label={`React with ${emoji}`}
+                            className={cn(
+                              'flex min-h-[42px] min-w-[42px] items-center justify-center rounded-full text-[20px] transition-transform hover:bg-white/10 active:scale-90',
+                              active && 'bg-white/15',
+                            )}
+                          >
+                            {emoji}
+                          </button>
+                        )
+                      })}
+                      <button
+                        type="button"
+                        onClick={() => setShowEmojiPicker((prev) => !prev)}
+                        aria-label="More reactions"
+                        className={cn(
+                          'flex min-h-[42px] min-w-[42px] items-center justify-center rounded-full text-white/85 transition-colors hover:bg-white/10 active:scale-95',
+                          showEmojiPicker && 'bg-white/15 text-white',
+                        )}
+                      >
+                        <SmilePlus className="size-5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  )
+                )}
+              </form>
+            )}
+          </div>
+        </footer>
+      )}
+    </div>,
+    document.body,
   )
 }
 
