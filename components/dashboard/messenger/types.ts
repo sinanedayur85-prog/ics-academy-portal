@@ -65,6 +65,7 @@ export interface ChatMessage {
   contactMeta?: ChatContactMeta
   pollMeta?: ChatPollMeta
   mediaUrl?: string
+  mediaCloudExpired?: boolean
   mediaName?: string
   mediaSizeLabel?: string
   mediaDurationSec?: number

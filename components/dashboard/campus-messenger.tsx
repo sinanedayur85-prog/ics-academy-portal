@@ -196,6 +196,23 @@ import {
   ChatSettingsModal,
   NewChatDirectoryModal,
 } from '@/components/dashboard/messenger/directory-and-settings-modals'
+import {
+  buildCompactLocalStoragePreviewCache,
+  buildMessengerBackupPayload,
+  clearAllCachedMediaInIndexedDb,
+  clearCachedMediaForRoomInIndexedDb,
+  computeMessengerStorageStats,
+  formatStorageBytes,
+  loadAllMessagesFromIndexedDb,
+  parseMessengerBackupJson,
+  saveMessagesByRoomToIndexedDb,
+} from '@/components/dashboard/messenger/local-storage-db'
+import { runCloudRetentionCleanupSweep } from '@/components/dashboard/messenger/cloud-retention'
+import {
+  pushLocalHistoryToRelay,
+  requestHistoryFromPhoneViaRelay,
+  subscribeToEphemeralDeviceSync,
+} from '@/components/dashboard/messenger/device-sync'
 
 export * from '@/components/dashboard/messenger/types'
 export { makeDirectRoomId, makeBatchRoomId, STAFF_ROOM_ID }
@@ -292,6 +309,11 @@ export function CampusMessenger({
   const [chatSettings, setChatSettings] = useState<ChatUserSettings>(() => loadChatSettings())
   const [showSettingsModal, setShowSettingsModal] = useState(false)
   const [settingsToast, setSettingsToast] = useState<string | null>(null)
+  const [deviceSyncBusy, setDeviceSyncBusy] = useState(false)
+  const [deviceSyncStatusText, setDeviceSyncStatusText] = useState<string | null>(null)
+  const [cloudCleanupBusy, setCloudCleanupBusy] = useState(false)
+  const messagesByRoomRef = useRef<Record<string, ChatMessage[]>>(messagesByRoom)
+  const idbHydratedRef = useRef(false)
 
   // Instagram-Style 24h Statuses, Chat-Only Public Names (Option B), Saved Contact Nicknames (Option A), Profile Sheet & Group Info Modal
   const [statusesByActor, setStatusesByActor] = useState<Record<string, CampusChatStatus[]>>({})
@@ -1152,14 +1174,22 @@ export function CampusMessenger({
     resolveChatDisplayName,
   ])
 
-  // Persist messages & room meta to localStorage
+  // Keep latest messages ref synced & persist full history (including photos/voice/PDFs)
+  // to on-device IndexedDB + compact recent text cache to localStorage (never hits 5MB quota)
   useEffect(() => {
+    messagesByRoomRef.current = messagesByRoom
     if (typeof window === 'undefined') return
     try {
-      window.localStorage.setItem(LOCAL_CHAT_MESSAGES_KEY, JSON.stringify(messagesByRoom))
+      const compactPreview = buildCompactLocalStoragePreviewCache(messagesByRoom, 40)
+      window.localStorage.setItem(LOCAL_CHAT_MESSAGES_KEY, JSON.stringify(compactPreview))
     } catch {
       // Ignore quota errors
     }
+    if (!idbHydratedRef.current) return
+    const timer = window.setTimeout(() => {
+      void saveMessagesByRoomToIndexedDb(messagesByRoomRef.current)
+    }, 350)
+    return () => window.clearTimeout(timer)
   }, [messagesByRoom])
 
   useEffect(() => {
@@ -1569,6 +1599,9 @@ export function CampusMessenger({
                   }
                 : {
                     ...sm,
+                    // Preserve locally cached device media (IndexedDB) even after 7-day cloud media purge
+                    mediaUrl: sm.mediaUrl || existing?.mediaUrl,
+                    mediaCloudExpired: Boolean(sm.mediaCloudExpired || existing?.mediaCloudExpired),
                     imageQuality: sm.imageQuality ?? existing?.imageQuality,
                     imageDimensions: sm.imageDimensions ?? existing?.imageDimensions,
                     deliveredTo: mergedDeliveredTo,
@@ -1588,6 +1621,8 @@ export function CampusMessenger({
                 !existing ||
                 existing.isDeleted !== mergedMsg.isDeleted ||
                 existing.deletedById !== mergedMsg.deletedById ||
+                (!existing.mediaUrl && Boolean(mergedMsg.mediaUrl)) ||
+                Boolean(existing.mediaCloudExpired) !== Boolean(mergedMsg.mediaCloudExpired) ||
                 prevDeliveredLen !== mergedDeliveredTo.length ||
                 prevReadLen !== mergedReadBy.length ||
                 Object.keys(existing.deliveredAtMap ?? {}).length !==
@@ -1623,6 +1658,257 @@ export function CampusMessenger({
       }
     },
     [actor.id, actor.className, actor.isStaff],
+  )
+
+  // Hydrate full message & media history from on-device IndexedDB on mount
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      const idbRooms = await loadAllMessagesFromIndexedDb()
+      if (cancelled) return
+      idbHydratedRef.current = true
+      if (Object.keys(idbRooms).length > 0) {
+        mergeIncomingChatStates([{ messagesByRoom: idbRooms }])
+      } else if (Object.keys(messagesByRoomRef.current).length > 0) {
+        // Migrate existing localStorage messages into IndexedDB on first run
+        void saveMessagesByRoomToIndexedDb(messagesByRoomRef.current)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [mergeIncomingChatStates])
+
+  // Smart Hybrid Firebase RTDB auto-purge (7-day media retention + 30-day/150-msg text retention)
+  // Throttled internally to run at most once per 12h per device to keep Firebase lightweight.
+  useEffect(() => {
+    if (!isTabShown) return
+    const timer = window.setTimeout(() => {
+      void runCloudRetentionCleanupSweep()
+    }, 4000)
+    return () => window.clearTimeout(timer)
+  }, [isTabShown])
+
+  // WhatsApp-Web style live Phone <-> Web history sync listener (ephemeral RTDB relay, auto-wiped after transfer)
+  useEffect(() => {
+    if (!isTabShown || !actor.id) return
+    const unsub = subscribeToEphemeralDeviceSync({
+      actorId: actor.id,
+      onIncomingSyncRequest: (req) => {
+        const localRooms = messagesByRoomRef.current
+        const totalLocalMsgs = Object.values(localRooms).reduce(
+          (sum, list) => sum + (Array.isArray(list) ? list.length : 0),
+          0,
+        )
+        if (totalLocalMsgs === 0) return
+        setDeviceSyncBusy(true)
+        setDeviceSyncStatusText(
+          `Sending ${totalLocalMsgs} local messages to ${req.requesterLabel}...`,
+        )
+        void pushLocalHistoryToRelay({
+          actorId: actor.id,
+          messagesByRoom: localRooms,
+          includeMedia: req.includeMedia,
+          existingRequestId: req.requestId,
+        })
+          .then((res) => {
+            setDeviceSyncStatusText(
+              `Synced ${res.messageCount} messages (${res.mediaCount} media) to ${req.requesterLabel}.`,
+            )
+          })
+          .catch(() => {
+            setDeviceSyncStatusText('Could not send history to linked device. Try again.')
+          })
+          .finally(() => {
+            setDeviceSyncBusy(false)
+          })
+      },
+      onReceivedHistory: (data) => {
+        if (Object.keys(data.messagesByRoom).length > 0) {
+          mergeIncomingChatStates([{ messagesByRoom: data.messagesByRoom }])
+        }
+        setDeviceSyncBusy(false)
+        setDeviceSyncStatusText(
+          `Received ${data.messageCount} messages (${data.mediaCount} media) from ${data.fromLabel} & saved locally. Cloud relay cleared.`,
+        )
+        setSettingsToast(
+          `Synced ${data.messageCount} messages from ${data.fromLabel} into this device.`,
+        )
+        window.setTimeout(() => setSettingsToast(null), 5000)
+      },
+      onStatusChange: (req) => {
+        if (!req) return
+        if (req.status === 'uploading') {
+          setDeviceSyncStatusText(
+            `Receiving history from ${req.responderLabel || 'Phone'}...`,
+          )
+        }
+      },
+    })
+    return () => unsub()
+  }, [isTabShown, actor.id, mergeIncomingChatStates])
+
+  const messengerStorageStats = useMemo(
+    () => computeMessengerStorageStats(messagesByRoom),
+    [messagesByRoom],
+  )
+
+  const roomTitleLookup = useMemo(() => {
+    const map: Record<string, string> = {}
+    for (const r of allRooms) {
+      map[r.roomId] = r.title
+    }
+    return map
+  }, [allRooms])
+
+  const handleClearRoomCachedMedia = useCallback(async (roomId: string) => {
+    await clearCachedMediaForRoomInIndexedDb(roomId)
+    setMessagesByRoom((prev) => {
+      const list = prev[roomId]
+      if (!Array.isArray(list)) return prev
+      return {
+        ...prev,
+        [roomId]: list.map((m) =>
+          m.mediaUrl ? { ...m, mediaUrl: undefined } : m,
+        ),
+      }
+    })
+    const label = roomTitleLookup[roomId] || roomId
+    setSettingsToast(`Cleared cached media for "${label}" (text messages preserved).`)
+    window.setTimeout(() => setSettingsToast(null), 4000)
+  }, [roomTitleLookup])
+
+  const handleClearAllCachedMedia = useCallback(async () => {
+    await clearAllCachedMediaInIndexedDb()
+    setMessagesByRoom((prev) => {
+      const next: Record<string, ChatMessage[]> = {}
+      for (const [rId, list] of Object.entries(prev)) {
+        next[rId] = list.map((m) => (m.mediaUrl ? { ...m, mediaUrl: undefined } : m))
+      }
+      return next
+    })
+    setSettingsToast('Freed all cached photos, voice notes & files on this device (text kept).')
+    window.setTimeout(() => setSettingsToast(null), 4500)
+  }, [])
+
+  const handleRunCloudCleanupNow = useCallback(async () => {
+    if (cloudCleanupBusy) return
+    setCloudCleanupBusy(true)
+    try {
+      const result = await runCloudRetentionCleanupSweep({ force: true })
+      if (result.strippedMediaCount === 0 && result.prunedMessageCount === 0) {
+        setSettingsToast('Firebase cloud is already clean — no expired media or old messages found.')
+      } else {
+        setSettingsToast(
+          `Freed ${formatStorageBytes(result.estimatedBytesFreed)} in Firebase (${result.strippedMediaCount} expired media, ${result.prunedMessageCount} old messages). Local phone copies remain safe.`,
+        )
+      }
+      window.setTimeout(() => setSettingsToast(null), 5500)
+    } finally {
+      setCloudCleanupBusy(false)
+    }
+  }, [cloudCleanupBusy])
+
+  const handleRequestHistoryFromPhone = useCallback(
+    async (includeMedia: boolean) => {
+      if (deviceSyncBusy) return
+      setDeviceSyncBusy(true)
+      setDeviceSyncStatusText(
+        'Waiting for your phone (open Messenger on your phone to transfer history)...',
+      )
+      try {
+        await requestHistoryFromPhoneViaRelay({
+          actorId: actor.id,
+          includeMedia,
+        })
+      } catch {
+        setDeviceSyncBusy(false)
+        setDeviceSyncStatusText('Could not reach cloud sync relay. Check internet and try again.')
+      }
+    },
+    [actor.id, deviceSyncBusy],
+  )
+
+  const handlePushHistoryToWeb = useCallback(
+    async (includeMedia: boolean) => {
+      if (deviceSyncBusy) return
+      const localRooms = messagesByRoomRef.current
+      const totalLocalMsgs = Object.values(localRooms).reduce(
+        (sum, list) => sum + (Array.isArray(list) ? list.length : 0),
+        0,
+      )
+      if (totalLocalMsgs === 0) {
+        setDeviceSyncStatusText('No local messages found on this device to push.')
+        return
+      }
+      setDeviceSyncBusy(true)
+      setDeviceSyncStatusText('Uploading local history to temporary Web sync relay...')
+      try {
+        const res = await pushLocalHistoryToRelay({
+          actorId: actor.id,
+          messagesByRoom: localRooms,
+          includeMedia,
+        })
+        setDeviceSyncStatusText(
+          `Ready for Web (${res.messageCount} messages, ${res.mediaCount} media). Open Messenger on Web to receive — relay auto-deletes after transfer.`,
+        )
+      } catch {
+        setDeviceSyncStatusText('Failed to push local history. Please try again.')
+      } finally {
+        setDeviceSyncBusy(false)
+      }
+    },
+    [actor.id, deviceSyncBusy],
+  )
+
+  const handleDownloadChatBackup = useCallback(
+    (includeMedia: boolean) => {
+      try {
+        const payload = buildMessengerBackupPayload(actor.id, messagesByRoomRef.current, includeMedia)
+        const json = JSON.stringify(payload)
+        const blob = new Blob([json], { type: 'application/json' })
+        const url = URL.createObjectURL(blob)
+        const dateStamp = new Date().toISOString().slice(0, 10)
+        const link = document.createElement('a')
+        link.href = url
+        link.download = `ics-messenger-backup-${dateStamp}.json`
+        document.body.appendChild(link)
+        link.click()
+        link.remove()
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+        setSettingsToast(
+          `Backup downloaded (${payload.messageCount} messages · ${formatStorageBytes(json.length)}).`,
+        )
+        window.setTimeout(() => setSettingsToast(null), 4500)
+      } catch {
+        setSettingsToast('Could not generate backup file on this device.')
+        window.setTimeout(() => setSettingsToast(null), 4000)
+      }
+    },
+    [actor.id],
+  )
+
+  const handleRestoreChatBackupFile = useCallback(
+    async (file: File) => {
+      try {
+        const rawText = await file.text()
+        const parsed = parseMessengerBackupJson(rawText)
+        if ('error' in parsed) {
+          setSettingsToast(parsed.error)
+          window.setTimeout(() => setSettingsToast(null), 4500)
+          return
+        }
+        mergeIncomingChatStates([{ messagesByRoom: parsed.payload.messagesByRoom }])
+        setSettingsToast(
+          `Restored ${parsed.payload.messageCount} messages across ${parsed.payload.roomCount} chats into device storage.`,
+        )
+        window.setTimeout(() => setSettingsToast(null), 5000)
+      } catch {
+        setSettingsToast('Could not read the selected backup file.')
+        window.setTimeout(() => setSettingsToast(null), 4000)
+      }
+    },
+    [mergeIncomingChatStates],
   )
 
   const sendChatActionToServer = useCallback(
@@ -1951,6 +2237,7 @@ export function CampusMessenger({
                     }
                   : undefined,
               mediaUrl: typeof raw.mediaUrl === 'string' && raw.mediaUrl ? raw.mediaUrl : undefined,
+              mediaCloudExpired: raw.mediaCloudExpired === true,
               mediaName: typeof raw.mediaName === 'string' ? raw.mediaName : undefined,
               mediaSizeLabel:
                 typeof raw.mediaSizeLabel === 'string' ? raw.mediaSizeLabel : undefined,
@@ -6952,6 +7239,47 @@ export function CampusMessenger({
                             </div>
                           )}
 
+                          {/* Expired Cloud Photo Fallback (Available on Original Phone via Phone-to-Web Sync) */}
+                          {msg.mediaType === 'image' && !msg.mediaUrl && !msg.isDeleted && (
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              className={cn(
+                                'flex flex-col gap-2 rounded-2xl border px-3.5 py-2.5 text-xs',
+                                isMine
+                                  ? 'border-white/25 bg-white/12 text-white'
+                                  : 'border-border/60 bg-muted/60 text-foreground dark:bg-[#141A1F]',
+                              )}
+                            >
+                              <div className="flex items-center gap-2 font-semibold">
+                                <ImageIcon className="size-4 shrink-0 opacity-80" aria-hidden="true" />
+                                <span className="truncate">
+                                  {msg.mediaName || 'Photo stored on phone'}
+                                </span>
+                              </div>
+                              <p
+                                className={cn(
+                                  'text-[11px] leading-snug',
+                                  isMine ? 'text-white/80' : 'text-muted-foreground',
+                                )}
+                              >
+                                Older than 7 days in cloud. Saved in original phone storage — sync
+                                from phone to view here.
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => setShowSettingsModal(true)}
+                                className={cn(
+                                  'self-start rounded-full px-3 py-1 text-[11px] font-bold transition-colors',
+                                  isMine
+                                    ? 'bg-white/20 text-white hover:bg-white/30'
+                                    : 'bg-[#0095F6]/15 text-[#0077CC] hover:bg-[#0095F6]/25 dark:text-[#0095F6]',
+                                )}
+                              >
+                                Sync from Phone
+                              </button>
+                            </div>
+                          )}
+
                           {/* Media Attachment: Shared Location Card */}
                           {msg.mediaType === 'location' && msg.locationMeta && (
                             <div
@@ -7787,6 +8115,11 @@ export function CampusMessenger({
         starredCount={allStarredItems.length}
         chatSettings={chatSettings}
         settingsToast={settingsToast}
+        storageStats={messengerStorageStats}
+        roomTitleLookup={roomTitleLookup}
+        deviceSyncBusy={deviceSyncBusy}
+        deviceSyncStatusText={deviceSyncStatusText}
+        cloudCleanupBusy={cloudCleanupBusy}
         onClose={() => setShowSettingsModal(false)}
         onChatNameInputChange={setSettingsChatNameInput}
         onSaveOwnChatDisplayName={handleSaveOwnChatDisplayName}
@@ -7795,16 +8128,37 @@ export function CampusMessenger({
           setShowStarredModal(true)
         }}
         onUpdateChatSetting={updateChatSetting}
+        onClearRoomMedia={(roomId) => {
+          void handleClearRoomCachedMedia(roomId)
+        }}
+        onClearAllCachedMedia={() => {
+          void handleClearAllCachedMedia()
+        }}
+        onRunCloudCleanupNow={() => {
+          void handleRunCloudCleanupNow()
+        }}
+        onRequestHistoryFromPhone={(includeMedia) => {
+          void handleRequestHistoryFromPhone(includeMedia)
+        }}
+        onPushHistoryToWeb={(includeMedia) => {
+          void handlePushHistoryToWeb(includeMedia)
+        }}
+        onDownloadBackup={handleDownloadChatBackup}
+        onRestoreBackupFile={(file) => {
+          void handleRestoreChatBackupFile(file)
+        }}
         onClearCurrentChat={() => {
           setMessagesByRoom((prev) => ({
             ...prev,
             [activeRoom.roomId]: [],
           }))
+          void clearCachedMediaForRoomInIndexedDb(activeRoom.roomId)
           setSettingsToast(`Cleared messages in "${activeRoom.title}".`)
           window.setTimeout(() => setSettingsToast(null), 3500)
         }}
         onClearAllChats={() => {
           setMessagesByRoom({})
+          void clearAllCachedMediaInIndexedDb()
           try {
             window.localStorage.removeItem(LOCAL_CHAT_MESSAGES_KEY)
           } catch {

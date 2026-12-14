@@ -4,6 +4,7 @@ import { runFivePmAlarmSuppressionTests } from './tests/five-pm-alarm-suppressio
 import { runPasswordSecurityTests } from './tests/password-security.test'
 import { runTurathIntegrationTests } from './tests/turath-integration.test'
 import { runSyllabusWorkflowTests } from './tests/syllabus-workflow.test'
+import { runMessengerHybridStorageTests } from './tests/messenger-hybrid-storage.test'
 
 async function main() {
   const startedAt = Date.now()
@@ -21,6 +22,7 @@ async function main() {
   const passwordSecurityPassed = await runPasswordSecurityTests()
   const turathPassed = await runTurathIntegrationTests()
   const syllabusPassed = await runSyllabusWorkflowTests()
+  const messengerHybridPassed = await runMessengerHybridStorageTests()
 
   const flowTotal =
     attendancePassed +
@@ -28,7 +30,8 @@ async function main() {
     alarmPassed +
     passwordSecurityPassed +
     turathPassed +
-    syllabusPassed
+    syllabusPassed +
+    messengerHybridPassed
   const elapsedMs = Date.now() - startedAt
 
   console.log('\n============================================================')

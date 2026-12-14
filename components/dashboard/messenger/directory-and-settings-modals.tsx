@@ -1,6 +1,22 @@
 'use client'
 
-import { Search, Settings, Star, Trash2, Volume2, X } from 'lucide-react'
+import { useRef, useState } from 'react'
+import {
+  CloudOff,
+  Download,
+  HardDrive,
+  Laptop,
+  Loader2,
+  RefreshCw,
+  Search,
+  Settings,
+  Smartphone,
+  Star,
+  Trash2,
+  Upload,
+  Volume2,
+  X,
+} from 'lucide-react'
 import {
   ACADEMY_CLASSES,
   OFFICIAL_CLASS_USTHADS,
@@ -15,6 +31,14 @@ import {
   getMessengerAvatarText,
   makeDirectRoomId,
 } from '@/components/dashboard/messenger/helpers'
+import {
+  formatStorageBytes,
+  type MessengerStorageStats,
+} from '@/components/dashboard/messenger/local-storage-db'
+import {
+  CLOUD_MEDIA_RETENTION_DAYS,
+  CLOUD_TEXT_RETENTION_DAYS,
+} from '@/components/dashboard/messenger/cloud-retention'
 import type { ChatUserSettings, MessengerRole } from '@/components/dashboard/messenger/types'
 
 export function NewChatDirectoryModal({
@@ -212,11 +236,23 @@ export function ChatSettingsModal({
   starredCount,
   chatSettings,
   settingsToast,
+  storageStats,
+  roomTitleLookup,
+  deviceSyncBusy,
+  deviceSyncStatusText,
+  cloudCleanupBusy,
   onClose,
   onChatNameInputChange,
   onSaveOwnChatDisplayName,
   onOpenStarred,
   onUpdateChatSetting,
+  onClearRoomMedia,
+  onClearAllCachedMedia,
+  onRunCloudCleanupNow,
+  onRequestHistoryFromPhone,
+  onPushHistoryToWeb,
+  onDownloadBackup,
+  onRestoreBackupFile,
   onClearCurrentChat,
   onClearAllChats,
 }: {
@@ -229,6 +265,11 @@ export function ChatSettingsModal({
   starredCount: number
   chatSettings: ChatUserSettings
   settingsToast: string | null
+  storageStats?: MessengerStorageStats
+  roomTitleLookup?: Record<string, string>
+  deviceSyncBusy?: boolean
+  deviceSyncStatusText?: string | null
+  cloudCleanupBusy?: boolean
   onClose: () => void
   onChatNameInputChange: (val: string) => void
   onSaveOwnChatDisplayName: (val: string) => void
@@ -237,11 +278,22 @@ export function ChatSettingsModal({
     key: K,
     value: ChatUserSettings[K],
   ) => void
+  onClearRoomMedia?: (roomId: string) => void
+  onClearAllCachedMedia?: () => void
+  onRunCloudCleanupNow?: () => void
+  onRequestHistoryFromPhone?: (includeMedia: boolean) => void
+  onPushHistoryToWeb?: (includeMedia: boolean) => void
+  onDownloadBackup?: (includeMedia: boolean) => void
+  onRestoreBackupFile?: (file: File) => void
   onClearCurrentChat: () => void
   onClearAllChats: () => void
 }) {
   void actorId
+  const [includeMediaInTransfer, setIncludeMediaInTransfer] = useState(true)
+  const backupFileInputRef = useRef<HTMLInputElement | null>(null)
   if (!open) return null
+
+  const topMediaRooms = (storageStats?.rooms ?? []).filter((r) => r.mediaBytes > 0).slice(0, 6)
 
   return (
     <div
@@ -515,9 +567,238 @@ export function ChatSettingsModal({
             </div>
           </div>
 
+          <div className="space-y-3">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+              4. Device Storage, Web Sync &amp; Backup
+            </p>
+
+            {/* On-Device IndexedDB Storage Summary */}
+            <div className="space-y-3 rounded-2xl bg-muted/60 p-3.5 dark:bg-[#141A1F]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <span className="flex size-9 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                    <HardDrive className="size-4" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <p className="text-xs font-bold text-foreground">
+                      Saved on This Device:{' '}
+                      <span className="font-mono text-emerald-600 dark:text-emerald-400">
+                        {formatStorageBytes(storageStats?.totalBytes ?? 0)}
+                      </span>
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {storageStats?.totalMessages ?? 0} messages ·{' '}
+                      {storageStats?.totalMediaCount ?? 0} media files cached locally
+                    </p>
+                  </div>
+                </div>
+                <span className="rounded-full bg-[#0095F6]/15 px-2.5 py-1 text-[10px] font-bold text-[#0077CC] dark:text-[#0095F6]">
+                  Cloud: {CLOUD_MEDIA_RETENTION_DAYS}d Media · {CLOUD_TEXT_RETENTION_DAYS}d Text
+                </span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-card/85 p-2 text-center dark:bg-[#0B1014]">
+                <div>
+                  <p className="text-[10px] text-muted-foreground">Photos</p>
+                  <p className="font-mono text-xs font-bold text-foreground tabular-nums">
+                    {formatStorageBytes(storageStats?.imagesBytes ?? 0)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] text-muted-foreground">Voice Notes</p>
+                  <p className="font-mono text-xs font-bold text-foreground tabular-nums">
+                    {formatStorageBytes(storageStats?.voiceBytes ?? 0)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] text-muted-foreground">Files &amp; Text</p>
+                  <p className="font-mono text-xs font-bold text-foreground tabular-nums">
+                    {formatStorageBytes(
+                      (storageStats?.pdfBytes ?? 0) +
+                        (storageStats?.otherMediaBytes ?? 0) +
+                        (storageStats?.textBytes ?? 0),
+                    )}
+                  </p>
+                </div>
+              </div>
+
+              {topMediaRooms.length > 0 && onClearRoomMedia && (
+                <div className="space-y-1.5">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                    Media Stored by Chat (Clearing media keeps text messages)
+                  </p>
+                  <div className="space-y-1">
+                    {topMediaRooms.map((r) => (
+                      <div
+                        key={r.roomId}
+                        className="flex items-center justify-between gap-2 rounded-xl bg-card/75 px-3 py-2 text-xs dark:bg-[#0B1014]"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold text-foreground">
+                            {roomTitleLookup?.[r.roomId] || r.roomId}
+                          </p>
+                          <p className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                            {r.mediaCount} media · {formatStorageBytes(r.mediaBytes)}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onClearRoomMedia(r.roomId)}
+                          className="shrink-0 rounded-full bg-amber-500/15 px-2.5 py-1 text-[10px] font-bold text-amber-700 transition-colors hover:bg-amber-500/25 dark:text-amber-300"
+                        >
+                          Clear Media
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                {onClearAllCachedMedia && (storageStats?.totalMediaCount ?? 0) > 0 && (
+                  <button
+                    type="button"
+                    onClick={onClearAllCachedMedia}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 px-3.5 py-1.5 text-[11px] font-semibold text-amber-700 transition-colors hover:bg-amber-500/25 dark:text-amber-300"
+                  >
+                    <Trash2 className="size-3.5" aria-hidden="true" />
+                    <span>Free All Device Media</span>
+                  </button>
+                )}
+                {onRunCloudCleanupNow && (
+                  <button
+                    type="button"
+                    disabled={cloudCleanupBusy}
+                    onClick={onRunCloudCleanupNow}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-card px-3.5 py-1.5 text-[11px] font-semibold text-foreground transition-colors hover:bg-muted disabled:opacity-60 dark:bg-[#0B1014]"
+                  >
+                    {cloudCleanupBusy ? (
+                      <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <CloudOff className="size-3.5 text-[#0077CC] dark:text-[#0095F6]" aria-hidden="true" />
+                    )}
+                    <span>Clean Expired Cloud Media</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* WhatsApp-Web Style Linked Device Sync */}
+            {(onRequestHistoryFromPhone || onPushHistoryToWeb) && (
+              <div className="space-y-2.5 rounded-2xl bg-muted/60 p-3.5 dark:bg-[#141A1F]">
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-foreground">
+                    Phone ↔ Web History Sync (WhatsApp Web Style)
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-muted-foreground">
+                    Transfer older messages &amp; photos saved on your phone to Web. The temporary
+                    cloud transfer is deleted immediately after sync completes.
+                  </p>
+                </div>
+
+                <label className="flex cursor-pointer items-center gap-2 text-[11px] font-medium text-foreground">
+                  <input
+                    type="checkbox"
+                    checked={includeMediaInTransfer}
+                    onChange={(e) => setIncludeMediaInTransfer(e.target.checked)}
+                    className="size-3.5 accent-[#0095F6]"
+                  />
+                  <span>Include photos &amp; voice notes in Sync / Backup</span>
+                </label>
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {onRequestHistoryFromPhone && (
+                    <button
+                      type="button"
+                      disabled={deviceSyncBusy}
+                      onClick={() => onRequestHistoryFromPhone(includeMediaInTransfer)}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0095F6] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#0084DC] disabled:opacity-60"
+                    >
+                      {deviceSyncBusy ? (
+                        <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Laptop className="size-3.5" aria-hidden="true" />
+                      )}
+                      <span>Sync History from Phone</span>
+                    </button>
+                  )}
+                  {onPushHistoryToWeb && (
+                    <button
+                      type="button"
+                      disabled={deviceSyncBusy}
+                      onClick={() => onPushHistoryToWeb(includeMediaInTransfer)}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-card px-3 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-muted disabled:opacity-60 dark:bg-[#0B1014]"
+                    >
+                      <Smartphone className="size-3.5 text-emerald-500" aria-hidden="true" />
+                      <span>Push Phone History to Web</span>
+                    </button>
+                  )}
+                </div>
+
+                {deviceSyncStatusText && (
+                  <p className="flex items-center gap-1.5 rounded-xl bg-[#0095F6]/12 px-3 py-2 text-[11px] font-semibold text-[#0077CC] dark:text-[#0095F6]">
+                    <RefreshCw
+                      className={cn('size-3.5 shrink-0', deviceSyncBusy && 'animate-spin')}
+                      aria-hidden="true"
+                    />
+                    <span>{deviceSyncStatusText}</span>
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Local File Backup & Restore */}
+            {(onDownloadBackup || onRestoreBackupFile) && (
+              <div className="space-y-2.5 rounded-2xl bg-muted/60 p-3.5 dark:bg-[#141A1F]">
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-foreground">Local Chat Backup &amp; Restore</p>
+                  <p className="mt-0.5 text-[11px] text-muted-foreground">
+                    Save a backup file to your phone/PC so you never lose older messages when
+                    switching devices.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {onDownloadBackup && (
+                    <button
+                      type="button"
+                      onClick={() => onDownloadBackup(includeMediaInTransfer)}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-card px-3.5 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-muted dark:bg-[#0B1014]"
+                    >
+                      <Download className="size-3.5 text-[#0077CC] dark:text-[#0095F6]" aria-hidden="true" />
+                      <span>Download Backup</span>
+                    </button>
+                  )}
+                  {onRestoreBackupFile && (
+                    <>
+                      <input
+                        ref={backupFileInputRef}
+                        type="file"
+                        accept=".json,application/json"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0]
+                          if (file) onRestoreBackupFile(file)
+                          e.target.value = ''
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => backupFileInputRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-card px-3.5 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-muted dark:bg-[#0B1014]"
+                      >
+                        <Upload className="size-3.5 text-emerald-500" aria-hidden="true" />
+                        <span>Restore Backup</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
           <div className="space-y-2.5">
             <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-              4. Chat History Management
+              5. Chat History Management
             </p>
 
             <div className="flex flex-wrap items-center gap-2.5">
