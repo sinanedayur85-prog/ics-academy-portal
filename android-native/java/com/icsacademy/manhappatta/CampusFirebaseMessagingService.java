@@ -65,6 +65,7 @@ public class CampusFirebaseMessagingService extends FirebaseMessagingService {
     private static final String CALL_CHANNEL_ID = "ics_academy_calls";
     private static final String LEGACY_ALARM_CHANNEL_ID = "ics_academy_class_alarms";
     private static final String ALARM_CHANNEL_ID = "ics_academy_class_alarms_v2";
+    private static final String ALARM_OVERLAY_CHANNEL_ID = "ics_academy_alarm_active_v1";
     private static final int SUMMARY_NOTIFY_ID = 44000;
     private static final String PREF_UNREAD_CHATS = "unreadChatsJson_v1";
     private static final String FIRESTORE_PROJECT_ID = "__ICS_FIRESTORE_PROJECT_ID__";
@@ -1112,20 +1113,38 @@ public class CampusFirebaseMessagingService extends FirebaseMessagingService {
         } catch (Exception ignored) {
         }
         NotificationChannel existing = manager.getNotificationChannel(ALARM_CHANNEL_ID);
-        if (existing != null) return;
-        // Sound & vibration are played exclusively by ClassAlarmActivity (single default phone alarm tone)
-        // so the notification channel itself stays silent and never overlaps or echoes.
-        NotificationChannel channel = new NotificationChannel(
-            ALARM_CHANNEL_ID,
-            "ICS Academy Class Alarms",
-            NotificationManager.IMPORTANCE_HIGH
-        );
-        channel.setDescription("Full-screen class start, +10m attendance reminder, and 5:00 PM Arabic check alarms");
-        channel.setSound(null, null);
-        channel.enableVibration(false);
-        channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
-        channel.setBypassDnd(true);
-        manager.createNotificationChannel(channel);
+        if (existing == null) {
+            // Sound & vibration are played exclusively by ClassAlarmService/ClassAlarmActivity
+            // so the notification channel itself stays silent and never overlaps or echoes.
+            NotificationChannel channel = new NotificationChannel(
+                ALARM_CHANNEL_ID,
+                "ICS Academy Class Alarms",
+                NotificationManager.IMPORTANCE_HIGH
+            );
+            channel.setDescription("Full-screen class start, +10m attendance reminder, and 5:00 PM Arabic check alarms");
+            channel.setSound(null, null);
+            channel.enableVibration(false);
+            channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+            channel.setBypassDnd(true);
+            manager.createNotificationChannel(channel);
+        }
+
+        NotificationChannel overlayExisting = manager.getNotificationChannel(ALARM_OVERLAY_CHANNEL_ID);
+        if (overlayExisting == null) {
+            // Silent low-priority channel used ONLY while our custom ICS Academy dark overlay card
+            // is drawn directly over the unlocked screen — guarantees ZERO OS heads-up banner peeks over it.
+            NotificationChannel overlayChannel = new NotificationChannel(
+                ALARM_OVERLAY_CHANNEL_ID,
+                "Active Alarm Overlay",
+                NotificationManager.IMPORTANCE_LOW
+            );
+            overlayChannel.setDescription("Silent foreground service indicator while the ICS Academy alarm popup is displayed");
+            overlayChannel.setSound(null, null);
+            overlayChannel.enableVibration(false);
+            overlayChannel.setShowBadge(false);
+            overlayChannel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+            manager.createNotificationChannel(overlayChannel);
+        }
     }
 
     private void showFullScreenClassAlarm(Map<String, String> data, String title, String body) {
@@ -1282,6 +1301,41 @@ public class CampusFirebaseMessagingService extends FirebaseMessagingService {
             builder.addAction(0, "Open Attendance", openYesPending);
             builder.addAction(0, "Stop Alarm", dismissPending);
         }
+        return builder.build();
+    }
+
+    public static Notification buildSilentOverlayServiceNotification(
+        Context ctx,
+        Intent fullScreenIntent,
+        String displayTitle,
+        String displayBody,
+        int durationSec,
+        int alarmNotifyId
+    ) {
+        int pendingFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+            ? (PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)
+            : PendingIntent.FLAG_UPDATE_CURRENT;
+
+        PendingIntent tapIntent = PendingIntent.getActivity(
+            ctx,
+            alarmNotifyId + 21,
+            fullScreenIntent,
+            pendingFlags
+        );
+
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(ctx, ALARM_OVERLAY_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_ics)
+            .setColor(Color.parseColor("#0095F6"))
+            .setContentTitle(displayTitle != null ? displayTitle : "ICS Academy Class Alarm")
+            .setContentText(displayBody != null ? displayBody : "Alarm active")
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setSilent(true)
+            .setTimeoutAfter((durationSec + 10L) * 1000L)
+            .setContentIntent(tapIntent);
+
         return builder.build();
     }
 

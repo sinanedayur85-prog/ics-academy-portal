@@ -611,13 +611,13 @@ export function UsthadAlarmSettingsButton({
 
   useEffect(() => {
     setSettings(loadUsthadAlarmSettings(usthadId))
-    if (open && isAndroidNativeApp()) {
+    if (isAndroidNativeApp()) {
       refreshAndroidPermissions()
     }
   }, [usthadId, open, refreshAndroidPermissions])
 
   useEffect(() => {
-    if (!open || !isAndroidNativeApp()) return
+    if (!isAndroidNativeApp()) return
     const handleResume = () => {
       if (document.visibilityState === 'visible') {
         refreshAndroidPermissions()
@@ -629,7 +629,7 @@ export function UsthadAlarmSettingsButton({
       window.removeEventListener('focus', refreshAndroidPermissions)
       document.removeEventListener('visibilitychange', handleResume)
     }
-  }, [open, refreshAndroidPermissions])
+  }, [refreshAndroidPermissions])
 
   useEffect(() => {
     const onExternalUpdate = () => {
@@ -772,19 +772,31 @@ export function UsthadAlarmSettingsButton({
           getCanonicalUsthadId(ACADEMY_PRINCIPAL.usthadId) === getCanonicalUsthadId(usthadId))),
   )
 
+  const needsAndroidPermAction = Boolean(onAndroidApk && permStatus && !allAndroidPermsGranted)
+
   return (
     <>
       <button
         type="button"
         onClick={() => setOpen(true)}
         aria-label="Alarm & Notification Settings"
-        title="Alarm & Notification Settings"
+        title={
+          needsAndroidPermAction
+            ? 'Alarm & Notification Settings (Enable Pop-up Over Other Apps)'
+            : 'Alarm & Notification Settings'
+        }
         className={cn(
-          'inline-flex size-9 items-center justify-center rounded-full transition-colors hover:bg-muted/70 active:scale-95',
+          'relative inline-flex size-9 items-center justify-center rounded-full transition-colors hover:bg-muted/70 active:scale-95',
           className,
         )}
       >
         <Settings className="size-[18px]" aria-hidden="true" />
+        {needsAndroidPermAction && (
+          <span
+            aria-hidden="true"
+            className="absolute right-1.5 top-1.5 size-2 rounded-full bg-amber-500 ring-2 ring-background"
+          />
+        )}
       </button>
 
       {open &&
@@ -870,7 +882,7 @@ export function UsthadAlarmSettingsButton({
                           <p className="mt-0.5 text-[10.5px] leading-snug text-muted-foreground">
                             {allAndroidPermsGranted
                               ? 'All required Android alarm permissions are enabled.'
-                              : 'Enable these on Android so alarms ring even when the app is fully closed.'}
+                              : 'Turn ON "Pop-up Over Other Apps" below so closed-app alarms appear in the app dark card instead of a phone notification banner.'}
                           </p>
                         </div>
                       </div>

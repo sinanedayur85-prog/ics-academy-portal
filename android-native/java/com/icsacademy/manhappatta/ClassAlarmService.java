@@ -1,11 +1,13 @@
 package com.icsacademy.manhappatta;
 
+import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationManager;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.graphics.PixelFormat;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioManager;
@@ -17,7 +19,12 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.provider.Settings;
 import android.speech.tts.TextToSpeech;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.TextView;
 
 import java.util.Locale;
 
@@ -32,11 +39,29 @@ public class ClassAlarmService extends Service {
     private Vibrator vibrator = null;
     private PowerManager.WakeLock cpuWakeLock = null;
     private TextToSpeech arabicTts = null;
+    private View overlayView = null;
+    private TextView overlayCountdownView = null;
+    private int overlayRemainingSec = 30;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable autoStopRunnable = new Runnable() {
         @Override
         public void run() {
             stopPlaybackAndFinish(true);
+        }
+    };
+    private final Runnable overlayCountdownRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!servicePlaying || overlayView == null) return;
+            overlayRemainingSec--;
+            if (overlayCountdownView != null) {
+                overlayCountdownView.setText(ClassAlarmActivity.formatCountdown(Math.max(0, overlayRemainingSec)));
+            }
+            if (overlayRemainingSec <= 0) {
+                stopPlaybackAndFinish(true);
+                return;
+            }
+            handler.postDelayed(this, 1000L);
         }
     };
 
@@ -78,6 +103,150 @@ public class ClassAlarmService extends Service {
         return null;
     }
 
+    private void startForegroundCompat(int notifyId, Notification notification) {
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(notifyId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            } else {
+                startForeground(notifyId, notification);
+            }
+        } catch (Exception e) {
+            try {
+                startForeground(notifyId, notification);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private boolean canDrawOverlayNow() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true;
+        try {
+            return Settings.canDrawOverlays(this);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private boolean isScreenUnlockedNow() {
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+            boolean interactive = pm != null && pm.isInteractive();
+            boolean keyguardLocked = km != null && km.isKeyguardLocked();
+            return interactive && !keyguardLocked;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private boolean showDirectOverlayPopup(
+        String alarmKind,
+        String title,
+        String body,
+        String usthadName,
+        String classLabel,
+        String periodLabel,
+        String subject,
+        String timeRange,
+        String hrefYes,
+        String hrefNo,
+        int durationSec,
+        int notifyId
+    ) {
+        if (!canDrawOverlayNow()) return false;
+        removeOverlayView();
+        try {
+            WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+            if (wm == null) return false;
+
+            overlayRemainingSec = durationSec;
+            TextView[] cdHolder = new TextView[1];
+            final String safeHrefYes = (hrefYes != null && !hrefYes.trim().isEmpty()) ? hrefYes.trim() : "#usthad-attendance";
+            final String safeHrefNo = (hrefNo != null && !hrefNo.trim().isEmpty()) ? hrefNo.trim() : safeHrefYes;
+
+            View cardView = ClassAlarmActivity.buildAlarmCardView(
+                this,
+                alarmKind,
+                title,
+                body,
+                usthadName,
+                classLabel,
+                periodLabel,
+                subject,
+                timeRange,
+                durationSec,
+                overlayRemainingSec,
+                true,
+                cdHolder,
+                () -> openTargetFromOverlay(safeHrefYes, notifyId),
+                () -> openTargetFromOverlay(safeHrefNo, notifyId),
+                () -> stopPlaybackAndFinish(true)
+            );
+
+            int overlayType = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                : WindowManager.LayoutParams.TYPE_PHONE;
+
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                overlayType,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                    | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+                PixelFormat.TRANSLUCENT
+            );
+            lp.gravity = Gravity.CENTER;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            }
+
+            wm.addView(cardView, lp);
+            overlayView = cardView;
+            overlayCountdownView = cdHolder[0];
+            handler.removeCallbacks(overlayCountdownRunnable);
+            handler.postDelayed(overlayCountdownRunnable, 1000L);
+            return true;
+        } catch (Exception ignored) {
+            removeOverlayView();
+            return false;
+        }
+    }
+
+    private void removeOverlayView() {
+        handler.removeCallbacks(overlayCountdownRunnable);
+        overlayCountdownView = null;
+        if (overlayView != null) {
+            try {
+                WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+                if (wm != null) {
+                    wm.removeViewImmediate(overlayView);
+                }
+            } catch (Exception ignored) {
+            }
+            overlayView = null;
+        }
+    }
+
+    private void openTargetFromOverlay(String targetHref, int notifyId) {
+        stopPlaybackAndFinish(false);
+        try {
+            String safeHref = MainActivity.sanitizeTargetHref(targetHref);
+            if (safeHref.isEmpty()) {
+                safeHref = "#usthad-attendance";
+            }
+            Intent mainIntent = new Intent(this, MainActivity.class);
+            mainIntent.setFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK
+                    | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    | Intent.FLAG_ACTIVITY_CLEAR_TOP
+            );
+            mainIntent.putExtra(MainActivity.EXTRA_TARGET_HREF, safeHref);
+            mainIntent.putExtra(ClassAlarmActivity.EXTRA_NOTIFY_ID, notifyId);
+            startActivity(mainIntent);
+        } catch (Exception ignored) {
+        }
+    }
+
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent == null || ACTION_STOP_ALARM.equals(intent.getAction())) {
@@ -102,6 +271,7 @@ public class ClassAlarmService extends Service {
         String ringtone = intent.getStringExtra(ClassAlarmActivity.EXTRA_RINGTONE);
         if (ringtone == null || ringtone.trim().isEmpty()) ringtone = "chime";
         boolean isTestMode = intent.getBooleanExtra(ClassAlarmActivity.EXTRA_IS_TEST, false);
+        String usthadName = ClassAlarmScheduler.getActorNameInPrefs(this);
 
         NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (manager != null) {
@@ -127,51 +297,103 @@ public class ClassAlarmService extends Service {
             isTestMode
         );
 
-        Notification built = CampusFirebaseMessagingService.buildAlarmNotificationForContext(
-            this,
-            fullScreenIntent,
-            alarmKind,
-            title,
-            body,
-            hrefYes,
-            hrefNo,
-            durationSec,
-            notifyId
-        );
+        boolean canOverlay = canDrawOverlayNow();
+        boolean unlocked = isScreenUnlockedNow();
+        boolean overlayShown = false;
 
-        try {
-            if (Build.VERSION.SDK_INT >= 29) {
-                startForeground(notifyId, built, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
-            } else {
-                startForeground(notifyId, built);
-            }
-        } catch (Exception e) {
-            try {
-                startForeground(notifyId, built);
-            } catch (Exception ignored) {
-            }
+        // Dual-Engine Popup Renderer:
+        // 1) Unlocked screen + Overlay permission -> Attach our exact dark app card directly via WindowManager
+        //    AND use a silent low-priority foreground notification so ZERO phone notification banner peeks!
+        //    (Bypasses Realme UI / ColorOS / MIUI / Android 14-15 background Activity launch blocks 100%.)
+        // 2) Locked/Off screen (or overlay not yet granted) -> High-priority FullScreenIntent notification +
+        //    ClassAlarmActivity with showWhenLocked + turnScreenOn!
+        if (unlocked && canOverlay) {
+            Notification silentNotif = CampusFirebaseMessagingService.buildSilentOverlayServiceNotification(
+                this,
+                fullScreenIntent,
+                title,
+                body,
+                durationSec,
+                notifyId
+            );
+            startForegroundCompat(notifyId, silentNotif);
+            activeNotifyId = notifyId;
+            servicePlaying = true;
+            overlayShown = showDirectOverlayPopup(
+                alarmKind,
+                title,
+                body,
+                usthadName,
+                classLabel,
+                periodLabel,
+                subject,
+                timeRange,
+                hrefYes,
+                hrefNo,
+                durationSec,
+                notifyId
+            );
         }
 
-        activeNotifyId = notifyId;
-        servicePlaying = true;
+        if (!overlayShown) {
+            Notification built = CampusFirebaseMessagingService.buildAlarmNotificationForContext(
+                this,
+                fullScreenIntent,
+                alarmKind,
+                title,
+                body,
+                hrefYes,
+                hrefNo,
+                durationSec,
+                notifyId
+            );
+            startForegroundCompat(notifyId, built);
+            activeNotifyId = notifyId;
+            servicePlaying = true;
+        }
 
         acquireWakeLocks(durationSec);
         startBackgroundAudioAndVibrate(alarmKind, ringtone, soundEnabled, vibrationEnabled);
 
-        // Launch full-screen popup Activity reliably on Android 10-15 (works over lock screen AND over other apps
-        // when SYSTEM_ALERT_WINDOW / Display Over Other Apps or AlarmClock BAL exemption is granted).
-        CampusFirebaseMessagingService.launchFullScreenAlarmPopupWithFallback(this, fullScreenIntent, notifyId);
-        final Intent retryIntent = fullScreenIntent;
-        final int retryNotifyId = notifyId;
-        handler.postDelayed(() -> {
-            if (servicePlaying && !ClassAlarmActivity.isCurrentlyVisible()) {
+        if (!overlayShown) {
+            CampusFirebaseMessagingService.launchFullScreenAlarmPopupWithFallback(this, fullScreenIntent, notifyId);
+            final Intent retryIntent = fullScreenIntent;
+            final int retryNotifyId = notifyId;
+            final String fKind = alarmKind;
+            final String fTitle = title;
+            final String fBody = body;
+            final String fUsthad = usthadName;
+            final String fClass = classLabel;
+            final String fPeriod = periodLabel;
+            final String fSubject = subject;
+            final String fTime = timeRange;
+            final String fYes = hrefYes;
+            final String fNo = hrefNo;
+            final int fDur = durationSec;
+            handler.postDelayed(() -> {
+                if (!servicePlaying || ClassAlarmActivity.isCurrentlyVisible() || overlayView != null) {
+                    return;
+                }
+                // If OEM blocked ClassAlarmActivity on an unlocked screen, draw our direct app card overlay now!
+                if (canDrawOverlayNow() && isScreenUnlockedNow()) {
+                    boolean attached = showDirectOverlayPopup(
+                        fKind, fTitle, fBody, fUsthad, fClass, fPeriod, fSubject, fTime, fYes, fNo, fDur, retryNotifyId
+                    );
+                    if (attached) {
+                        Notification silentNotif = CampusFirebaseMessagingService.buildSilentOverlayServiceNotification(
+                            ClassAlarmService.this, retryIntent, fTitle, fBody, fDur, retryNotifyId
+                        );
+                        startForegroundCompat(retryNotifyId, silentNotif);
+                        return;
+                    }
+                }
                 CampusFirebaseMessagingService.launchFullScreenAlarmPopupWithFallback(
                     ClassAlarmService.this,
                     retryIntent,
                     retryNotifyId
                 );
-            }
-        }, 320L);
+            }, 340L);
+        }
 
         handler.removeCallbacks(autoStopRunnable);
         handler.postDelayed(autoStopRunnable, durationSec * 1000L);
@@ -333,6 +555,7 @@ public class ClassAlarmService extends Service {
         servicePlaying = false;
         int nid = activeNotifyId;
         activeNotifyId = 0;
+        removeOverlayView();
         stopAudioAndVibrateOnly();
         try {
             if (cpuWakeLock != null && cpuWakeLock.isHeld()) {
@@ -372,6 +595,7 @@ public class ClassAlarmService extends Service {
         handler.removeCallbacks(autoStopRunnable);
         servicePlaying = false;
         activeNotifyId = 0;
+        removeOverlayView();
         stopAudioAndVibrateOnly();
         try {
             if (cpuWakeLock != null && cpuWakeLock.isHeld()) {
