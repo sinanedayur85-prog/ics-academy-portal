@@ -1304,7 +1304,7 @@ export function GeminiChatbot({
   const [language, setLanguage] = useState<ChatLanguage>('en')
   const [responseLanguagePreference, setResponseLanguagePreference] =
     useState<ResponseLanguagePreference>('auto')
-  const [modelTier, setModelTier] = useState<ChatModelTier>('flash-lite')
+  const [modelTier, setModelTier] = useState<ChatModelTier>('flash')
   const [turathEnabled, setTurathEnabled] = useState<boolean>(true)
   const [threads, setThreads] = useState<Record<ChatRole, ChatTurnMessage[]>>(() => buildDefaultThreads('en'))
   const [input, setInput] = useState('')

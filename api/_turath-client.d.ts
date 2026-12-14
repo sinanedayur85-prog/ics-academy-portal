@@ -11,9 +11,24 @@ export interface TurathSourceReference {
   shamelaUrl: string
 }
 
+export interface TurathSearchPlan {
+  query: string
+  bookIds: number[]
+  catId: number | null
+}
+
+export interface TurathSearchOptions {
+  bookIds?: number[]
+  catId?: number | null
+}
+
 export function getTurathApiKey(): string
 export function clearTurathSearchCache(): void
 export function stripTurathHtml(raw: string): string
+export function deriveTurathSearchPlan(
+  userMessage: string,
+  role?: string,
+): Promise<TurathSearchPlan | null>
 export function deriveTurathArabicQuery(
   userMessage: string,
   role?: string,
@@ -21,6 +36,7 @@ export function deriveTurathArabicQuery(
 export function searchTurathShamelaCorpus(
   arabicQuery: string,
   maxResults?: number,
+  options?: TurathSearchOptions,
 ): Promise<TurathSourceReference[]>
 export function formatTurathSourcesForSystemPrompt(
   query: string,

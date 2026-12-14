@@ -1,5 +1,5 @@
 import { applyCampusCors, checkRateLimit } from '../_shared-runtime.js'
-import { deriveTurathArabicQuery, searchTurathShamelaCorpus } from '../_turath-client.js'
+import { deriveTurathSearchPlan, searchTurathShamelaCorpus } from '../_turath-client.js'
 
 export default async function handler(req, res) {
   const originAllowed = applyCampusCors(req, res, { methods: 'GET, OPTIONS' })
@@ -36,8 +36,12 @@ export default async function handler(req, res) {
       return
     }
 
-    const arabicQuery = (await deriveTurathArabicQuery(q, 'usthad')) || q
-    const sources = await searchTurathShamelaCorpus(arabicQuery, limit)
+    const plan = await deriveTurathSearchPlan(q, 'usthad')
+    const arabicQuery = plan?.query || q
+    const sources = await searchTurathShamelaCorpus(arabicQuery, limit, {
+      bookIds: plan?.bookIds,
+      catId: plan?.catId,
+    })
     res.status(200).json({ query: arabicQuery, count: sources.length, sources })
   } catch (error) {
     res.status(500).json({

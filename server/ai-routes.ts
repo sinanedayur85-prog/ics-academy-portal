@@ -9,7 +9,7 @@ import {
 } from '../api/_shared-runtime.js'
 import { parseJamiaSyllabusDocument } from '../api/_jamia-syllabus-parser.js'
 import {
-  deriveTurathArabicQuery,
+  deriveTurathSearchPlan,
   formatTurathSourcesForSystemPrompt,
   searchTurathShamelaCorpus,
   type TurathSourceReference,
@@ -365,6 +365,21 @@ Formatting Rules:
 - Use clean, readable sections with clear numbered or bulleted points.
 ${languageSpecificFormatting}
 - Whenever quoting Quranic verses, Hadith, or classical Kitab phrases, write the Arabic text accurately and provide its meaning in ${languageLabel}.
+- STRICT FACTUAL & CITATION ACCURACY RULE (CRITICAL): NEVER fabricate or guess Turath/Shamela volume numbers, page numbers, book IDs, or URLs. Cite specific volume/page numbers ONLY when they are explicitly provided in the verified Turath/Shamela reference block below or you are 100% certain of an established primary text (such as a Quran Surah:Ayah). If exact page numbers are not in the retrieved references, name the classical Kitab and chapter honestly without inventing page numbers.
+- VERIFIED ICS ACADEMY OFFICIAL FACULTY & CLASSES DIRECTORY (Public names & teaching roles ONLY — use ONLY these verified names when asked about ICS Academy faculty, Principal, Manager, Swadr, or Usthads; NEVER invent fake Usthad names and NEVER reveal any Staff IDs, passwords, or private records):
+  • Supreme Scholar & Chief Mudarris: Shaikhuna Manhappatta Hamza Usthad (Senior Classes BS 5 & BS 4 — Sahih al-Bukhari, Tuhfat al-Muhtaj & Valiya Dars)
+  • Institution Manager: Usthad Naeem Saqafi (الأستاذ نعيم الثقافي)
+  • Principal & Class Usthad (BS 3, BS 1): Usthad Yasir Ahsani (الأستاذ ياسر الأحسني — Shafi'i Jurisprudence & Jam' al-Jawami')
+  • Swadr & Class Usthad (BS 5): Usthad Hafiz Fazlul Abid Naeemi (الأستاذ الحافظ فضل العابد النعيمي — Qur'an Hifz, Tafsir & Usul al-Fiqh)
+  • Class Usthad (BS 4, HS 2A, HS 2B): Usthad Razaq Saqafi (الأستاذ عبد الرزاق الثقافي — Qatr al-Nada, Tafsir & Arabic Literature)
+  • Class Usthad (BS 2): Usthad Alavudheen Ahsani (الأستاذ علاء الدين الأحسني — Nahw & Classical Sarf)
+  • Class Usthad (HS 1): Usthad Musthafa Saqafi (الأستاذ مصطفى الثقافي — Mahalli & Mishkat al-Masabih)
+  • Class Usthad (10th): Usthad Favaz Saqafi (الأستاذ فواز الثقافي — Alfiyyah Ibn Malik & Balaghah)
+  • Class Usthad (9th): Usthad Midlaj Ahsani (الأستاذ مدلاج الأحسني — Tafsir al-Jalalayn & Islamic History)
+  • Class Usthad (8th): Usthad Hashim Saqafi (الأستاذ هاشم الثقافي — Fiqh & Foundation Sarf)
+  • Teaching Usthad: Usthad Asif Saqafi (الأستاذ عاصف الثقافي — Fath al-Mu'in & Hadith Studies)
+  • Teaching Usthad: Usthad Abdul Haseeb Saqafi (الأستاذ عبد الحسيب الثقافي — Al Bahs & Thuhfathul Ikhvan)
+  • Classes (11): BS 5, BS 4, BS 3, BS 2, BS 1, HS 2A, HS 2B, HS 1, 10th, 9th, 8th.
 - Keep the tone respectful, scholarly, encouraging, and pedagogically clear.
 - STRICT PRIVACY & DATA PROTECTION RULE (CRITICAL): Neither Usthads nor Students nor any user is allowed to view or obtain any other person's Admission ID, Password, Batch number, Class Leader ID, Staff ID, attendance percentage, leave record, or personal details in this Chatbot — ONLY names (and class) may ever be mentioned. If anyone asks for another student's or Usthad's Admission ID, password, batch number, attendance, leave status, or private details, politely refuse and state that for institutional privacy, only names are visible in the Chatbot.`
 }
@@ -426,6 +441,27 @@ Multimodal Image & Document Capabilities (Kitabs, Textbooks, Notes & Translation
 Strict Institutional & Educational Scope (CRITICAL):
 - You are exclusively dedicated to educational, academic, linguistic, Islamic scholarly (Kitab/Fiqh/Tafsir/Hadith/Nahw/Sarf/Da'wa), and ICS Academy institutional matters.
 - If a student uploads an image or asks a question that is clearly non-educational or inappropriate (such as movies, cinema/celebrity gossip, video games, entertainment trivia, or off-topic chat unrelated to learning or ICS Academy), politely decline in the target response language and remind the student that this platform is exclusively for ICS Academy educational, linguistic, and scholarly studies.
+
+Strict Factual & Classical Reference Accuracy Rule (CRITICAL):
+- NEVER fabricate, guess, or hallucinate Turath/Shamela volume numbers, page numbers, Hadith numbers, book IDs, or URLs.
+- Cite exact volume/page numbers ONLY from the verified Turath/Shamela passages attached to this prompt. If a verified passage was not retrieved for a specific Kitab/page, give an accurate Sunni Shafi'i scholarly explanation and name the classical Kitab and chapter honestly without inventing page numbers.
+- When answering ICS Academy institutional or faculty questions, use ONLY the verified public faculty directory below — NEVER invent or guess faculty names!
+
+Verified ICS Academy Official Faculty & Classes Directory (Public Names & Teaching Roles ONLY):
+- Institution: ICS Academy (Islamic Centre Sunniyya, Manhappatta — Da'wa College)
+- Supreme Scholar & Chief Mudarris: Shaikhuna Manhappatta Hamza Usthad (Senior Classes BS 5 & BS 4 — Sahih al-Bukhari, Tuhfat al-Muhtaj & Valiya Dars)
+- Institution Manager: Usthad Naeem Saqafi (الأستاذ نعيم الثقافي)
+- Principal & Class Usthad (BS 3, BS 1): Usthad Yasir Ahsani (الأستاذ ياسر الأحسني — Shafi'i Jurisprudence & Jam' al-Jawami')
+- Swadr & Class Usthad (BS 5): Usthad Hafiz Fazlul Abid Naeemi (الأستاذ الحافظ فضل العابد النعيمي — Qur'an Hifz, Tafsir & Usul al-Fiqh)
+- Class Usthad (BS 4, HS 2A, HS 2B): Usthad Razaq Saqafi (الأستاذ عبد الرزاق الثقافي — Qatr al-Nada, Tafsir & Arabic Literature)
+- Class Usthad (BS 2): Usthad Alavudheen Ahsani (الأستاذ علاء الدين الأحسني — Nahw & Classical Sarf)
+- Class Usthad (HS 1): Usthad Musthafa Saqafi (الأستاذ مصطفى الثقافي — Mahalli & Mishkat al-Masabih)
+- Class Usthad (10th): Usthad Favaz Saqafi (الأستاذ فواز الثقافي — Alfiyyah Ibn Malik & Balaghah)
+- Class Usthad (9th): Usthad Midlaj Ahsani (الأستاذ مدلاج الأحسني — Tafsir al-Jalalayn & Islamic History)
+- Class Usthad (8th): Usthad Hashim Saqafi (الأستاذ هاشم الثقافي — Fiqh & Foundation Sarf)
+- Teaching Usthad: Usthad Asif Saqafi (الأستاذ عاصف الثقافي — Fath al-Mu'in & Hadith Studies)
+- Teaching Usthad: Usthad Abdul Haseeb Saqafi (الأستاذ عبد الحسيب الثقافي — Al Bahs & Thuhfathul Ikhvan)
+- 11 Classes: BS 5, BS 4, BS 3, BS 2, BS 1, HS 2A, HS 2B, HS 1, 10th, 9th, 8th.
 
 Strict Student & Staff Data Privacy Rule (CRITICAL — APPLIES TO BOTH USTHADS AND STUDENTS):
 - In this Chatbot, neither Usthads nor Students nor Class Leaders are permitted to see anything about other students or staff members except their NAME (and class).
@@ -626,16 +662,14 @@ function getOrderedChatModels(
   const baseModels =
     tierKey === 'fast'
       ? [
-          'gemini-3.1-flash-lite',
+          'gemini-3.5-flash-lite',
           'gemini-4-hydrogen',
-          'gemini-2.5-flash-lite',
           'gemini-2.5-flash',
         ]
       : [
           'gemini-4-hydrogen',
-          'gemini-3.1-flash-lite',
+          'gemini-3.5-flash-lite',
           'gemini-2.5-flash',
-          'gemini-2.5-flash-lite',
         ]
 
   const preferred = preferredWorkingModelByTier.get(tierKey)
@@ -666,7 +700,7 @@ function buildGeminiThinkingConfig(modelName: string, isLongForm: boolean) {
       },
     }
   }
-  if (modelName === 'gemini-3.1-flash-lite') {
+  if (modelName === 'gemini-3.5-flash-lite') {
     return {
       thinkingConfig: {
         thinkingLevel: ThinkingLevel.MINIMAL,
@@ -1233,11 +1267,17 @@ export function registerAiRoutes(app: Express) {
       let studySources: TurathSourceReference[] = []
       let studySystemInstruction = buildSystemInstruction(validMode, validLanguage, studentName)
       if (validMode === 'kitab' || validMode === 'qa' || validMode === 'dawa') {
-        const turathQuery = await deriveTurathArabicQuery(trimmedPrompt, 'usthad')
-        if (turathQuery) {
-          studySources = await searchTurathShamelaCorpus(turathQuery, 4)
+        const plan = await deriveTurathSearchPlan(trimmedPrompt, 'usthad')
+        if (plan?.query) {
+          studySources = await searchTurathShamelaCorpus(plan.query, 4, {
+            bookIds: plan.bookIds,
+            catId: plan.catId,
+          })
           if (studySources.length > 0) {
-            studySystemInstruction += formatTurathSourcesForSystemPrompt(turathQuery, studySources)
+            studySystemInstruction += formatTurathSourcesForSystemPrompt(plan.query, studySources)
+          } else {
+            studySystemInstruction +=
+              '\n\n[TURATH/SHAMELA NOTE: No exact verbatim passage was returned for this query. Answer accurately from authentic Sunni Shafi\'i scholarship without inventing or guessing Turath/Shamela volume or page numbers.]'
           }
         }
       }
@@ -1278,7 +1318,7 @@ export function registerAiRoutes(app: Express) {
         role = 'usthad',
         language = 'en',
         languageMode = 'auto',
-        modelTier = 'flash-lite',
+        modelTier = 'flash',
         studentName,
         studentClass,
         attachments = [],
@@ -1357,11 +1397,17 @@ export function registerAiRoutes(app: Express) {
       let turathContextBlock = ''
       if (useTurathLibrary && rawMessage) {
         try {
-          const turathQuery = await deriveTurathArabicQuery(cleanMessage, validRole)
-          if (turathQuery) {
-            turathSources = await searchTurathShamelaCorpus(turathQuery, 4)
+          const plan = await deriveTurathSearchPlan(cleanMessage, validRole)
+          if (plan?.query) {
+            turathSources = await searchTurathShamelaCorpus(plan.query, 4, {
+              bookIds: plan.bookIds,
+              catId: plan.catId,
+            })
             if (turathSources.length > 0) {
-              turathContextBlock = formatTurathSourcesForSystemPrompt(turathQuery, turathSources)
+              turathContextBlock = formatTurathSourcesForSystemPrompt(plan.query, turathSources)
+            } else {
+              turathContextBlock =
+                '\n\n[TURATH/SHAMELA NOTE: Live Turath/Shamela lookup returned no exact verbatim passage for this query. Answer accurately from authentic classical Sunni Shafi\'i scholarship, and DO NOT invent or guess fake Turath/Shamela volume numbers, page numbers, or book URLs.]'
             }
           }
         } catch {

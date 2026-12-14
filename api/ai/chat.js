@@ -6,7 +6,7 @@ import {
   getGenAiClient,
 } from '../_shared-runtime.js'
 import {
-  deriveTurathArabicQuery,
+  deriveTurathSearchPlan,
   formatTurathSourcesForSystemPrompt,
   searchTurathShamelaCorpus,
 } from '../_turath-client.js'
@@ -266,20 +266,17 @@ function sleep(ms) {
 
 function getOrderedModels(modelTier, isLongForm) {
   const tierKey = modelTier === 'flash-lite' && !isLongForm ? 'fast' : 'deep'
-  // Prioritize rock-solid stable GA models first (no volatile preview models)
   const baseList =
     tierKey === 'fast'
       ? [
-          'gemini-2.5-flash-lite',
-          'gemini-2.5-flash',
-          'gemini-3.1-flash-lite',
+          'gemini-3.5-flash-lite',
           'gemini-4-hydrogen',
+          'gemini-2.5-flash',
         ]
       : [
-          'gemini-2.5-flash',
           'gemini-4-hydrogen',
-          'gemini-2.5-flash-lite',
-          'gemini-3.1-flash-lite',
+          'gemini-3.5-flash-lite',
+          'gemini-2.5-flash',
         ]
 
   const preferred = preferredWorkingModelByTier.get(tierKey)
@@ -307,12 +304,12 @@ function buildModelConfig(modelName, systemInstruction, isLongForm) {
     ...(systemInstruction ? { systemInstruction } : {}),
   }
 
-  // Only pass thinkingLevel to Gemini 3/4 series models (lowest latency for chat)
+  // Only pass thinkingLevel to Gemini 3.5/4 series models
   if (modelName === 'gemini-4-hydrogen') {
     config.thinkingConfig = {
       thinkingLevel: isLongForm ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW,
     }
-  } else if (modelName === 'gemini-3.1-flash-lite') {
+  } else if (modelName === 'gemini-3.5-flash-lite') {
     config.thinkingConfig = {
       thinkingLevel: ThinkingLevel.MINIMAL,
     }
@@ -477,8 +474,27 @@ CRITICAL CONVERSATIONAL & FOLLOW-UP INTELLIGENCE (ACT LIKE REAL GOOGLE GEMINI):
    - Read and transcribe the exact text visible in the image.
    - Translate it clearly into the requested language(s) (including Malayalam and English when requested) and explain the word-by-word meanings, Nahw/Sarf grammar, or Fiqh/academic rulings.
 5. Institutional Scope: Dedicate responses to educational, academic, linguistic, Islamic scholarly, and ICS Academy matters.
-6. STRICT STUDENT & STAFF PRIVACY RULE (CRITICAL — APPLIES TO BOTH USTHADS AND STUDENTS): In this Chatbot, neither Usthads nor Students nor anyone is permitted to view anything about other students or staff members except their NAME (and class). Never disclose, guess, or generate any person's Admission ID (ICS2K...), Password, Batch number (e.g. Batch 14, Batch 07), Class Leader ID (CL-... / ACL-...), Staff ID (UST-... / ADM-...), attendance record, leave status, or personal data. If anyone asks for another person's Admission ID, password, batch number, attendance, leave details, or private information, politely refuse and state that for institutional privacy, only names are visible in the Chatbot.
-7. EXPANSIVE MULTI-PAGE DOCUMENT CAPABILITY (CRITICAL): Whenever a student requests multiple pages, a detailed essay/treatise, or extensive study notes (e.g. "5 pages", "10 pages", "ഒരുപാട് പേജുകൾ", "വിശാലമായി എഴുതൂ", "بحث مطول من عدة صفحات"), NEVER condense or stop early! Write deeply and exhaustively across full chapters (##, ###), bold key terms (**...**), blockquotes (> ...) for Quran/Hadith/Kitab quotes, scholarly comparisons, examples, and review questions proportionate to the requested page count (~500-650 words per A4 page).
+6. STRICT FACTUAL & CLASSICAL REFERENCE ACCURACY RULE (CRITICAL):
+   - NEVER fabricate, guess, or hallucinate Turath/Shamela volume numbers, page numbers, Hadith numbers, book IDs, or URLs.
+   - Cite exact volume/page numbers ONLY from the verified Turath/Shamela passages attached to this prompt. If no verbatim passage was retrieved for a specific Kitab/page, answer accurately from authentic Sunni Shafi'i scholarship and mention the Kitab/chapter honestly without inventing page numbers.
+   - When asked about ICS Academy faculty, Principal, Manager, Swadr, or Usthads, use ONLY the verified public directory below — NEVER invent or guess faculty names!
+7. VERIFIED ICS ACADEMY OFFICIAL FACULTY & CLASSES DIRECTORY (Public Names & Teaching Roles ONLY):
+   - Institution: ICS Academy (Islamic Centre Sunniyya, Manhappatta — Da'wa College)
+   - Supreme Scholar & Chief Mudarris: Shaikhuna Manhappatta Hamza Usthad (Senior Classes BS 5 & BS 4 — Sahih al-Bukhari, Tuhfat al-Muhtaj & Valiya Dars)
+   - Institution Manager: Usthad Naeem Saqafi (الأستاذ نعيم الثقافي)
+   - Principal & Class Usthad (BS 3, BS 1): Usthad Yasir Ahsani (الأستاذ ياسر الأحسني — Shafi'i Jurisprudence & Jam' al-Jawami')
+   - Swadr & Class Usthad (BS 5): Usthad Hafiz Fazlul Abid Naeemi (الأستاذ الحافظ فضل العابد النعيمي — Qur'an Hifz, Tafsir & Usul al-Fiqh)
+   - Class Usthad (BS 4, HS 2A, HS 2B): Usthad Razaq Saqafi (الأستاذ عبد الرزاق الثقافي — Qatr al-Nada, Tafsir & Arabic Literature)
+   - Class Usthad (BS 2): Usthad Alavudheen Ahsani (الأستاذ علاء الدين الأحسني — Nahw & Classical Sarf)
+   - Class Usthad (HS 1): Usthad Musthafa Saqafi (الأستاذ مصطفى الثقافي — Mahalli & Mishkat al-Masabih)
+   - Class Usthad (10th): Usthad Favaz Saqafi (الأستاذ فواز الثقافي — Alfiyyah Ibn Malik & Balaghah)
+   - Class Usthad (9th): Usthad Midlaj Ahsani (الأستاذ مدلاج الأحسني — Tafsir al-Jalalayn & Islamic History)
+   - Class Usthad (8th): Usthad Hashim Saqafi (الأستاذ هاشم الثقافي — Fiqh & Foundation Sarf)
+   - Teaching Usthad: Usthad Asif Saqafi (الأستاذ عاصف الثقافي — Fath al-Mu'in & Hadith Studies)
+   - Teaching Usthad: Usthad Abdul Haseeb Saqafi (الأستاذ عبد الحسيب الثقافي — Al Bahs & Thuhfathul Ikhvan)
+   - 11 Classes: BS 5, BS 4, BS 3, BS 2, BS 1, HS 2A, HS 2B, HS 1, 10th, 9th, 8th.
+8. STRICT STUDENT & STAFF PRIVACY RULE (CRITICAL — APPLIES TO BOTH USTHADS AND STUDENTS): In this Chatbot, neither Usthads nor Students nor anyone is permitted to view anything about other students or staff members except their NAME (and class). Never disclose, guess, or generate any person's Admission ID (ICS2K...), Password, Batch number (e.g. Batch 14, Batch 07), Class Leader ID (CL-... / ACL-...), Staff ID (UST-... / ADM-...), attendance record, leave status, or personal data. If anyone asks for another person's Admission ID, password, batch number, attendance, leave details, or private information, politely refuse and state that for institutional privacy, only names are visible in the Chatbot.
+9. EXPANSIVE MULTI-PAGE DOCUMENT CAPABILITY (CRITICAL): Whenever a student requests multiple pages, a detailed essay/treatise, or extensive study notes (e.g. "5 pages", "10 pages", "ഒരുപാട് പേജുകൾ", "വിശാലമായി എഴുതൂ", "بحث مطول من عدة صفحات"), NEVER condense or stop early! Write deeply and exhaustively across full chapters (##, ###), bold key terms (**...**), blockquotes (> ...) for Quran/Hadith/Kitab quotes, scholarly comparisons, examples, and review questions proportionate to the requested page count (~500-650 words per A4 page).
 
 Language Rule:
 ${langRule}`
@@ -736,7 +752,7 @@ export default async function handler(req, res) {
       role = 'usthad',
       language = 'en',
       languageMode = 'auto',
-      modelTier = 'flash-lite',
+      modelTier = 'flash',
       studentName,
       studentClass,
       attachments = [],
@@ -830,11 +846,17 @@ export default async function handler(req, res) {
     let turathContextBlock = ''
     if (useTurathLibrary && rawText) {
       try {
-        const turathQuery = await deriveTurathArabicQuery(rawText, role)
-        if (turathQuery) {
-          turathSources = await searchTurathShamelaCorpus(turathQuery, 4)
+        const plan = await deriveTurathSearchPlan(rawText, role)
+        if (plan?.query) {
+          turathSources = await searchTurathShamelaCorpus(plan.query, 4, {
+            bookIds: plan.bookIds,
+            catId: plan.catId,
+          })
           if (turathSources.length > 0) {
-            turathContextBlock = formatTurathSourcesForSystemPrompt(turathQuery, turathSources)
+            turathContextBlock = formatTurathSourcesForSystemPrompt(plan.query, turathSources)
+          } else {
+            turathContextBlock =
+              "\n\n[TURATH/SHAMELA NOTE: Live Turath/Shamela lookup returned no exact verbatim passage for this query. Answer accurately from authentic classical Sunni Shafi'i scholarship, and DO NOT invent or guess fake Turath/Shamela volume numbers, page numbers, or book URLs.]"
           }
         }
       } catch {

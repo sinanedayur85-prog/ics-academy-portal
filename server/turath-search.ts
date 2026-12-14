@@ -1,13 +1,23 @@
 import type { Express } from 'express'
 import {
   deriveTurathArabicQuery as deriveTurathArabicQueryShared,
+  deriveTurathSearchPlan as deriveTurathSearchPlanShared,
   formatTurathSourcesForSystemPrompt as formatTurathSourcesForSystemPromptShared,
   searchTurathShamelaCorpus as searchTurathShamelaCorpusShared,
+  type TurathSearchOptions,
+  type TurathSearchPlan,
   type TurathSourceReference,
 } from '../api/_turath-client.js'
 import type { ChatRole } from './types'
 
-export type { TurathSourceReference }
+export type { TurathSearchOptions, TurathSearchPlan, TurathSourceReference }
+
+export async function deriveTurathSearchPlan(
+  userMessage: string,
+  role: ChatRole,
+): Promise<TurathSearchPlan | null> {
+  return deriveTurathSearchPlanShared(userMessage, role)
+}
 
 export async function deriveTurathArabicQuery(
   userMessage: string,
@@ -19,8 +29,9 @@ export async function deriveTurathArabicQuery(
 export async function searchTurathShamelaCorpus(
   arabicQuery: string,
   maxResults = 4,
+  options?: TurathSearchOptions,
 ): Promise<TurathSourceReference[]> {
-  return searchTurathShamelaCorpusShared(arabicQuery, maxResults)
+  return searchTurathShamelaCorpusShared(arabicQuery, maxResults, options)
 }
 
 export function formatTurathSourcesForSystemPrompt(
@@ -40,8 +51,12 @@ export function registerTurathRoutes(app: Express) {
         res.status(400).json({ error: 'Query parameter q is required.' })
         return
       }
-      const arabicQuery = (await deriveTurathArabicQuery(q, 'usthad')) || q
-      const sources = await searchTurathShamelaCorpus(arabicQuery, limit)
+      const plan = await deriveTurathSearchPlan(q, 'usthad')
+      const arabicQuery = plan?.query || q
+      const sources = await searchTurathShamelaCorpus(arabicQuery, limit, {
+        bookIds: plan?.bookIds,
+        catId: plan?.catId,
+      })
       res.json({ query: arabicQuery, count: sources.length, sources })
     } catch (error) {
       res.status(500).json({
