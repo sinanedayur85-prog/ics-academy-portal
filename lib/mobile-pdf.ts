@@ -32,6 +32,8 @@ export interface ICSNativeBridgeInterface {
   ) => void;
   canUseFullScreenIntent?: () => boolean;
   openFullScreenIntentSettings?: () => void;
+  canDrawOverlays?: () => boolean;
+  openOverlayPermissionSettings?: () => void;
   getAlarmPermissionStatus?: () => string;
   openExactAlarmSettings?: () => void;
   requestIgnoreBatteryOptimizations?: () => void;
@@ -42,6 +44,13 @@ export interface ICSNativeBridgeInterface {
     ringtone: string,
     soundEnabled: boolean,
     vibrationEnabled: boolean
+  ) => boolean;
+  scheduleClosedAppTestAlarmWithKind?: (
+    delaySeconds: number,
+    ringtone: string,
+    soundEnabled: boolean,
+    vibrationEnabled: boolean,
+    alarmKind: string
   ) => boolean;
   scheduleUsthadAlarms?: (scheduleJson: string) => void;
   stopActiveAlarm?: () => void;
@@ -134,6 +143,7 @@ export function previewNativeAndroidAlarmPopup(payload: {
   alarmKind: 'class-start' | 'five-pm-arabic' | 'ten-min-reminder';
   title: string;
   body: string;
+  usthadName?: string;
   classLabel: string;
   periodLabel: string;
   subject: string;
@@ -160,6 +170,7 @@ export interface AndroidAlarmPermissionStatus {
   notificationsEnabled: boolean;
   exactAlarmAllowed: boolean;
   fullScreenIntentAllowed: boolean;
+  overlayAllowed: boolean;
   batteryOptimizationIgnored: boolean;
   androidSdk: number;
 }
@@ -170,6 +181,7 @@ export function getNativeAndroidAlarmPermissionStatus(): AndroidAlarmPermissionS
     notificationsEnabled: true,
     exactAlarmAllowed: true,
     fullScreenIntentAllowed: canAndroidUseFullScreenCalls(),
+    overlayAllowed: true,
     batteryOptimizationIgnored: true,
     androidSdk: 0,
   };
@@ -184,6 +196,7 @@ export function getNativeAndroidAlarmPermissionStatus(): AndroidAlarmPermissionS
           notificationsEnabled: parsed.notificationsEnabled !== false,
           exactAlarmAllowed: parsed.exactAlarmAllowed !== false,
           fullScreenIntentAllowed: parsed.fullScreenIntentAllowed !== false,
+          overlayAllowed: parsed.overlayAllowed !== false,
           batteryOptimizationIgnored: parsed.batteryOptimizationIgnored !== false,
           androidSdk: Number(parsed.androidSdk) || 0,
         };
@@ -193,6 +206,19 @@ export function getNativeAndroidAlarmPermissionStatus(): AndroidAlarmPermissionS
     // Older APK without getAlarmPermissionStatus
   }
   return fallback;
+}
+
+export function openNativeOverlayPermissionSettings(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (typeof window.ICSNativeBridge?.openOverlayPermissionSettings === 'function') {
+      window.ICSNativeBridge.openOverlayPermissionSettings();
+      return;
+    }
+    window.ICSNativeBridge?.openAppInfoSettings?.();
+  } catch {
+    // Ignore on older APKs
+  }
 }
 
 export function openNativeExactAlarmSettings(): void {
@@ -236,9 +262,21 @@ export function scheduleNativeClosedAppTestAlarm(
   ringtone: 'chime' | 'classic' | 'gentle',
   soundEnabled: boolean,
   vibrationEnabled: boolean,
+  alarmKind: 'class-start' | 'five-pm-arabic' | 'ten-min-reminder' = 'class-start',
 ): boolean {
   if (typeof window === 'undefined') return false;
   try {
+    if (typeof window.ICSNativeBridge?.scheduleClosedAppTestAlarmWithKind === 'function') {
+      return Boolean(
+        window.ICSNativeBridge.scheduleClosedAppTestAlarmWithKind(
+          delaySeconds,
+          ringtone,
+          soundEnabled,
+          vibrationEnabled,
+          alarmKind,
+        ),
+      );
+    }
     if (typeof window.ICSNativeBridge?.scheduleClosedAppTestAlarm === 'function') {
       return Boolean(
         window.ICSNativeBridge.scheduleClosedAppTestAlarm(
@@ -264,6 +302,8 @@ export interface ParsedNotificationTarget {
   targetClass?: string
   periodIndex?: number
   attendanceAction?: 'mark' | 'not_held'
+  alarmPopup?: boolean
+  alarmKind?: 'class-start' | 'ten-min-reminder' | 'five-pm-arabic'
 }
 
 export interface PendingClassAttendanceTarget {
@@ -385,6 +425,8 @@ export function parseNotificationHref(rawHref?: string | null): ParsedNotificati
   let targetClass: string | undefined
   let periodIndex: number | undefined
   let attendanceAction: 'mark' | 'not_held' | undefined
+  let alarmPopup: boolean | undefined
+  let alarmKind: 'class-start' | 'ten-min-reminder' | 'five-pm-arabic' | undefined
   if (qIdx >= 0) {
     try {
       const params = new URLSearchParams(withoutHash.slice(qIdx + 1))
@@ -415,6 +457,17 @@ export function parseNotificationHref(rawHref?: string | null): ParsedNotificati
       if (rawAction === 'mark' || rawAction === 'not_held') {
         attendanceAction = rawAction
       }
+      if (params.get('alarmPopup') === '1') {
+        alarmPopup = true
+      }
+      const rawAlarmKind = params.get('alarmKind')
+      if (
+        rawAlarmKind === 'class-start' ||
+        rawAlarmKind === 'ten-min-reminder' ||
+        rawAlarmKind === 'five-pm-arabic'
+      ) {
+        alarmKind = rawAlarmKind
+      }
     } catch {
       // Ignore malformed query string
     }
@@ -427,6 +480,8 @@ export function parseNotificationHref(rawHref?: string | null): ParsedNotificati
   if (targetClass) queryParts.push(`class=${encodeURIComponent(targetClass)}`)
   if (periodIndex) queryParts.push(`period=${encodeURIComponent(String(periodIndex))}`)
   if (attendanceAction) queryParts.push(`action=${encodeURIComponent(attendanceAction)}`)
+  if (alarmPopup) queryParts.push('alarmPopup=1')
+  if (alarmKind) queryParts.push(`alarmKind=${encodeURIComponent(alarmKind)}`)
   const normalizedHref = queryParts.length > 0 ? `#${baseHash}?${queryParts.join('&')}` : `#${baseHash}`
 
   return {
@@ -438,6 +493,8 @@ export function parseNotificationHref(rawHref?: string | null): ParsedNotificati
     targetClass,
     periodIndex,
     attendanceAction,
+    alarmPopup,
+    alarmKind,
   }
 }
 

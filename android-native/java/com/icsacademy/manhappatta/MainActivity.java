@@ -598,6 +598,7 @@ public class MainActivity extends BridgeActivity {
                     exactAlarmAllowed = am == null || am.canScheduleExactAlarms();
                 }
                 boolean fullScreenAllowed = canUseFullScreenIntent();
+                boolean overlayAllowed = canDrawOverlays();
                 boolean batteryIgnored = true;
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
@@ -606,11 +607,43 @@ public class MainActivity extends BridgeActivity {
                 obj.put("notificationsEnabled", notifEnabled);
                 obj.put("exactAlarmAllowed", exactAlarmAllowed);
                 obj.put("fullScreenIntentAllowed", fullScreenAllowed);
+                obj.put("overlayAllowed", overlayAllowed);
                 obj.put("batteryOptimizationIgnored", batteryIgnored);
                 obj.put("androidSdk", Build.VERSION.SDK_INT);
             } catch (Exception ignored) {
             }
             return obj.toString();
+        }
+
+        @JavascriptInterface
+        public boolean canDrawOverlays() {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                try {
+                    return Settings.canDrawOverlays(MainActivity.this);
+                } catch (Exception ignored) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        @JavascriptInterface
+        public void openOverlayPermissionSettings() {
+            runOnUiThread(() -> {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        Intent intent = new Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:" + getPackageName())
+                        );
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(intent);
+                        return;
+                    }
+                } catch (Exception ignored) {
+                }
+                openAppInfoSettings();
+            });
         }
 
         @JavascriptInterface
@@ -694,7 +727,24 @@ public class MainActivity extends BridgeActivity {
                     delaySeconds,
                     ringtone,
                     soundEnabled,
-                    vibrationEnabled
+                    vibrationEnabled,
+                    "class-start"
+                );
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean scheduleClosedAppTestAlarmWithKind(final int delaySeconds, final String ringtone, final boolean soundEnabled, final boolean vibrationEnabled, final String alarmKind) {
+            try {
+                return ClassAlarmScheduler.scheduleClosedAppTestAlarm(
+                    MainActivity.this,
+                    delaySeconds,
+                    ringtone,
+                    soundEnabled,
+                    vibrationEnabled,
+                    alarmKind
                 );
             } catch (Exception ignored) {
                 return false;
@@ -711,6 +761,7 @@ public class MainActivity extends BridgeActivity {
                     String kind = obj.optString("alarmKind", "class-start");
                     String title = obj.optString("title", "ICS Academy Class Alarm");
                     String body = obj.optString("body", "Time for class attendance");
+                    String usthadName = obj.optString("usthadName", ClassAlarmScheduler.getActorNameInPrefs(MainActivity.this));
                     String classLabel = obj.optString("classLabel", "BS 3");
                     String periodLabel = obj.optString("periodLabel", "Period 1");
                     String subject = obj.optString("subject", "Scheduled Class");
@@ -725,6 +776,7 @@ public class MainActivity extends BridgeActivity {
                     previewIntent.putExtra(ClassAlarmActivity.EXTRA_ALARM_KIND, kind);
                     previewIntent.putExtra(ClassAlarmActivity.EXTRA_TITLE, title);
                     previewIntent.putExtra(ClassAlarmActivity.EXTRA_BODY, body);
+                    previewIntent.putExtra(ClassAlarmActivity.EXTRA_USTHAD_NAME, usthadName);
                     previewIntent.putExtra(ClassAlarmActivity.EXTRA_CLASS_LABEL, classLabel);
                     previewIntent.putExtra(ClassAlarmActivity.EXTRA_PERIOD_LABEL, periodLabel);
                     previewIntent.putExtra(ClassAlarmActivity.EXTRA_SUBJECT, subject);

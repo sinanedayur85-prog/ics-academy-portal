@@ -1,5 +1,6 @@
 package com.icsacademy.manhappatta;
 
+import android.app.ActivityOptions;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -20,9 +21,11 @@ import android.media.AudioAttributes;
 import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.provider.Settings;
 import android.util.Base64;
 
 import androidx.annotation.NonNull;
@@ -1148,10 +1151,17 @@ public class CampusFirebaseMessagingService extends FirebaseMessagingService {
         boolean isTestMode
     ) {
         Intent fullScreenIntent = new Intent(ctx, ClassAlarmActivity.class);
-        fullScreenIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        fullScreenIntent.setFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                | Intent.FLAG_ACTIVITY_NO_USER_ACTION
+                | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+        );
         fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_ALARM_KIND, alarmKind != null ? alarmKind : "class-start");
         fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_TITLE, displayTitle != null ? displayTitle : "ICS Academy Class Alarm");
         fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_BODY, displayBody != null ? displayBody : "Time for class attendance");
+        fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_USTHAD_NAME, ClassAlarmScheduler.getActorNameInPrefs(ctx));
         fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_CLASS_LABEL, classLabel != null ? classLabel : "");
         fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_PERIOD_LABEL, periodLabel != null ? periodLabel : "");
         fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_SUBJECT, subject != null ? subject : "");
@@ -1165,6 +1175,32 @@ public class CampusFirebaseMessagingService extends FirebaseMessagingService {
         fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_RINGTONE, ringtone != null ? ringtone : "chime");
         fullScreenIntent.putExtra(ClassAlarmActivity.EXTRA_IS_TEST, isTestMode);
         return fullScreenIntent;
+    }
+
+    public static void launchFullScreenAlarmPopupWithFallback(Context ctx, Intent fullScreenIntent, int alarmNotifyId) {
+        if (ctx == null || fullScreenIntent == null) return;
+        try {
+            ctx.startActivity(fullScreenIntent);
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(ctx)) {
+                return;
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            int pendingFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                ? (PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)
+                : PendingIntent.FLAG_UPDATE_CURRENT;
+            PendingIntent pi = PendingIntent.getActivity(ctx, alarmNotifyId + 17, fullScreenIntent, pendingFlags);
+            if (Build.VERSION.SDK_INT >= 34) {
+                ActivityOptions opts = ActivityOptions.makeBasic();
+                opts.setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
+                Bundle bundle = opts.toBundle();
+                pi.send(ctx, 0, null, null, null, null, bundle);
+            } else {
+                pi.send();
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     public static Notification buildAlarmNotificationForContext(
@@ -1360,10 +1396,7 @@ public class CampusFirebaseMessagingService extends FirebaseMessagingService {
         );
         manager.notify(alarmNotifyId, built);
 
-        try {
-            ctx.startActivity(fullScreenIntent);
-        } catch (Exception ignored) {
-        }
+        launchFullScreenAlarmPopupWithFallback(ctx, fullScreenIntent, alarmNotifyId);
     }
 
     @Override

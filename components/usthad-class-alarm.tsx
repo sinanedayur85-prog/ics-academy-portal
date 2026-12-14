@@ -46,6 +46,7 @@ import {
   openNativeAppInfoSettings,
   openNativeExactAlarmSettings,
   openNativeNotificationSettings,
+  openNativeOverlayPermissionSettings,
   previewNativeAndroidAlarmPopup,
   requestNativeBatteryOptimizationBypass,
   scheduleNativeClosedAppTestAlarm,
@@ -54,6 +55,7 @@ import {
   syncNativeAndroidUsthadAlarms,
   triggerSystemNotification,
   type AndroidAlarmPermissionStatus,
+  type ParsedNotificationTarget,
 } from '@/lib/mobile-pdf'
 import {
   syncUsthadAlarmScheduleToServer,
@@ -728,25 +730,36 @@ export function UsthadAlarmSettingsButton({
     )
   }
 
-  const handleScheduleClosedAppTest = () => {
+  const handleScheduleClosedAppTest = (kind: 'class-start' | 'five-pm-arabic' = 'class-start') => {
     const ok = scheduleNativeClosedAppTestAlarm(
       10,
       settings.ringtone,
       settings.soundEnabled,
       settings.vibrationEnabled,
+      kind,
     )
     if (ok) {
-      showFeedback('Scheduled! Close the app now — alarm rings in 10s')
+      showFeedback(
+        kind === 'five-pm-arabic'
+          ? '5:00 PM test scheduled! Close the app now — popup appears in 10s'
+          : 'Class alarm test scheduled! Close the app now — popup appears in 10s',
+      )
     } else {
       showFeedback('Install the latest APK to use 10s closed-app alarm test')
     }
   }
+
+  const isIosDevice =
+    typeof navigator !== 'undefined' &&
+    (/iPhone|iPad|iPod/i.test(navigator.userAgent || '') ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
 
   const allAndroidPermsGranted = Boolean(
     permStatus &&
       permStatus.notificationsEnabled &&
       permStatus.exactAlarmAllowed &&
       permStatus.fullScreenIntentAllowed &&
+      permStatus.overlayAllowed &&
       permStatus.batteryOptimizationIgnored,
   )
 
@@ -893,6 +906,12 @@ export function UsthadAlarmSettingsButton({
                           onFix: openAndroidFullScreenCallSettings,
                         },
                         {
+                          id: 'overlay',
+                          label: 'Pop-up Over Other Apps (Unlocked Screen)',
+                          ok: permStatus ? permStatus.overlayAllowed : true,
+                          onFix: openNativeOverlayPermissionSettings,
+                        },
+                        {
                           id: 'battery',
                           label: 'Unrestricted Battery (Background)',
                           ok: permStatus ? permStatus.batteryOptimizationIgnored : true,
@@ -922,6 +941,25 @@ export function UsthadAlarmSettingsButton({
                           )}
                         </div>
                       ))}
+                    </div>
+                  </div>
+                )}
+
+                {!onAndroidApk && isIosDevice && (
+                  <div className="rounded-2xl border border-[#0095F6]/30 bg-[#0095F6]/8 p-3.5">
+                    <div className="flex items-start gap-2.5">
+                      <ShieldCheck
+                        className="mt-0.5 size-4 shrink-0 text-[#0077CC] dark:text-[#38B6FF]"
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-foreground">
+                          iPhone (iOS) Alarm Delivery
+                        </p>
+                        <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+                          Add ICS Academy to your Home Screen and allow Notifications. When closed, Apple iOS delivers Class Start, +10m, and 5:00 PM alarms as push alerts with sound — tapping the alert opens the full-screen popup immediately. When the app is open, full-screen popups ring automatically.
+                        </p>
+                      </div>
                     </div>
                   </div>
                 )}
@@ -1141,14 +1179,24 @@ export function UsthadAlarmSettingsButton({
                     </button>
                   </div>
                   {onAndroidApk && (
-                    <button
-                      type="button"
-                      onClick={handleScheduleClosedAppTest}
-                      className="flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl bg-[#0095F6] px-3 text-xs font-bold text-white shadow-sm hover:bg-[#0082D6] active:scale-[0.98]"
-                    >
-                      <AlarmClock className="size-3.5 shrink-0" aria-hidden="true" />
-                      Test Closed-App Alarm (Rings in 10s)
-                    </button>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleScheduleClosedAppTest('class-start')}
+                        className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[#0095F6] px-2.5 text-[11px] font-bold text-white shadow-sm hover:bg-[#0082D6] active:scale-[0.98]"
+                      >
+                        <AlarmClock className="size-3.5 shrink-0" aria-hidden="true" />
+                        Test Class (10s)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleScheduleClosedAppTest('five-pm-arabic')}
+                        className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-2.5 text-[11px] font-bold text-white shadow-sm hover:bg-emerald-500 active:scale-[0.98]"
+                      >
+                        <AlarmClock className="size-3.5 shrink-0" aria-hidden="true" />
+                        Test 5 PM (10s)
+                      </button>
+                    </div>
                   )}
                 </div>
               </div>
@@ -1477,6 +1525,7 @@ export function UsthadClassAlarmManager() {
         title: `Class Time • ${sampleSlot.className} (${sampleSlot.periodLabel})`,
         body: `${sampleSlot.subject} • ${sampleSlot.time}`,
         classLabel: sampleSlot.className,
+        usthadName: targetUsthad.name,
         periodLabel: sampleSlot.periodLabel,
         subject: sampleSlot.subject,
         timeRange: sampleSlot.time,
@@ -1549,6 +1598,7 @@ export function UsthadClassAlarmManager() {
         alarmKind: 'five-pm-arabic',
         title: 'هل قمت بتدريس الحصة اليوم؟',
         body: `${primary.className} · ${primary.subject}`,
+        usthadName: targetUsthad.name,
         classLabel: primary.className,
         periodLabel: primary.periodLabel,
         subject: primary.subject,
@@ -2060,6 +2110,15 @@ export function UsthadClassAlarmManager() {
       }
     }
 
+    const onNotificationNavigate = (ev: Event) => {
+      const detail = (ev as CustomEvent<ParsedNotificationTarget>).detail
+      if (!detail || !detail.alarmPopup) return
+      triggerPushAlarmPopup({
+        alarmKind: detail.alarmKind || 'class-start',
+        href: detail.href,
+      })
+    }
+
     evaluateNow()
     inspectHashForAlarmPopup()
     const intervalId = window.setInterval(evaluateNow, 1000)
@@ -2073,6 +2132,7 @@ export function UsthadClassAlarmManager() {
     window.addEventListener('hashchange', inspectHashForAlarmPopup)
     document.addEventListener('visibilitychange', onWake)
     window.addEventListener('ics-class-alarm-push', onClassAlarmPush)
+    window.addEventListener('ics-notification-navigate', onNotificationNavigate)
 
     return () => {
       window.clearInterval(intervalId)
@@ -2080,6 +2140,7 @@ export function UsthadClassAlarmManager() {
       window.removeEventListener('hashchange', inspectHashForAlarmPopup)
       document.removeEventListener('visibilitychange', onWake)
       window.removeEventListener('ics-class-alarm-push', onClassAlarmPush)
+      window.removeEventListener('ics-notification-navigate', onNotificationNavigate)
     }
   }, [scheduleVersion, startRingingAlarm, triggerTenMinOrbitReminder])
 

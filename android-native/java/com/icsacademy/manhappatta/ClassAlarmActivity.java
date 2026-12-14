@@ -56,11 +56,19 @@ public class ClassAlarmActivity extends AppCompatActivity {
     public static final String EXTRA_RINGTONE = "ics_alarm_ringtone";
     public static final String EXTRA_IS_PREVIEW = "ics_alarm_is_preview";
     public static final String EXTRA_IS_TEST = "ics_alarm_is_test";
+    public static final String EXTRA_USTHAD_NAME = "ics_alarm_usthad_name";
     public static final String ACTION_ALARM_DISMISSED = "com.icsacademy.manhappatta.ACTION_ALARM_DISMISSED";
+
+    private static volatile boolean currentlyVisible = false;
+
+    public static boolean isCurrentlyVisible() {
+        return currentlyVisible;
+    }
 
     private String alarmKind = "class-start";
     private String alarmTitle = "ICS Academy Class Alarm";
     private String alarmBody = "Time for class attendance";
+    private String usthadName = "";
     private String classLabel = "";
     private String periodLabel = "";
     private String subject = "";
@@ -235,6 +243,7 @@ public class ClassAlarmActivity extends AppCompatActivity {
         String hy = intent.getStringExtra(EXTRA_HREF_YES);
         String hn = intent.getStringExtra(EXTRA_HREF_NO);
         String tone = intent.getStringExtra(EXTRA_RINGTONE);
+        String uName = intent.getStringExtra(EXTRA_USTHAD_NAME);
         int dur = intent.getIntExtra(EXTRA_DURATION_SECONDS, 30);
         int nid = intent.getIntExtra(EXTRA_NOTIFY_ID, 65001);
 
@@ -243,6 +252,10 @@ public class ClassAlarmActivity extends AppCompatActivity {
         alarmKind = (kind != null && !kind.trim().isEmpty()) ? kind.trim() : "class-start";
         alarmTitle = (title != null && !title.trim().isEmpty()) ? title.trim() : "ICS Academy Class Alarm";
         alarmBody = (body != null && !body.trim().isEmpty()) ? body.trim() : "Time for class attendance";
+        String resolvedUsthad = (uName != null && !uName.trim().isEmpty())
+            ? uName.trim()
+            : ClassAlarmScheduler.getActorNameInPrefs(this);
+        usthadName = !resolvedUsthad.isEmpty() ? resolvedUsthad : "ICS Academy Manhappatta";
         classLabel = cls != null ? cls.trim() : "";
         periodLabel = per != null ? per.trim() : "";
         subject = sub != null ? sub.trim() : "";
@@ -396,10 +409,10 @@ public class ClassAlarmActivity extends AppCompatActivity {
         headerTextCol.addView(alarmTypeLabel);
 
         TextView academySub = new TextView(this);
-        academySub.setText("ICS Academy Manhappatta");
-        academySub.setTextColor(Color.parseColor("#94A3B8"));
+        academySub.setText(usthadName);
+        academySub.setTextColor(Color.parseColor("#CBD5E1"));
         academySub.setTypeface(fontPoppinsRegular);
-        academySub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        academySub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         academySub.setMaxLines(1);
         academySub.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams academySubLp = new LinearLayout.LayoutParams(
@@ -517,19 +530,17 @@ public class ClassAlarmActivity extends AppCompatActivity {
                 bodyWrap.addView(infoBox, infoBoxLp);
             }
         } else {
-            // Class Start OR +10 Min Reminder
-            String metaInfo = buildMetaLine();
+            // Class Start OR +10 Min Reminder — matches the exact clean in-app popup card
+            String metaInfo = buildMetaLineWithTime();
             if (!metaInfo.isEmpty()) {
-                TextView metaChip = new TextView(this);
-                metaChip.setText(metaInfo);
-                metaChip.setTextColor(accentColor);
-                metaChip.setTypeface(fontSoraSemiBold);
-                metaChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-                metaChip.setGravity(Gravity.CENTER);
-                metaChip.setBackground(makeRoundedRect(accentTintBg, 14, 1, accentBorder));
-                metaChip.setPadding(dp(14), dp(7), dp(14), dp(7));
-                bodyWrap.addView(metaChip, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                TextView metaLine = new TextView(this);
+                metaLine.setText("\u23F0  " + metaInfo);
+                metaLine.setTextColor(accentColor);
+                metaLine.setTypeface(fontSoraSemiBold);
+                metaLine.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+                metaLine.setGravity(Gravity.CENTER);
+                bodyWrap.addView(metaLine, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ));
             }
@@ -540,30 +551,16 @@ public class ClassAlarmActivity extends AppCompatActivity {
             headingView.setText(primaryHeading);
             headingView.setTextColor(Color.WHITE);
             headingView.setTypeface(headingArabic ? fontArabicBold : fontSoraBold);
-            headingView.setTextSize(TypedValue.COMPLEX_UNIT_SP, headingArabic ? 28f : 23f);
-            headingView.setLineSpacing(dp(3), 1.18f);
+            headingView.setTextSize(TypedValue.COMPLEX_UNIT_SP, headingArabic ? 30f : 24f);
+            headingView.setLineSpacing(dp(4), 1.18f);
             headingView.setGravity(Gravity.CENTER);
             LinearLayout.LayoutParams headingLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             );
-            headingLp.topMargin = dp(16);
+            headingLp.topMargin = dp(18);
+            headingLp.bottomMargin = dp(4);
             bodyWrap.addView(headingView, headingLp);
-
-            if (!timeRange.isEmpty()) {
-                TextView timeView = new TextView(this);
-                timeView.setText(timeRange);
-                timeView.setTextColor(Color.parseColor("#94A3B8"));
-                timeView.setTypeface(fontSoraSemiBold);
-                timeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-                timeView.setGravity(Gravity.CENTER);
-                LinearLayout.LayoutParams timeLp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                );
-                timeLp.topMargin = dp(8);
-                bodyWrap.addView(timeView, timeLp);
-            }
 
             if (isTenMin && !alarmBody.isEmpty()) {
                 boolean bodyArabic = containsArabic(alarmBody);
@@ -723,6 +720,17 @@ public class ClassAlarmActivity extends AppCompatActivity {
         return sb.toString();
     }
 
+    private String buildMetaLineWithTime() {
+        String base = buildMetaLine();
+        if (!timeRange.isEmpty()) {
+            if (!base.isEmpty()) {
+                return base + " \u00b7 " + timeRange;
+            }
+            return timeRange;
+        }
+        return base;
+    }
+
     private LinearLayout buildActionButton(
         String labelText,
         int bgColor,
@@ -737,8 +745,8 @@ public class ClassAlarmActivity extends AppCompatActivity {
         btn.setOrientation(LinearLayout.HORIZONTAL);
         btn.setGravity(Gravity.CENTER);
         btn.setMinimumHeight(dp(minHeightDp));
-        btn.setPadding(dp(18), dp(12), dp(18), dp(12));
-        btn.setBackground(makeRoundedRect(bgColor, 16, borderColor != 0 ? 1 : 0, borderColor));
+        btn.setPadding(dp(20), dp(13), dp(20), dp(13));
+        btn.setBackground(makeRoundedRect(bgColor, 26, borderColor != 0 ? 1 : 0, borderColor));
         btn.setClickable(true);
         btn.setFocusable(true);
         btn.setOnClickListener(listener);
@@ -951,7 +959,26 @@ public class ClassAlarmActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        currentlyVisible = true;
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        currentlyVisible = true;
+    }
+
+    @Override
+    protected void onStop() {
+        currentlyVisible = false;
+        super.onStop();
+    }
+
+    @Override
     protected void onDestroy() {
+        currentlyVisible = false;
         handler.removeCallbacks(countdownTickRunnable);
         stopRingAndVibrate();
         if (receiverRegistered) {

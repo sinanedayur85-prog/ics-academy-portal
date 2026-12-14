@@ -1,5 +1,5 @@
 // ICS Academy Service Worker for Instant Black Launch, Offline Support & Real-Time Web Push (Android + iOS Home Screen PWA)
-const CACHE_NAME = 'ics-academy-pwa-v40';
+const CACHE_NAME = 'ics-academy-pwa-v41';
 const RTDB_BASE_URL = 'https://ics-academy-push-default-rtdb.asia-southeast1.firebasedatabase.app';
 const PRECACHE_URLS = [
   '/',
@@ -353,9 +353,9 @@ self.addEventListener('push', (event) => {
         isApplePushEndpoint = false;
       }
 
-      // Notify open tabs immediately so in-app green unread badges update in real time
+      // Notify open tabs immediately with structured payload so in-app green unread badges update in real time
       try {
-        for (const client of openClients) {
+        for (const client of windowClients) {
           if (client && typeof client.postMessage === 'function') {
             client.postMessage({
               type: 'ICS_PUSH_RECEIVED',

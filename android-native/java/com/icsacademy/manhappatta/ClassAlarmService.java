@@ -158,12 +158,20 @@ public class ClassAlarmService extends Service {
         acquireWakeLocks(durationSec);
         startBackgroundAudioAndVibrate(alarmKind, ringtone, soundEnabled, vibrationEnabled);
 
-        // Launch full-screen popup Activity too (if Android permits); even if blocked on unlocked screen,
-        // the foreground service continues playing our ICS Academy chime + vibration + heads-up controls!
-        try {
-            startActivity(fullScreenIntent);
-        } catch (Exception ignored) {
-        }
+        // Launch full-screen popup Activity reliably on Android 10-15 (works over lock screen AND over other apps
+        // when SYSTEM_ALERT_WINDOW / Display Over Other Apps or AlarmClock BAL exemption is granted).
+        CampusFirebaseMessagingService.launchFullScreenAlarmPopupWithFallback(this, fullScreenIntent, notifyId);
+        final Intent retryIntent = fullScreenIntent;
+        final int retryNotifyId = notifyId;
+        handler.postDelayed(() -> {
+            if (servicePlaying && !ClassAlarmActivity.isCurrentlyVisible()) {
+                CampusFirebaseMessagingService.launchFullScreenAlarmPopupWithFallback(
+                    ClassAlarmService.this,
+                    retryIntent,
+                    retryNotifyId
+                );
+            }
+        }, 320L);
 
         handler.removeCallbacks(autoStopRunnable);
         handler.postDelayed(autoStopRunnable, durationSec * 1000L);

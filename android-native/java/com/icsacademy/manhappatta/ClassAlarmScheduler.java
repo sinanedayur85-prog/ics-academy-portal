@@ -142,6 +142,25 @@ public class ClassAlarmScheduler {
         }
     }
 
+    public static String getActorNameInPrefs(Context context) {
+        if (context == null) return "";
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            String saved = prefs.getString(KEY_SCHEDULE_JSON, "");
+            if (saved != null && !saved.trim().isEmpty()) {
+                JSONObject root = new JSONObject(saved.trim());
+                String fromSchedule = root.optString("actorName", "").trim();
+                if (!fromSchedule.isEmpty()) return fromSchedule;
+            }
+            String fromIdentity = prefs.getString("actorName", "");
+            if (fromIdentity != null && !fromIdentity.trim().isEmpty()) {
+                return fromIdentity.trim();
+            }
+        } catch (Exception ignored) {
+        }
+        return "";
+    }
+
     public static void saveAndSchedule(Context context, String scheduleJson) {
         if (context == null) return;
         try {
@@ -188,27 +207,46 @@ public class ClassAlarmScheduler {
         boolean soundEnabled,
         boolean vibrationEnabled
     ) {
+        return scheduleClosedAppTestAlarm(context, delaySeconds, ringtone, soundEnabled, vibrationEnabled, "class-start");
+    }
+
+    public static boolean scheduleClosedAppTestAlarm(
+        Context context,
+        int delaySeconds,
+        String ringtone,
+        boolean soundEnabled,
+        boolean vibrationEnabled,
+        String alarmKind
+    ) {
         if (context == null) return false;
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return false;
         try {
             int safeDelay = Math.max(5, Math.min(30, delaySeconds));
             long triggerAtMs = System.currentTimeMillis() + (safeDelay * 1000L);
-            int reqCode = 71999;
+            String resolvedKind = "five-pm-arabic".equals(alarmKind)
+                ? "five-pm-arabic"
+                : ("ten-min-reminder".equals(alarmKind) ? "ten-min-reminder" : "class-start");
+            boolean isFivePm = "five-pm-arabic".equals(resolvedKind);
+            int reqCode = isFivePm ? 71998 : 71999;
 
             Intent intent = new Intent(context, ClassAlarmReceiver.class);
-            intent.setAction("com.icsacademy.manhappatta.ACTION_LOCAL_CLASS_ALARM_TEST");
-            intent.putExtra("notificationId", "closed_app_test_" + triggerAtMs);
-            intent.putExtra("alarmKind", "class-start");
-            intent.putExtra("title", "Class Time Test \u2022 ICS Academy");
-            intent.putExtra("body", "Closed-app alarm test succeeded!");
+            intent.setAction("com.icsacademy.manhappatta.ACTION_LOCAL_CLASS_ALARM_TEST_" + reqCode);
+            intent.putExtra("notificationId", "closed_app_test_" + resolvedKind + "_" + triggerAtMs);
+            intent.putExtra("alarmKind", resolvedKind);
+            intent.putExtra("title", isFivePm
+                ? "\u0647\u0644 \u0623\u062e\u0630\u062a \u0627\u0644\u062f\u0631\u0633 \u0627\u0644\u064a\u0648\u0645\u061f"
+                : "Class Time Test \u2022 ICS Academy");
+            intent.putExtra("body", isFivePm
+                ? "BS 3 \u2014 \u0641\u062a\u062d \u0627\u0644\u0645\u0639\u064a\u0646"
+                : "Closed-app alarm test succeeded!");
             intent.putExtra("classLabel", "BS 3");
-            intent.putExtra("periodLabel", "Period 1 (Test)");
-            intent.putExtra("subject", "Closed-App Alarm Check");
-            intent.putExtra("timeRange", "Hardware Exact Alarm");
+            intent.putExtra("periodLabel", isFivePm ? "Period 9 (5:00 PM Test)" : "Period 9 (Test)");
+            intent.putExtra("subject", "\u0641\u062a\u062d \u0627\u0644\u0645\u0639\u064a\u0646");
+            intent.putExtra("timeRange", isFivePm ? "5:00 PM Daily Check" : "2:30 pm \u2013 3:15 pm");
             intent.putExtra("hrefYes", "#usthad-attendance");
             intent.putExtra("hrefNo", "#usthad-attendance");
-            intent.putExtra("durationSeconds", 15);
+            intent.putExtra("durationSeconds", isFivePm ? 30 : 20);
             intent.putExtra("isTestAlarm", true);
             intent.putExtra("ringtone", ringtone != null ? ringtone : "chime");
             intent.putExtra("soundEnabled", soundEnabled);
@@ -221,7 +259,7 @@ public class ClassAlarmScheduler {
 
             Intent showIntent = new Intent(context, MainActivity.class);
             showIntent.putExtra(MainActivity.EXTRA_TARGET_HREF, "#usthad-attendance");
-            PendingIntent showPi = PendingIntent.getActivity(context, reqCode + 1, showIntent, pendingFlags);
+            PendingIntent showPi = PendingIntent.getActivity(context, reqCode + 10, showIntent, pendingFlags);
 
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
