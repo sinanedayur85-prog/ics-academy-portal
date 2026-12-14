@@ -85,6 +85,7 @@ import {
 } from '@/components/campus-notifications'
 import { UsthadAlarmSettingsButton } from '@/components/usthad-class-alarm'
 import { ClassLeaderAttendanceCard } from '@/components/dashboard/class-leader-attendance-card'
+import { UsthadMyPeriodsAttendancePanel } from '@/components/dashboard/usthad-my-periods-attendance-panel'
 import {
   exportPrincipalDailyAttendanceVectorPdf,
   exportPrincipalMonthlyAttendanceVectorPdf,
@@ -727,6 +728,7 @@ export function PrincipalDashboard() {
   const [monitorView, setMonitorView] = useState<'classes' | 'attendance' | 'unheld'>('classes')
   const [showPeriodOverrideForm, setShowPeriodOverrideForm] = useState(false)
   const [expandedUsthadId, setExpandedUsthadId] = useState<string | null>(null)
+  const [openPeriodsUsthadId, setOpenPeriodsUsthadId] = useState<string | null>(null)
   const [usthadToolPanel, setUsthadToolPanel] = useState<null | 'assign' | 'edit'>(null)
   const [showLeaderEditor, setShowLeaderEditor] = useState(false)
   const [studentToolPanel, setStudentToolPanel] = useState<null | 'add' | 'monthly' | 'leave'>(null)
@@ -3937,6 +3939,7 @@ export function PrincipalDashboard() {
                         classMatrixRows.find((r) => r.className === primaryClass) ??
                         classMatrixRows[0]
                       const isExpanded = expandedUsthadId === u.id
+                      const isPeriodsOpen = isExpanded && openPeriodsUsthadId === u.id
                       const usthadActiveLeave = activeOnLeaveUsthads[getCanonicalUsthadId(u.id)]
                       const timeStats = computeUsthadTimeStats(u.id)
 
@@ -3945,6 +3948,7 @@ export function PrincipalDashboard() {
                           key={u.id}
                           className={cn(
                             'flex w-full min-w-0 flex-col overflow-hidden rounded-2xl transition-colors',
+                            isPeriodsOpen && 'md:col-span-2',
                             isExpanded
                               ? 'bg-[#0095F6]/[0.08] ring-1 ring-[#0095F6]/30'
                               : u.isPrincipalRole
@@ -3955,9 +3959,15 @@ export function PrincipalDashboard() {
                           <button
                             type="button"
                             aria-expanded={isExpanded}
-                            onClick={() =>
-                              setExpandedUsthadId((prev) => (prev === u.id ? null : u.id))
-                            }
+                            onClick={() => {
+                              setExpandedUsthadId((prev) => {
+                                const next = prev === u.id ? null : u.id
+                                if (next !== openPeriodsUsthadId) {
+                                  setOpenPeriodsUsthadId(null)
+                                }
+                                return next
+                              })
+                            }}
                             className="flex w-full min-w-0 items-center justify-between gap-2.5 px-3 py-2.5 text-left active:scale-[0.99]"
                           >
                             <div className="flex min-w-0 flex-1 items-center gap-2.5">
@@ -4052,22 +4062,33 @@ export function PrincipalDashboard() {
                               <div className="grid grid-cols-3 gap-1.5">
                                 <button
                                   type="button"
+                                  aria-expanded={isPeriodsOpen}
                                   onClick={() => {
-                                    setSelectedClassName(primaryClass)
-                                    setMonitorView('attendance')
-                                    setActiveTab('monitor')
-                                    setExpandedUsthadId(null)
+                                    setOpenPeriodsUsthadId((prev) => (prev === u.id ? null : u.id))
                                   }}
-                                  className="flex items-center justify-center gap-1 rounded-xl bg-[#0095F6] px-2 py-2 text-[11px] font-semibold text-white active:scale-[0.97]"
+                                  className={cn(
+                                    'flex items-center justify-center gap-1 rounded-xl px-2 py-2 text-[11px] font-semibold active:scale-[0.97]',
+                                    isPeriodsOpen
+                                      ? 'bg-[#0077CC] text-white ring-2 ring-[#0095F6]/40'
+                                      : 'bg-[#0095F6] text-white',
+                                  )}
                                 >
                                   <ClipboardCheck className="size-3.5 shrink-0" aria-hidden="true" />
                                   Periods
+                                  <ChevronDown
+                                    className={cn(
+                                      'size-3 shrink-0 transition-transform duration-150',
+                                      isPeriodsOpen && 'rotate-180',
+                                    )}
+                                    aria-hidden="true"
+                                  />
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => {
                                     setDirectoryClassFilter(primaryClass)
                                     setPeopleSubTab('students')
+                                    setOpenPeriodsUsthadId(null)
                                     setExpandedUsthadId(null)
                                   }}
                                   className="flex items-center justify-center gap-1 rounded-xl bg-card px-2 py-2 text-[11px] font-semibold text-foreground active:scale-[0.97]"
@@ -4080,6 +4101,7 @@ export function PrincipalDashboard() {
                                   onClick={() => {
                                     setEditingUsthadId(u.id)
                                     setUsthadToolPanel('edit')
+                                    setOpenPeriodsUsthadId(null)
                                     setExpandedUsthadId(null)
                                   }}
                                   className="flex items-center justify-center gap-1 rounded-xl bg-card px-2 py-2 text-[11px] font-semibold text-foreground active:scale-[0.97]"
@@ -4088,6 +4110,22 @@ export function PrincipalDashboard() {
                                   Edit
                                 </button>
                               </div>
+
+                              {isPeriodsOpen && (
+                                <UsthadMyPeriodsAttendancePanel
+                                  usthad={u}
+                                  initialDateIso={selectedDate}
+                                  actorStaffId={principal.staffId}
+                                  actorName={principal.name}
+                                  actorShortName={principal.shortName}
+                                  actorRoleLabel="Principal"
+                                  periodSubmissionsMap={periodSubmissions}
+                                  customNotices={customNotices}
+                                  configVersion={configVersion}
+                                  onSubmissionsUpdated={(nextMap) => setPeriodSubmissions(nextMap)}
+                                  onClose={() => setOpenPeriodsUsthadId(null)}
+                                />
+                              )}
 
                               {u.isPrincipalRole && (
                                 <button
