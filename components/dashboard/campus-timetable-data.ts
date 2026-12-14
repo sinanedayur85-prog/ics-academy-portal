@@ -76,7 +76,6 @@ export function formatTargetClassesBadge(targetClasses?: string[]): string {
 export const ABSENT_REASONS: string[] = [
   'Sick / Rest in Hostel',
   'Uninformed Absence',
-  'Late to Class',
   'Special Duty / Office Call',
 ]
 

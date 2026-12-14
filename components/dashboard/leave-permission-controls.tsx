@@ -2,14 +2,11 @@
 
 import { useMemo, useState } from 'react'
 import {
-  Check,
-  Clock,
   Lock,
   RotateCcw,
   Search,
   ShieldCheck,
   Unlock,
-  X,
 } from 'lucide-react'
 import {
   compareAcademyClassOrder,
@@ -46,7 +43,7 @@ export function LeavePermissionControls({
   const permissionsMap = useAllLeavePermissions()
   const [search, setSearch] = useState('')
   const [selectedClass, setSelectedClass] = useState<string>('ALL')
-  const [statusFilter, setStatusFilter] = useState<'all' | 'requested' | 'allowed'>('all')
+  const [statusFilter, setStatusFilter] = useState<'all' | 'allowed'>('all')
   const [busyId, setBusyId] = useState<string | null>(null)
 
   const distinctClasses = useMemo(() => {
@@ -64,16 +61,6 @@ export function LeavePermissionControls({
     () => new Set(eligibleStudents.map((s) => s.id)),
     [eligibleStudents],
   )
-
-  const pendingRequests = useMemo(() => {
-    return eligibleStudents
-      .map((student) => ({
-        student,
-        permission: permissionsMap[student.id],
-      }))
-      .filter((item) => item.permission?.status === 'requested')
-      .sort((a, b) => (b.permission?.requestedAtMs ?? 0) - (a.permission?.requestedAtMs ?? 0))
-  }, [eligibleStudents, permissionsMap])
 
   const activeUnlockedCount = useMemo(() => {
     let count = 0
@@ -96,7 +83,6 @@ export function LeavePermissionControls({
           return false
         }
         const perm = permissionsMap[student.id]
-        if (statusFilter === 'requested' && perm?.status !== 'requested') return false
         if (
           statusFilter === 'allowed' &&
           !(perm?.status === 'allowed' && perm.allowedAction !== 'none')
@@ -157,72 +143,16 @@ export function LeavePermissionControls({
           <div>
             <h3 className="text-sm font-bold text-foreground">Student Leave Permission</h3>
             <p className="text-[11px] text-muted-foreground">
-              One-time unlock for student self-registration • Auto-locks after submit
+              Meet student in person, then unlock one-time registration • Auto-locks after submit
             </p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
-          {pendingRequests.length > 0 ? (
-            <span className="rounded-full bg-amber-500/15 px-2.5 py-1 text-amber-700 tabular-nums dark:text-amber-300">
-              {pendingRequests.length} Requested
-            </span>
-          ) : null}
           <span className="rounded-full bg-emerald-500/15 px-2.5 py-1 text-emerald-700 tabular-nums dark:text-emerald-400">
             {activeUnlockedCount} Allowed
           </span>
         </div>
       </div>
-
-      {/* Pending Requests Quick-Action Strip */}
-      {pendingRequests.length > 0 ? (
-        <div className="mb-3.5 space-y-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3">
-          <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
-            <Clock className="size-3.5" aria-hidden="true" />
-            Pending Requests ({pendingRequests.length})
-          </div>
-          <div className="flex flex-col gap-2">
-            {pendingRequests.map(({ student, permission }) => {
-              const reqType = permission?.requestedAction === 'return' ? 'return' : 'leave'
-              return (
-                <div
-                  key={student.id}
-                  className="flex flex-col justify-between gap-2 rounded-xl bg-background/90 px-3 py-2.5 sm:flex-row sm:items-center dark:bg-black/40"
-                >
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <StudentAvatar student={student} className="size-8 shrink-0" />
-                    <div className="min-w-0">
-                      <p className="truncate text-xs font-bold text-foreground">{student.name}</p>
-                      <p className="text-[11px] text-muted-foreground">
-                        {student.className} • {reqType === 'return' ? 'Return Request' : 'Leave Request'}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={busyId !== null}
-                      onClick={() => handleGrant(student, reqType)}
-                      className="inline-flex h-8 items-center gap-1 rounded-full bg-emerald-600 px-3 text-[11px] font-semibold text-white transition-all hover:bg-emerald-700 active:scale-95 disabled:opacity-50"
-                    >
-                      <Check className="size-3.5" aria-hidden="true" />
-                      {reqType === 'return' ? 'Allow Return' : 'Allow Leave'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyId !== null}
-                      onClick={() => handleLock(student)}
-                      className="inline-flex h-8 items-center gap-1 rounded-full bg-muted px-3 text-[11px] font-semibold text-muted-foreground transition-all hover:bg-destructive/15 hover:text-destructive active:scale-95 disabled:opacity-50"
-                    >
-                      <X className="size-3.5" aria-hidden="true" />
-                      Decline
-                    </button>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        </div>
-      ) : null}
 
       {/* Search + Class + Status Filter Bar */}
       <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -260,7 +190,6 @@ export function LeavePermissionControls({
           {(
             [
               { id: 'all', label: 'All' },
-              { id: 'requested', label: 'Requested' },
               { id: 'allowed', label: 'Allowed' },
             ] as const
           ).map((tab) => (
@@ -291,16 +220,13 @@ export function LeavePermissionControls({
           filteredStudents.map((student) => {
             const perm = permissionsMap[student.id]
             const isAllowed = perm?.status === 'allowed' && perm.allowedAction !== 'none'
-            const isRequested = perm?.status === 'requested'
             const badgeText = isAllowed
               ? perm.allowedAction === 'reregister'
                 ? 'Re-Register'
                 : perm.allowedAction === 'return'
                   ? 'Return Allowed'
                   : 'Leave Allowed'
-              : isRequested
-                ? 'Requested'
-                : 'Locked'
+              : 'Locked'
 
             return (
               <div
@@ -317,9 +243,7 @@ export function LeavePermissionControls({
                           'rounded-full px-2 py-0.5 text-[10px] font-bold',
                           isAllowed
                             ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
-                            : isRequested
-                              ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                              : 'bg-muted text-muted-foreground',
+                            : 'bg-muted text-muted-foreground',
                         )}
                       >
                         {badgeText}
@@ -374,7 +298,7 @@ export function LeavePermissionControls({
                     <RotateCcw className="size-3" aria-hidden="true" />
                     Re-Register
                   </button>
-                  {isAllowed || isRequested ? (
+                  {isAllowed ? (
                     <button
                       type="button"
                       disabled={busyId !== null}

@@ -25,7 +25,6 @@ import {
   LogOut,
   RotateCcw,
   Search,
-  Send,
   ShieldCheck,
 } from 'lucide-react'
 import { ThemeSelect } from '@/components/ui/theme-select'
@@ -68,7 +67,6 @@ import {
 } from '@/components/dashboard/data'
 import {
   lockStudentLeavePermission,
-  requestStudentLeavePermission,
   useStudentLeavePermission,
 } from '@/components/dashboard/leave-permission-store'
 import { Panel, fieldClassName } from '@/components/dashboard/panel'
@@ -255,7 +253,6 @@ export function LeaveRegister({
   const [localEntries, setLocalEntries] = useState<SavedLeaveEntry[]>([])
   const [customNotices, setCustomNotices] = useState<Notice[]>([])
   const [clockTick, setClockTick] = useState(() => Date.now())
-  const [requestSending, setRequestSending] = useState(false)
   const [justSubmittedNotice, setJustSubmittedNotice] = useState<string | null>(null)
 
   const permission = useStudentLeavePermission(student)
@@ -558,16 +555,6 @@ export function LeaveRegister({
       setJustSubmittedNotice(null)
     }
   }, [allowedTab])
-
-  async function handleRequestPermission(requestType: 'leave' | 'return') {
-    setRequestSending(true)
-    setJustSubmittedNotice(null)
-    try {
-      await requestStudentLeavePermission({ student, action: requestType })
-    } finally {
-      setRequestSending(false)
-    }
-  }
 
   // Build unified searchable items across Leave Register, Period Absents/Leaves, and Monthly Absents/Leaves
   const unifiedHistoryItems = useMemo(() => {
@@ -892,61 +879,23 @@ export function LeaveRegister({
         </div>
       ) : null}
 
-      {/* 2. USTHAD / PRINCIPAL PERMISSION GATE */}
+      {/* 2. USTHAD / PRINCIPAL IN-PERSON PERMISSION GATE */}
       {isAcademyClosed ? null : !isPermissionAllowed ? (
         <div className="mb-5 rounded-2xl border border-border/60 bg-muted/45 p-5">
-          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-            <div className="flex items-start gap-3">
-              <span
-                className={cn(
-                  'mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-xl',
-                  permission.status === 'requested'
-                    ? 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
-                    : 'bg-muted text-muted-foreground',
-                )}
-              >
-                {permission.status === 'requested' ? (
-                  <Clock className="size-5" aria-hidden="true" />
-                ) : (
-                  <Lock className="size-5" aria-hidden="true" />
-                )}
-              </span>
-              <div className="space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-sm font-bold text-foreground">Permission Required</h3>
-                  <span
-                    className={cn(
-                      'rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide',
-                      permission.status === 'requested'
-                        ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                        : 'bg-muted text-muted-foreground',
-                    )}
-                  >
-                    {permission.status === 'requested' ? 'Requested' : 'Locked'}
-                  </span>
-                </div>
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  {permission.status === 'requested'
-                    ? 'Request sent to Principal, Swadr & Staff Secretary. Registration will unlock as soon as approved.'
-                    : 'Only the Principal, Swadr, or Staff Secretary can approve student leave & return permissions. Send a request below to unlock your form.'}
-                </p>
+          <div className="flex items-start gap-3">
+            <span className="mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+              <Lock className="size-5" aria-hidden="true" />
+            </span>
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-bold text-foreground">In-Person Usthad Permission Required</h3>
+                <span className="rounded-full bg-muted px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-muted-foreground">
+                  Locked
+                </span>
               </div>
-            </div>
-
-            <div className="flex shrink-0 flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                disabled={requestSending}
-                onClick={() => handleRequestPermission(isOnLeave ? 'return' : 'leave')}
-                className="h-10 rounded-full px-5 text-xs font-semibold"
-              >
-                <Send className="mr-1.5 size-3.5" aria-hidden="true" />
-                {permission.status === 'requested'
-                  ? 'Requested'
-                  : isOnLeave
-                    ? 'Request Return'
-                    : 'Request Leave'}
-              </Button>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                Leave or return requests cannot be submitted from the app. Please meet your Usthad or Principal in person — once approved, they can unlock one-time registration here or register your leave directly.
+              </p>
             </div>
           </div>
 
