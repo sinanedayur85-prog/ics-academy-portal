@@ -11,8 +11,11 @@ export async function runTurathIntegrationTests(): Promise<number> {
       clearTurathSearchCache,
       deriveTurathArabicQuery,
       deriveTurathSearchPlan,
+      detectDirectTurathReference,
       formatTurathSourcesForSystemPrompt,
       getTurathApiKey,
+      lookupAlfiyyahBaytFromTurath,
+      lookupTurathBookPage,
       searchTurathShamelaCorpus,
     } = await import('../../api/_turath-client.js')
 
@@ -69,6 +72,167 @@ export async function runTurathIntegrationTests(): Promise<number> {
             'usthad',
           )
           assert.equal(mlQuery, mlPlan.query)
+        },
+      },
+      {
+        name: 'detectDirectTurathReference parses Alfiyyah numbered bayt requests (Malayalam, English, Arabic) and Kitab page references',
+        fn() {
+          const ml100 = detectDirectTurathReference('അൽഫിയ എന്ന കിതാബിലെ നൂറാമത്തെ ബൈത്ത് അയച്ചു തരൂ')
+          assert.ok(ml100)
+          assert.equal(ml100.type, 'alfiyyah_bayt')
+          assert.equal(ml100.baytNumber, 100)
+          assert.equal(ml100.bookId, 1091)
+
+          const ml101 = detectDirectTurathReference('അൽഫിയ്യയിലെ നൂറ്റി ഒന്നാമത്തെ ബൈത്ത് എന്താണ്?')
+          assert.ok(ml101)
+          assert.equal(ml101.type, 'alfiyyah_bayt')
+          assert.equal(ml101.baytNumber, 101)
+
+          const en100 = detectDirectTurathReference('Send me the 100th bayt of Alfiyyah Ibn Malik')
+          assert.ok(en100)
+          assert.equal(en100.type, 'alfiyyah_bayt')
+          assert.equal(en100.baytNumber, 100)
+
+          const ar100 = detectDirectTurathReference('ما هو البيت ١٠٠ من ألفية ابن مالك؟')
+          assert.ok(ar100)
+          assert.equal(ar100.type, 'alfiyyah_bayt')
+          assert.equal(ar100.baytNumber, 100)
+
+          const arFirst = detectDirectTurathReference('اذكر البيت الأول من الألفية')
+          assert.ok(arFirst)
+          assert.equal(arFirst.baytNumber, 1)
+
+          const pageRef = detectDirectTurathReference('Tuhfatul Muhtaj vol 2 page 120')
+          assert.ok(pageRef)
+          assert.equal(pageRef.type, 'book_page')
+          assert.equal(pageRef.bookId, 9059)
+          assert.equal(pageRef.volume, '2')
+          assert.equal(pageRef.pageNumber, 120)
+
+          const mlPageRef = detectDirectTurathReference('ഫത്ഹുൽ മുഈൻ പേജ് 45 വിശദീകരിക്കാമോ?')
+          assert.ok(mlPageRef)
+          assert.equal(mlPageRef.type, 'book_page')
+          assert.equal(mlPageRef.bookId, 11327)
+          assert.equal(mlPageRef.pageNumber, 45)
+
+          // Essay length requests must NOT be mistaken for Kitab page lookups
+          assert.equal(
+            detectDirectTurathReference('ഫത്ഹുൽ മുഈൻ കുറിച്ച് 5 പേജ് നോട്ട് എഴുതുക'),
+            null,
+          )
+        },
+      },
+      {
+        name: 'lookupAlfiyyahBaytFromTurath retrieves exact verbatim bayt #100 + Sharh Ibn Aqil commentary',
+        async fn() {
+          harness.reset()
+          clearTurathSearchCache()
+
+          harness.setFetchResponder((url) => {
+            if (url.includes('/page?book_id=1091&')) {
+              return new Response(
+                JSON.stringify({
+                  meta: '17',
+                  text:
+                    '<span data-type="title" id="toc-9" data-level="1">الْمَوْصُولُ</span>' +
+                    '٩٩. «أَيٌّ» كَـ «مَا»، وَأُعْرِبَتْ مَا لَمْ تُضَفْ … وَصَدْرُ وَصْلِهَا ضَمِيرٌ انْحَذَفْ' +
+                    '١٠٠. وَبَعْضُهُمْ أَعْرَبَ مُطْلَقًا، وَفِي … ذَا الْحَذْفِ «أَيًّا» غَيْرُ «أَيٍّ» يَقْتَفِي' +
+                    '١٠١. إِنْ يُسْتَطَلْ وَصْلٌ، وَإِنْ لَمْ يُسْتَطَلْ … فَالْحَذْفُ نَزْرٌ، وَأَبَوْا أَنْ يُخْتَزَلْ',
+                }),
+                { status: 200, headers: { 'Content-Type': 'application/json' } },
+              )
+            }
+            if (url.includes('/search?') && url.includes('book=9904')) {
+              return new Response(
+                JSON.stringify({
+                  count: 1,
+                  data: [
+                    {
+                      book_id: 9904,
+                      cat_id: 31,
+                      meta: JSON.stringify({
+                        book_name: 'شرح ابن عقيل على ألفية ابن مالك',
+                        author_name: 'ابن عقيل',
+                        vol: '1',
+                        page: 163,
+                        page_id: 162,
+                        headings: ['الموصول'],
+                      }),
+                      text: 'يعني أن بعض العرب أعرب أيا مطلقا وإن أضيفت وحذف صدر صلتها',
+                    },
+                  ],
+                }),
+                { status: 200, headers: { 'Content-Type': 'application/json' } },
+              )
+            }
+            return new Response(JSON.stringify({ count: 0, data: [] }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            })
+          })
+
+          const result = await lookupAlfiyyahBaytFromTurath(100)
+          assert.ok(result, 'Expected direct lookup result for Alfiyyah Bayt #100')
+          assert.ok(result.exactBayt)
+          assert.equal(result.exactBayt.number, 100)
+          assert.equal(result.exactBayt.chapter, 'الْمَوْصُولُ')
+          assert.equal(
+            result.exactBayt.text,
+            'وَبَعْضُهُمْ أَعْرَبَ مُطْلَقًا، وَفِي … ذَا الْحَذْفِ «أَيًّا» غَيْرُ «أَيٍّ» يَقْتَفِي',
+          )
+          assert.equal(result.sources.length, 2, 'Should attach both Alfiyyah matn and Sharh Ibn Aqil')
+          assert.equal(result.sources[0].bookId, 1091)
+          assert.equal(result.sources[1].bookId, 9904)
+
+          const promptBlock = formatTurathSourcesForSystemPrompt(result.queryLabel, result.sources, {
+            exactBayt: result.exactBayt,
+          })
+          assert.ok(promptBlock.includes('EXACT VERIFIED ALFIYYAH IBN MALIK BAYT #100'))
+          assert.ok(promptBlock.includes('وَبَعْضُهُمْ أَعْرَبَ مُطْلَقًا'))
+        },
+      },
+      {
+        name: 'lookupTurathBookPage resolves printed volume/page via indexes.print_pg_to_pg',
+        async fn() {
+          harness.reset()
+          clearTurathSearchCache()
+
+          harness.setFetchResponder((url) => {
+            if (url.includes('/book?id=9059')) {
+              return new Response(
+                JSON.stringify({
+                  meta: {
+                    name: 'تحفة المحتاج في شرح المنهاج',
+                    author_name: 'ابن حجر الهيتمي',
+                  },
+                  indexes: {
+                    volumes: ['1', '2'],
+                    print_pg_to_pg: { '2,120': 512 },
+                  },
+                }),
+                { status: 200, headers: { 'Content-Type': 'application/json' } },
+              )
+            }
+            if (url.includes('/page?book_id=9059&pg=512')) {
+              return new Response(
+                JSON.stringify({
+                  meta: '512',
+                  text: '<p>باب شروط الصلاة وهي خمسة شروط معتبرة في المذهب الشافعي</p>',
+                }),
+                { status: 200, headers: { 'Content-Type': 'application/json' } },
+              )
+            }
+            return new Response(JSON.stringify({}), { status: 404 })
+          })
+
+          const pageRes = await lookupTurathBookPage(9059, 120, '2')
+          assert.ok(pageRes)
+          assert.equal(pageRes.sources.length, 1)
+          assert.equal(pageRes.sources[0].volume, '2')
+          assert.equal(pageRes.sources[0].page, 120)
+          assert.equal(pageRes.sources[0].pageId, 512)
+          assert.equal(pageRes.sources[0].turathUrl, 'https://app.turath.io/book/9059?page=512')
+          assert.ok(pageRes.sources[0].excerpt.includes('باب شروط الصلاة'))
         },
       },
       {

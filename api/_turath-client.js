@@ -127,10 +127,11 @@ const KITAB_BOOK_MAPPINGS = [
     stripArabic: /إحياء\s+علوم\s+الدين/g,
   },
   {
-    pattern: /അൽഫിയ്യ|ഇബ്നു\s*അഖീൽ|alfiyyah?|ibn\s*aqil|ألفية\s+ابن\s+مالك|شرح\s+ابن\s+عقيل/i,
-    bookIds: [9904, 8522], // شرح ابن عقيل + ألفية ابن مالك
+    pattern:
+      /അൽഫിയ്യ?|അല്ഫിയ്യ?|അൽഫിയ|അല്ഫിയ|ഇബ്നു\s*അഖീൽ|alfiy+ah?|ibn\s*aqil|ألفية(?:\s+ابن\s+مالك)?|الالفية|الألفية|شرح\s+ابن\s+عقيل/i,
+    bookIds: [9904, 1091, 8522], // شرح ابن عقيل + ألفية ابن مالك (مرقمة 1-1002) + ألفية ط التعاون
     catId: 31,
-    stripArabic: /شرح\s+ابن\s+عقيل|ألفية\s+ابن\s+مالك/g,
+    stripArabic: /شرح\s+ابن\s+عقيل|ألفية\s+ابن\s+مالك|الألفية|الالفية|ألفية/g,
   },
   {
     pattern: /ഖത്വ്റുനദാ|ഖത്റുനദാ|qatr\s*al[- ]?nada|قطر\s+الندى/i,
@@ -177,6 +178,7 @@ const PRIORITY_CLASSICAL_BOOK_IDS = new Set([
   20855, // تفسير القرطبي
   9472, // إحياء علوم الدين
   9904, // شرح ابن عقيل
+  1091, // ألفية ابن مالك المرقمة (متون طالب العلم)
   6970, // شرح قطر الندى
   11371, // الآجرومية
   8522, // ألفية ابن مالك
@@ -202,8 +204,13 @@ export function getTurathApiKey() {
   return ''
 }
 
+const turathBookMetaCache = new Map()
+const alfiyyahPageCache = new Map()
+
 export function clearTurathSearchCache() {
   turathSearchCache.clear()
+  turathBookMetaCache.clear()
+  alfiyyahPageCache.clear()
 }
 
 function withTimeout(promise, timeoutMs, label) {
@@ -646,7 +653,589 @@ export async function searchTurathShamelaCorpus(arabicQuery, maxResults = 4, opt
   }
 }
 
-export function formatTurathSourcesForSystemPrompt(query, sources) {
+const ALFIYYAH_NUMBERED_BOOK_ID = 1091
+const ALFIYYAH_SHARH_IBN_AQIL_BOOK_ID = 9904
+const ALFIYYAH_MIN_PAGE = 8
+const ALFIYYAH_MAX_PAGE = 109
+const ALFIYYAH_MAX_BAYT = 1002
+
+const ALFIYYAH_MENTION_PATTERN =
+  /അൽഫിയ്യ?|അല്ഫിയ്യ?|അൽഫിയ|അല്ഫിയ|alfiy+ah?|ألفية(?:\s+ابن\s+مالك)?|الالفية|الألفية/i
+
+const BAYT_WORD_PATTERN =
+  /ബൈത്(?:ത്|ത|തി|തുകൾ|തുകളെ)?|വരി(?:കൾ)?|\bbayts?\b|\bbaits?\b|\bverses?\b|\blines?\b|البيت|الأبيات|بيت(?:\s+رقم)?/i
+
+function normalizeDigits(text) {
+  return String(text || '')
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+}
+
+function stripArabicDiacritics(text) {
+  return String(text || '').replace(/[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED]/g, '')
+}
+
+/**
+ * Extracts a 1..1002 bayt number from Malayalam, Arabic, or English text (digits OR words).
+ */
+function extractBaytNumberFromText(rawText) {
+  const text = normalizeDigits(rawText)
+
+  // 1. Direct numeric forms (e.g. "100-ാം ബൈത്ത്", "ബൈത്ത് 100", "100th bayt", "البيت 100", "verse 100")
+  const numericPatterns = [
+    /(?:ബൈത്(?:ത്|ത)?|വരി|bayt|bait|verse|line|البيت|بيت)(?:\s*(?:നമ്പർ|number|no\.?|#|رقم|:|-))?\s*(\d{1,4})/i,
+    /(\d{1,4})\s*(?:(?:-|–)?ാം|ാമത്തെ|ാമത്|st|nd|rd|th)?\s*(?:ബൈത്(?:ത്|ത)?|വരി|bayt|bait|verse|line|البيت|بيت)/i,
+    /\b(\d{1,4})\b/,
+  ]
+  for (const pat of numericPatterns) {
+    const m = pat.exec(text)
+    if (m) {
+      const n = Number(m[1])
+      if (Number.isInteger(n) && n >= 1 && n <= ALFIYYAH_MAX_BAYT) {
+        return n
+      }
+    }
+  }
+
+  // 2. Malayalam compound & standalone ordinal/cardinal words (e.g. "നൂറാമത്തെ", "നൂറ്റി ഒന്നാമത്തെ", "അമ്പതാമത്തെ", "ഇരുപത്തിയഞ്ചാമത്തെ")
+  if (/അവസാനത്തെ/.test(text)) return ALFIYYAH_MAX_BAYT
+  if (/ആദ്യത്തെ|ഒന്നാമത്തെ/.test(text) && !/നൂറ|ഇരുപ|മുപ്പ|നാല്പ|അമ്പ|അറുപ|എഴുപ|എൺപ|തൊണ്ണൂ|ആയിര/.test(text)) {
+    return 1
+  }
+
+  const mlHundreds = [
+    [/തൊള്ളായിര(?:ത്തി|ത്താമത്തെ|ം)?/, 900],
+    [/എണ്ണൂറ(?:ി|ാമത്തെ|്)?|എണ്ണൂറ്റി/, 800],
+    [/എഴുന്നൂറ(?:ി|ാമത്തെ|്)?|എഴുന്നൂറ്റി/, 700],
+    [/അറുനൂറ(?:ി|ാമത്തെ|്)?|അറുനൂറ്റി/, 600],
+    [/അഞ്ഞൂറ(?:ി|ാമത്തെ|്)?|അഞ്ഞൂറ്റി/, 500],
+    [/നാനൂറ(?:ി|ാമത്തെ|്)?|നാനൂറ്റി/, 400],
+    [/മുന്നൂറ(?:ി|ാമത്തെ|്)?|മുന്നൂറ്റി/, 300],
+    [/ഇരുന്നൂറ(?:ി|ാമത്തെ|്)?|ഇരുന്നൂറ്റി/, 200],
+    [/നൂറ്റി|നൂറ്റൊ|നൂറാമത്തെ|നൂറാമത്|നൂറ്/, 100],
+  ]
+  const mlTens = [
+    [/തൊണ്ണൂറ(?:ി|ാമത്തെ|്)?|തൊണ്ണൂറ്റി/, 90],
+    [/എൺപത(?:ി|ാമത്തെ|്)?|എൺപത്തി/, 80],
+    [/എഴുപത(?:ി|ാമത്തെ|്)?|എഴുപത്തി/, 70],
+    [/അറുപത(?:ി|ാമത്തെ|്)?|അറുപത്തി/, 60],
+    [/അമ്പത(?:ി|ാമത്തെ|്)?|അമ്പത്തി/, 50],
+    [/നാല്പത(?:ി|ാമത്തെ|്)?|നാല്പത്തി|നാൽപത(?:ി|ാമത്തെ|്)?|നാൽപത്തി/, 40],
+    [/മുപ്പത(?:ി|ാമത്തെ|്)?|മുപ്പത്തി/, 30],
+    [/ഇരുപത(?:ി|ാമത്തെ|്)?|ഇരുപത്തി/, 20],
+    [/പത്തൊമ്പത(?:ാമത്തെ|്)?|പത്തൊൻപത(?:ാമത്തെ|്)?/, 19],
+    [/പതിനെട്ട(?:ാമത്തെ|്)?/, 18],
+    [/പതിനേഴ(?:ാമത്തെ|്)?/, 17],
+    [/പതിനാറ(?:ാമത്തെ|്)?/, 16],
+    [/പതിനഞ്ച(?:ാമത്തെ|്)?/, 15],
+    [/പതിനാല(?:ാമത്തെ|്)?/, 14],
+    [/പതിമൂന്ന(?:ാമത്തെ|്)?/, 13],
+    [/പന്ത്രണ്ട(?:ാമത്തെ|്)?/, 12],
+    [/പതിനൊന്ന(?:ാമത്തെ|്)?/, 11],
+    [/പത്താമത്തെ|പത്താമത്/, 10],
+  ]
+  const mlUnits = [
+    [/ഒമ്പതാമത്തെ|ഒൻപതാമത്തെ/, 9],
+    [/എട്ടാമത്തെ/, 8],
+    [/ഏഴാമത്തെ/, 7],
+    [/ആറാമത്തെ/, 6],
+    [/അഞ്ചാമത്തെ/, 5],
+    [/നാലാമത്തെ/, 4],
+    [/മൂന്നാമത്തെ/, 3],
+    [/രണ്ടാമത്തെ/, 2],
+    [/ഒന്നാമത്തെ|നൂറ്റൊന്നാമത്തെ/, 1],
+  ]
+
+  let mlTotal = 0
+  if (/ആയിരത്താമത്തെ|ആയിരത്തി|ആയിരം/.test(text)) {
+    mlTotal += 1000
+  }
+  for (const [pat, val] of mlHundreds) {
+    if (pat.test(text)) {
+      mlTotal += val
+      break
+    }
+  }
+  let matchedTeen = false
+  for (const [pat, val] of mlTens) {
+    if (pat.test(text)) {
+      mlTotal += val
+      if (val >= 11 && val <= 19) matchedTeen = true
+      break
+    }
+  }
+  if (!matchedTeen) {
+    for (const [pat, val] of mlUnits) {
+      if (pat.test(text)) {
+        mlTotal += val
+        break
+      }
+    }
+  }
+  if (mlTotal >= 1 && mlTotal <= ALFIYYAH_MAX_BAYT) {
+    return mlTotal
+  }
+
+  // 3. Arabic word ordinals (strip Alfiyyah book title first so "الألفية" never matches "الألف")
+  const arNoDiac = stripArabicDiacritics(text).replace(/الألفية|الالفية|ألفية|الفية/g, ' ')
+  const arOrdinals = [
+    [/الاخير|الأخير/, ALFIYYAH_MAX_BAYT],
+    [/(?:^|\s)(?:الالف|الألف)(?:\s|$|[؟?.!،])/, 1000],
+    [/المائتين|المائتان|المئتين|المئتان/, 200],
+    [/المائة|المئة|المية/, 100],
+    [/الخمسون|الخمسين/, 50],
+    [/العاشر/, 10],
+    [/التاسع/, 9],
+    [/الثامن/, 8],
+    [/السابع/, 7],
+    [/السادس/, 6],
+    [/الخامس/, 5],
+    [/الرابع/, 4],
+    [/الثالث/, 3],
+    [/الثاني/, 2],
+    [/الاول|الأول/, 1],
+  ]
+  for (const [pat, val] of arOrdinals) {
+    if (pat.test(arNoDiac)) return val
+  }
+
+  // 4. English word ordinals
+  const enOrdinals = [
+    [/\blast\b|\bfinal\b/i, ALFIYYAH_MAX_BAYT],
+    [/\bthousandth\b/i, 1000],
+    [/\btwo\s+hundredth\b/i, 200],
+    [/\bhundredth\b/i, 100],
+    [/\bfiftieth\b/i, 50],
+    [/\btwentieth\b/i, 20],
+    [/\btenth\b/i, 10],
+    [/\bninth\b/i, 9],
+    [/\beighth\b/i, 8],
+    [/\bseventh\b/i, 7],
+    [/\bsixth\b/i, 6],
+    [/\bfifth\b/i, 5],
+    [/\bfourth\b/i, 4],
+    [/\bthird\b/i, 3],
+    [/\bsecond\b/i, 2],
+    [/\bfirst\b/i, 1],
+  ]
+  for (const [pat, val] of enOrdinals) {
+    if (pat.test(text)) return val
+  }
+
+  return null
+}
+
+/**
+ * Detects whether the user is asking for:
+ *  1. An exact numbered bayt of Alfiyyah Ibn Malik (1..1002), OR
+ *  2. A specific printed page (and optional volume) of any mapped classical Kitab.
+ */
+export function detectDirectTurathReference(userMessage) {
+  if (!userMessage || isGreetingOrCampusAdminQuery(userMessage)) return null
+  const normalized = normalizeDigits(userMessage)
+
+  // 1. Exact numbered bayt in Alfiyyah Ibn Malik
+  if (ALFIYYAH_MENTION_PATTERN.test(normalized) && BAYT_WORD_PATTERN.test(normalized)) {
+    const baytNumber = extractBaytNumberFromText(normalized)
+    if (baytNumber && baytNumber >= 1 && baytNumber <= ALFIYYAH_MAX_BAYT) {
+      return {
+        type: 'alfiyyah_bayt',
+        bookId: ALFIYYAH_NUMBERED_BOOK_ID,
+        sharhBookId: ALFIYYAH_SHARH_IBN_AQIL_BOOK_ID,
+        baytNumber,
+      }
+    }
+  }
+
+  // 2. Direct page lookup in any mapped Kitab (excluding essay length requests like "5 പേജ് നോട്ട് എഴുതുക")
+  const looksLikeEssayLength =
+    /(\d{1,2})\s*(?:pages?|pgs?|പേജ്|പേജുകൾ|പേജുള്ള)\s*(?:essay|notes?|article|speech|paper|document|നോട്ട്|ഉപന്യാസം|പ്രബന്ധം|എഴുത|തയ്യാറാക്ക)/i.test(
+      normalized,
+    )
+  if (!looksLikeEssayLength) {
+    let matchedBookId = null
+    for (const mapping of KITAB_BOOK_MAPPINGS) {
+      if (mapping.pattern.test(normalized)) {
+        matchedBookId = mapping.bookIds[0]
+        break
+      }
+    }
+
+    if (matchedBookId) {
+      const pageMatch =
+        /(?:പേജ്(?:\s*നമ്പർ)?|page(?:\s*no\.?|\s*number)?|pg\.?|p\.|صفحة|ص)\s*[:#\-]?\s*(\d{1,4})/i.exec(
+          normalized,
+        ) || /(\d{1,4})\s*(?:-?ാം|ാമത്തെ|st|nd|rd|th)?\s*(?:പേജ്|പേജിൽ|പേജിലെ|page)/i.exec(normalized)
+
+      if (pageMatch) {
+        const pageNumber = Number(pageMatch[1])
+        if (Number.isInteger(pageNumber) && pageNumber >= 1 && pageNumber <= 5000) {
+          const volMatch =
+            /(?:വാല്യം|ജുസ്അ്|വോളിയം|vol(?:ume)?\.?|v\.|الجزء|ج)\s*[:#\-]?\s*(\d{1,2})/i.exec(
+              normalized,
+            ) || /(\d{1,2})\s*(?:-?ാം|ാമത്തെ)?\s*(?:വാല്യം|ജുസ്അ്|volume)/i.exec(normalized)
+          const volume = volMatch ? String(Number(volMatch[1])) : undefined
+          return {
+            type: 'book_page',
+            bookId: matchedBookId,
+            pageNumber,
+            ...(volume ? { volume } : {}),
+          }
+        }
+      }
+    }
+  }
+
+  return null
+}
+
+async function fetchTurathJsonEndpoint(pathWithQuery, apiKey) {
+  const fetchOnce = async (token) => {
+    const controller = new AbortController()
+    const timeoutId = setTimeout(() => controller.abort(), 5500)
+    try {
+      const url = `https://api.turath.io${pathWithQuery}`
+      const headers = {
+        Accept: 'application/json',
+        'User-Agent': 'ICS-Academy-Manhappatta-Scholarly-Client/1.0',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      }
+      const res = await fetch(url, { method: 'GET', headers, signal: controller.signal })
+      clearTimeout(timeoutId)
+      return res
+    } catch (err) {
+      clearTimeout(timeoutId)
+      throw err
+    }
+  }
+
+  let response = await fetchOnce(apiKey)
+  if (apiKey && (response.status === 401 || response.status === 403)) {
+    response = await fetchOnce('')
+  }
+  if (!response.ok) return null
+  return await response.json()
+}
+
+/**
+ * Parses numbered Alfiyyah verses (١. .. ١٠٠٢.) and <span data-type="title"> headings
+ * from a Turath book 1091 page HTML string.
+ */
+function parseAlfiyyahPageHtml(rawHtml) {
+  const html = String(rawHtml || '')
+  const titles = []
+  const titleRegex = /<span[^>]*data-type="title"[^>]*>([\s\S]*?)<\/span>/gi
+  let tm
+  while ((tm = titleRegex.exec(html)) !== null) {
+    const cleanTitle = stripTurathHtml(tm[1]).replace(/^\[|\]$/g, '').trim()
+    if (cleanTitle) {
+      titles.push({ index: tm.index, title: cleanTitle })
+    }
+  }
+
+  const verseStarts = []
+  const verseStartRegex = /([٠-٩]{1,4})\.\s+/g
+  let vm
+  while ((vm = verseStartRegex.exec(html)) !== null) {
+    const num = Number(normalizeDigits(vm[1]))
+    if (Number.isInteger(num) && num >= 1 && num <= ALFIYYAH_MAX_BAYT) {
+      verseStarts.push({
+        num,
+        matchStart: vm.index,
+        textStart: vm.index + vm[0].length,
+      })
+    }
+  }
+
+  const verses = []
+  for (let i = 0; i < verseStarts.length; i++) {
+    const curr = verseStarts[i]
+    const nextStart = i + 1 < verseStarts.length ? verseStarts[i + 1].matchStart : html.length
+
+    // Stop before any mid-page title span that belongs to the NEXT verse
+    let sliceEnd = nextStart
+    for (const t of titles) {
+      if (t.index > curr.textStart && t.index < sliceEnd) {
+        sliceEnd = t.index
+        break
+      }
+    }
+
+    let chapter = ''
+    for (const t of titles) {
+      if (t.index < curr.matchStart) {
+        chapter = t.title
+      }
+    }
+
+    const rawSlice = html.slice(curr.textStart, sliceEnd)
+    const cleanVerse = stripTurathHtml(rawSlice)
+      .replace(/\* \* \*[\s\S]*$/, '')
+      .replace(/تم بحمد[\s\S]*$/, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+
+    if (cleanVerse.length >= 10) {
+      verses.push({
+        num: curr.num,
+        text: cleanVerse,
+        chapter,
+      })
+    }
+  }
+
+  const lastTitle = titles.length > 0 ? titles[titles.length - 1].title : ''
+  return { verses, lastTitle }
+}
+
+async function fetchParsedAlfiyyahPage(pg, apiKey) {
+  if (alfiyyahPageCache.has(pg)) {
+    return alfiyyahPageCache.get(pg)
+  }
+  const payload = await fetchTurathJsonEndpoint(
+    `/page?book_id=${ALFIYYAH_NUMBERED_BOOK_ID}&pg=${pg}&ver=3`,
+    apiKey,
+  )
+  if (!payload || typeof payload.text !== 'string') return null
+  const parsed = parseAlfiyyahPageHtml(payload.text)
+  const record = {
+    pg,
+    meta: payload.meta || '',
+    verses: parsed.verses,
+    lastTitle: parsed.lastTitle,
+    minBayt: parsed.verses.length > 0 ? parsed.verses[0].num : null,
+    maxBayt: parsed.verses.length > 0 ? parsed.verses[parsed.verses.length - 1].num : null,
+  }
+  alfiyyahPageCache.set(pg, record)
+  return record
+}
+
+/**
+ * Retrieves an exact numbered bayt (1..1002) of Alfiyyah Ibn Malik directly from Turath.io
+ * book 1091 (canonical numbered & fully vocalized edition), plus matching Sharh Ibn Aqil
+ * commentary from Turath book 9904.
+ */
+export async function lookupAlfiyyahBaytFromTurath(baytNumber) {
+  const num = Number(baytNumber)
+  if (!Number.isInteger(num) || num < 1 || num > ALFIYYAH_MAX_BAYT) return null
+
+  const apiKey = getTurathApiKey()
+  let lo = ALFIYYAH_MIN_PAGE
+  let hi = ALFIYYAH_MAX_PAGE
+  // Linear estimate lands within 1-2 pages of the exact bayt on the very first request
+  let probe = Math.max(
+    lo,
+    Math.min(hi, Math.round(lo + ((num - 1) / ALFIYYAH_MAX_BAYT) * (hi - lo))),
+  )
+
+  let foundPage = null
+  let foundIdx = -1
+
+  for (let iter = 0; iter < 8 && lo <= hi; iter++) {
+    const pageRec = await fetchParsedAlfiyyahPage(probe, apiKey)
+    if (!pageRec || pageRec.minBayt === null || pageRec.maxBayt === null) {
+      probe = Math.floor((lo + hi) / 2)
+      if (probe === lo && probe === hi) break
+      continue
+    }
+
+    if (num >= pageRec.minBayt && num <= pageRec.maxBayt) {
+      const idx = pageRec.verses.findIndex((v) => v.num === num)
+      if (idx !== -1) {
+        foundPage = pageRec
+        foundIdx = idx
+        break
+      }
+      break
+    }
+
+    if (num < pageRec.minBayt) {
+      hi = probe - 1
+    } else {
+      lo = probe + 1
+    }
+    probe = Math.floor((lo + hi) / 2)
+  }
+
+  if (!foundPage || foundIdx === -1) return null
+
+  const targetVerse = foundPage.verses[foundIdx]
+  let chapter = targetVerse.chapter || ''
+
+  // If the chapter heading started on a preceding page, walk back up to 2 pages to get the exact باب title
+  if (!chapter && foundPage.pg > ALFIYYAH_MIN_PAGE) {
+    for (let backPg = foundPage.pg - 1; backPg >= Math.max(ALFIYYAH_MIN_PAGE, foundPage.pg - 2); backPg--) {
+      const prevRec = await fetchParsedAlfiyyahPage(backPg, apiKey)
+      if (prevRec?.lastTitle) {
+        chapter = prevRec.lastTitle
+        break
+      }
+    }
+  }
+  if (!chapter) {
+    chapter = 'ألفية ابن مالك'
+  }
+
+  const prevVerse = foundIdx > 0 ? foundPage.verses[foundIdx - 1] : null
+  const nextVerse =
+    foundIdx + 1 < foundPage.verses.length ? foundPage.verses[foundIdx + 1] : null
+
+  const contextLines = []
+  if (prevVerse) contextLines.push(`[البيت السابق ${prevVerse.num}]: ${prevVerse.text}`)
+  contextLines.push(`[البيت المطلوب رقم ${targetVerse.num}]: ${targetVerse.text}`)
+  if (nextVerse) contextLines.push(`[البيت التالي ${nextVerse.num}]: ${nextVerse.text}`)
+
+  const primarySource = {
+    bookId: ALFIYYAH_NUMBERED_BOOK_ID,
+    bookName: 'ألفية ابن مالك (الخلاصة في النحو — متون طالب العلم)',
+    authorName: 'الإمام جمال الدين محمد بن عبد الله بن مالك الأندلسي (ت ٦٧٢ هـ)',
+    page: foundPage.pg,
+    pageId: foundPage.pg,
+    headings: [chapter, `البيت رقم ${targetVerse.num}`],
+    excerpt: contextLines.join('\n'),
+    turathUrl: `https://app.turath.io/book/${ALFIYYAH_NUMBERED_BOOK_ID}?page=${foundPage.pg}`,
+    shamelaUrl: `https://shamela.ws/book/${ALFIYYAH_NUMBERED_BOOK_ID}/${foundPage.pg}`,
+  }
+
+  const sources = [primarySource]
+
+  // Fetch matching classical commentary from شرح ابن عقيل على ألفية ابن مالك (book 9904)
+  try {
+    const cleanWords = stripArabicDiacritics(targetVerse.text)
+      .replace(/[«»…"“”'،,.؛؟()]/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length >= 2)
+    const sharhQuery = cleanWords.slice(0, 4).join(' ').trim()
+    if (sharhQuery.length >= 5) {
+      const sharhSources = await searchTurathShamelaCorpus(sharhQuery, 2, {
+        bookIds: [ALFIYYAH_SHARH_IBN_AQIL_BOOK_ID],
+        catId: 31,
+      })
+      for (const s of sharhSources) {
+        if (s.bookId === ALFIYYAH_SHARH_IBN_AQIL_BOOK_ID) {
+          sources.push(s)
+          break
+        }
+      }
+    }
+  } catch {
+    // Non-fatal: primary verbatim bayt is already verified
+  }
+
+  return {
+    queryLabel: `ألفية ابن مالك — البيت رقم ${targetVerse.num} (${chapter})`,
+    sources,
+    exactBayt: {
+      number: targetVerse.num,
+      text: targetVerse.text,
+      chapter,
+      ...(prevVerse ? { previousBayt: `${prevVerse.num}. ${prevVerse.text}` } : {}),
+      ...(nextVerse ? { nextBayt: `${nextVerse.num}. ${nextVerse.text}` } : {}),
+    },
+  }
+}
+
+async function fetchTurathBookMeta(bookId, apiKey) {
+  const cached = turathBookMetaCache.get(bookId)
+  if (cached && Date.now() - cached.cachedAt < TURATH_SEARCH_CACHE_TTL_MS) {
+    return cached
+  }
+  const payload = await fetchTurathJsonEndpoint(
+    `/book?id=${bookId}&ver=3&include=indexes`,
+    apiKey,
+  )
+  if (!payload || !payload.meta) return null
+  const record = {
+    meta: payload.meta,
+    indexes: payload.indexes || {},
+    cachedAt: Date.now(),
+  }
+  turathBookMetaCache.set(bookId, record)
+  return record
+}
+
+/**
+ * Fetches an exact printed page (and optional volume) of any Turath/Shamela Kitab.
+ */
+export async function lookupTurathBookPage(bookId, pageNumber, volume) {
+  const bId = Number(bookId)
+  const pgNum = Number(pageNumber)
+  if (!Number.isInteger(bId) || bId <= 0 || !Number.isInteger(pgNum) || pgNum <= 0) return null
+
+  const apiKey = getTurathApiKey()
+  const bookRecord = await fetchTurathBookMeta(bId, apiKey)
+  if (!bookRecord) return null
+
+  const printMap = bookRecord.indexes?.print_pg_to_pg || {}
+  const volumes = Array.isArray(bookRecord.indexes?.volumes) ? bookRecord.indexes.volumes : ['1']
+  const targetVol = volume ? String(volume) : String(volumes[0] || '1')
+
+  let turathPg = printMap[`${targetVol},${pgNum}`]
+  if (!turathPg && !volume) {
+    // Try volume "1" or scan first volume containing this page
+    for (const v of volumes) {
+      if (printMap[`${v},${pgNum}`]) {
+        turathPg = printMap[`${v},${pgNum}`]
+        break
+      }
+    }
+  }
+  if (!turathPg) {
+    turathPg = pgNum
+  }
+
+  const pagePayload = await fetchTurathJsonEndpoint(
+    `/page?book_id=${bId}&pg=${turathPg}&ver=3`,
+    apiKey,
+  )
+  if (!pagePayload || typeof pagePayload.text !== 'string') return null
+
+  const cleanText = stripTurathHtml(pagePayload.text)
+  if (cleanText.length < 12) return null
+
+  const bookName = String(bookRecord.meta.name || '').trim() || `كتاب #${bId}`
+  const authorName = String(bookRecord.meta.author_name || '').trim() || 'مؤلف كلاسيكي'
+
+  const source = {
+    bookId: bId,
+    bookName,
+    authorName,
+    ...(targetVol ? { volume: targetVol } : {}),
+    page: pgNum,
+    pageId: Number(turathPg),
+    headings: [`ج ${targetVol} / ص ${pgNum}`],
+    excerpt: cleanText.slice(0, 1400),
+    turathUrl: `https://app.turath.io/book/${bId}?page=${turathPg}`,
+    shamelaUrl: `https://shamela.ws/book/${bId}/${turathPg}`,
+  }
+
+  return {
+    queryLabel: `${bookName} — ج ${targetVol} / ص ${pgNum}`,
+    sources: [source],
+  }
+}
+
+/**
+ * Runs exact Turath/Shamela direct lookup (Alfiyyah numbered bayt OR Kitab page) before
+ * falling back to full-text keyword search.
+ */
+export async function resolveTurathDirectLookup(userMessage) {
+  const ref = detectDirectTurathReference(userMessage)
+  if (!ref) return null
+  try {
+    if (ref.type === 'alfiyyah_bayt' && ref.baytNumber) {
+      return await lookupAlfiyyahBaytFromTurath(ref.baytNumber)
+    }
+    if (ref.type === 'book_page' && ref.pageNumber) {
+      return await lookupTurathBookPage(ref.bookId, ref.pageNumber, ref.volume)
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
+export function formatTurathSourcesForSystemPrompt(query, sources, options = {}) {
   if (!Array.isArray(sources) || !sources.length) return ''
   const formatted = sources
     .map((src, i) => {
@@ -662,7 +1251,19 @@ export function formatTurathSourcesForSystemPrompt(query, sources) {
     })
     .join('\n\n')
 
-  return `\n\n--- LIVE VERIFIED REFERENCES FROM TURATH (تراث) & AL-MAKTABA AL-SHAMELA CORPUS (Query: "${query}") ---
+  const exactBaytBlock = options?.exactBayt
+    ? `\n\n=== EXACT VERIFIED ALFIYYAH IBN MALIK BAYT #${options.exactBayt.number} (RETRIEVED LIVE FROM TURATH.IO / SHAMELA) ===
+Chapter (الباب): ${options.exactBayt.chapter}
+EXACT VERBATIM ARABIC VERSE (COPY CHARACTER-FOR-CHARACTER — DO NOT CHANGE EVEN ONE LETTER OR WORD):
+> ${options.exactBayt.text}
+${options.exactBayt.previousBayt ? `Preceding Verse (for grammatical context ONLY): ${options.exactBayt.previousBayt}\n` : ''}${options.exactBayt.nextBayt ? `Following Verse (for grammatical context ONLY): ${options.exactBayt.nextBayt}\n` : ''}CRITICAL MANDATE:
+- You MUST display the EXACT verbatim Arabic verse above inside a blockquote (> ...) without modifying, paraphrasing, or substituting ANY word from memory.
+- Explain the verse clearly and completely (word-by-word meaning, Nahw grammatical rule, and examples) grounded in the attached Sharh Ibn Aqil commentary. Complete EVERY numbered point fully — never stop halfway.\n`
+    : ''
+
+  return `${exactBaytBlock}
+
+--- LIVE VERIFIED REFERENCES FROM TURATH (تراث) & AL-MAKTABA AL-SHAMELA CORPUS (Query: "${query}") ---
 The following authentic passages were retrieved LIVE right now from classical Islamic books in the Turath / Al-Maktaba Al-Shamela database:
 
 ${formatted}
@@ -671,5 +1272,5 @@ STRICT CITATION & ANTI-HALLUCINATION RULES FOR THESE LIVE SOURCES:
 - Base your answer directly on the relevant passages above.
 - When citing a passage above, quote the EXACT Arabic عبارت (Ibarah) in a blockquote (> ...) and write the EXACT Book Name (اسم الكتاب), Author, and Volume/Page (ج / ص) shown above — NEVER alter or invent a different page/volume number!
 - If any retrieved passage above is NOT relevant to the student's exact question, ignore that irrelevant passage and do NOT force-cite it.
-- NEVER fabricate or guess volume numbers, page numbers, hadith numbers, or Arabic Ibarats that do not appear in the verified passages above.`
+- NEVER fabricate or guess volume numbers, page numbers, hadith numbers, verse numbers, or Arabic Ibarats that do not appear in the verified passages above.`
 }

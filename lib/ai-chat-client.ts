@@ -73,7 +73,12 @@ function getCandidateApiUrls(apiPath: string): string[] {
 
 function isLongFormPrompt(text: string): boolean {
   if (!text) return false
-  return /(\d{1,2}\s*(?:pages?|pgs?|പേജ്|പേജുകൾ|പേജുള്ള|صفحة|صفحات|صفحے|páginas?|seiten?)|ഒരുപാട്\s*പേജ്|ധാരാളം\s*പേജ്|കൂടുതൽ\s*പേജ്|വിശാലമായി|വിശാലമായ|വിശദമായി|വിശദമായ|ദീർഘമായി|സമ്പൂർണ്ണ|പ്രബന്ധം|ഉപന്യാസം|many\s+pages|multiple\s+pages|long\s+(?:essay|note|notes|article|paper)|in\s+full\s+detail|in\s+depth|comprehensive|exhaustive|extensive|صفحات\s*كثيرة|عدة\s*صفحات|مفصل|موسع|شامل|مطول|کئی\s*صفحات|تفصیل\s*سے)/i.test(
+  const isSpecificKitabPageRef =
+    /(?:പേജ്(?:\s*നമ്പർ)?|page(?:\s*no\.?|\s*number)?|pg\.?|صفحة|ص)\s*[:#\-]?\s*\d{1,4}/i.test(
+      text,
+    ) || /\d{1,4}\s*(?:-?ാം|ാമത്തെ|st|nd|rd|th)\s*(?:പേജ്|പേജിൽ|പേജിലെ|page)/i.test(text)
+  if (isSpecificKitabPageRef) return false
+  return /(\d{1,2}\s*(?:pages|pgs|പേജുകൾ|പേജുള്ള|صفحات|صفحے|páginas|seiten)|ഒരുപാട്\s*പേജ്|ധാരാളം\s*പേജ്|കൂടുതൽ\s*പേജ്|വിശാലമായി|വിശാലമായ|വിശദമായി|വിശദമായ|ദീർഘമായി|സമ്പൂർണ്ണ|പ്രബന്ധം|ഉപന്യാസം|many\s+pages|multiple\s+pages|long\s+(?:essay|note|notes|article|paper)|in\s+full\s+detail|in\s+depth|comprehensive|exhaustive|extensive|صفحات\s*كثيرة|عدة\s*صفحات|مفصل|موسع|شامل|مطول|کئی\s*صفحات|تفصیل\s*سے)/i.test(
     text,
   )
 }
@@ -253,6 +258,55 @@ export async function streamAiChatReply(
           let resolvedSources: TurathSourceReference[] | undefined
           let streamError = ''
 
+          const processSseEventBlock = (rawEvent: string) => {
+            const lines = rawEvent.split('\n')
+            for (const line of lines) {
+              const trimmed = line.trim()
+              if (!trimmed.startsWith('data:')) continue
+              const jsonStr = trimmed.slice(5).trim()
+              if (!jsonStr || jsonStr === '[DONE]') continue
+
+              try {
+                const evt = JSON.parse(jsonStr) as {
+                  type?: string
+                  text?: string
+                  modelUsed?: string
+                  reply?: string
+                  sources?: TurathSourceReference[]
+                  error?: string
+                  retryable?: boolean
+                }
+
+                if (evt.modelUsed) {
+                  modelUsed = evt.modelUsed
+                  options?.onModelResolved?.(modelUsed)
+                }
+
+                if (Array.isArray(evt.sources) && evt.sources.length > 0) {
+                  resolvedSources = evt.sources
+                  options?.onSourcesResolved?.(evt.sources)
+                }
+
+                if (evt.type === 'delta' && typeof evt.text === 'string' && evt.text.length > 0) {
+                  accumulated += evt.text
+                  options?.onDelta?.(evt.text, accumulated)
+                } else if (evt.type === 'done') {
+                  if (!accumulated && typeof evt.reply === 'string' && evt.reply.trim()) {
+                    accumulated = evt.reply.trim()
+                    options?.onDelta?.(accumulated, accumulated)
+                  }
+                } else if (evt.type === 'error' && evt.error) {
+                  streamError = evt.error
+                  if (evt.retryable !== false) {
+                    retryableFailure = true
+                  }
+                }
+              } catch {
+                // Ignore malformed partial SSE line
+              }
+            }
+          }
+
           resetIdleTimer()
 
           try {
@@ -267,56 +321,15 @@ export async function streamAiChatReply(
               while (sepIdx !== -1) {
                 const rawEvent = buffer.slice(0, sepIdx)
                 buffer = buffer.slice(sepIdx + 2)
-
-                const lines = rawEvent.split('\n')
-                for (const line of lines) {
-                  const trimmed = line.trim()
-                  if (!trimmed.startsWith('data:')) continue
-                  const jsonStr = trimmed.slice(5).trim()
-                  if (!jsonStr || jsonStr === '[DONE]') continue
-
-                  try {
-                    const evt = JSON.parse(jsonStr) as {
-                      type?: string
-                      text?: string
-                      modelUsed?: string
-                      reply?: string
-                      sources?: TurathSourceReference[]
-                      error?: string
-                      retryable?: boolean
-                    }
-
-                    if (evt.modelUsed) {
-                      modelUsed = evt.modelUsed
-                      options?.onModelResolved?.(modelUsed)
-                    }
-
-                    if (Array.isArray(evt.sources) && evt.sources.length > 0) {
-                      resolvedSources = evt.sources
-                      options?.onSourcesResolved?.(evt.sources)
-                    }
-
-                    if (evt.type === 'delta' && typeof evt.text === 'string' && evt.text.length > 0) {
-                      accumulated += evt.text
-                      options?.onDelta?.(evt.text, accumulated)
-                    } else if (evt.type === 'done') {
-                      if (!accumulated && typeof evt.reply === 'string' && evt.reply.trim()) {
-                        accumulated = evt.reply.trim()
-                        options?.onDelta?.(accumulated, accumulated)
-                      }
-                    } else if (evt.type === 'error' && evt.error) {
-                      streamError = evt.error
-                      if (evt.retryable !== false) {
-                        retryableFailure = true
-                      }
-                    }
-                  } catch {
-                    // Ignore malformed partial SSE line
-                  }
-                }
-
+                processSseEventBlock(rawEvent)
                 sepIdx = buffer.indexOf('\n\n')
               }
+            }
+            // Flush any trailing bytes/events left in buffer when stream closes
+            buffer += decoder.decode()
+            if (buffer.trim()) {
+              processSseEventBlock(buffer)
+              buffer = ''
             }
           } finally {
             clearTimer()

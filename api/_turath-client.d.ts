@@ -22,9 +22,42 @@ export interface TurathSearchOptions {
   catId?: number | null
 }
 
+export interface TurathExactBaytInfo {
+  number: number
+  text: string
+  chapter: string
+  previousBayt?: string
+  nextBayt?: string
+}
+
+export interface TurathDirectReference {
+  type: 'alfiyyah_bayt' | 'book_page'
+  bookId: number
+  baytNumber?: number
+  sharhBookId?: number
+  pageNumber?: number
+  volume?: string
+}
+
+export interface TurathDirectLookupResult {
+  queryLabel: string
+  sources: TurathSourceReference[]
+  exactBayt?: TurathExactBaytInfo
+}
+
 export function getTurathApiKey(): string
 export function clearTurathSearchCache(): void
 export function stripTurathHtml(raw: string): string
+export function detectDirectTurathReference(userMessage: string): TurathDirectReference | null
+export function lookupAlfiyyahBaytFromTurath(baytNumber: number): Promise<TurathDirectLookupResult | null>
+export function lookupTurathBookPage(
+  bookId: number,
+  pageNumber: number,
+  volume?: string,
+): Promise<TurathDirectLookupResult | null>
+export function resolveTurathDirectLookup(
+  userMessage: string,
+): Promise<TurathDirectLookupResult | null>
 export function deriveTurathSearchPlan(
   userMessage: string,
   role?: string,
@@ -41,4 +74,5 @@ export function searchTurathShamelaCorpus(
 export function formatTurathSourcesForSystemPrompt(
   query: string,
   sources: TurathSourceReference[],
+  options?: { exactBayt?: TurathExactBaytInfo },
 ): string

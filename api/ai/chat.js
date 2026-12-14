@@ -8,6 +8,7 @@ import {
 import {
   deriveTurathSearchPlan,
   formatTurathSourcesForSystemPrompt,
+  resolveTurathDirectLookup,
   searchTurathShamelaCorpus,
 } from '../_turath-client.js'
 
@@ -495,6 +496,7 @@ CRITICAL CONVERSATIONAL & FOLLOW-UP INTELLIGENCE (ACT LIKE REAL GOOGLE GEMINI):
    - 11 Classes: BS 5, BS 4, BS 3, BS 2, BS 1, HS 2A, HS 2B, HS 1, 10th, 9th, 8th.
 8. STRICT STUDENT & STAFF PRIVACY RULE (CRITICAL — APPLIES TO BOTH USTHADS AND STUDENTS): In this Chatbot, neither Usthads nor Students nor anyone is permitted to view anything about other students or staff members except their NAME (and class). Never disclose, guess, or generate any person's Admission ID (ICS2K...), Password, Batch number (e.g. Batch 14, Batch 07), Class Leader ID (CL-... / ACL-...), Staff ID (UST-... / ADM-...), attendance record, leave status, or personal data. If anyone asks for another person's Admission ID, password, batch number, attendance, leave details, or private information, politely refuse and state that for institutional privacy, only names are visible in the Chatbot.
 9. EXPANSIVE MULTI-PAGE DOCUMENT CAPABILITY (CRITICAL): Whenever a student requests multiple pages, a detailed essay/treatise, or extensive study notes (e.g. "5 pages", "10 pages", "ഒരുപാട് പേജുകൾ", "വിശാലമായി എഴുതൂ", "بحث مطول من عدة صفحات"), NEVER condense or stop early! Write deeply and exhaustively across full chapters (##, ###), bold key terms (**...**), blockquotes (> ...) for Quran/Hadith/Kitab quotes, scholarly comparisons, examples, and review questions proportionate to the requested page count (~500-650 words per A4 page).
+10. COMPLETE STRUCTURED RESPONSES: Always complete every heading and numbered explanation point you start — NEVER stop abruptly after writing a heading or a bare list marker like "1.".
 
 Language Rule:
 ${langRule}`
@@ -506,15 +508,22 @@ function detectLongFormRequest(text) {
     .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
     .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
 
-  const pageNumMatch =
-    /(\d{1,2})\s*(?:pages?|pgs?|പേജ്|പേജുകൾ|പേജുള്ള|പേജിന്റെ|പേജിൽ|صفحة|صفحات|صفحے|páginas?|seiten?)/i.exec(
+  // Do NOT confuse a specific Kitab page citation ("പേജ് 45", "45-ാം പേജ്", "page 45", "ص 45") with an essay page count
+  const isSpecificKitabPageRef =
+    /(?:പേജ്(?:\s*നമ്പർ)?|page(?:\s*no\.?|\s*number)?|pg\.?|صفحة|ص)\s*[:#\-]?\s*\d{1,4}/i.test(
       normalized,
-    ) || /(?:pages?|പേജ്|പേജുകൾ|صفحة|صفحات)\s*[:\-]?\s*(\d{1,2})/i.exec(normalized)
+    ) || /\d{1,4}\s*(?:-?ാം|ാമത്തെ|st|nd|rd|th)\s*(?:പേജ്|പേജിൽ|പേജിലെ|page)/i.test(normalized)
 
-  if (pageNumMatch) {
-    const num = Number(pageNumMatch[1])
-    if (Number.isFinite(num) && num >= 2) {
-      return { isLongForm: true, requestedPages: Math.min(num, 30) }
+  if (!isSpecificKitabPageRef) {
+    const pageNumMatch =
+      /(\d{1,2})\s*(?:pages|pgs|പേജുകൾ|പേജുള്ള|പേജ്\s*(?:നോട്ട്|ഉപന്യാസം|പ്രബന്ധം|എഴുത)|صفحات|صفحے|páginas|seiten)/i.exec(
+        normalized,
+      )
+    if (pageNumMatch) {
+      const num = Number(pageNumMatch[1])
+      if (Number.isFinite(num) && num >= 2) {
+        return { isLongForm: true, requestedPages: Math.min(num, 30) }
+      }
     }
   }
 
@@ -632,48 +641,55 @@ async function tryBackupProviders({
       let fullAccumulated = ''
       const modelTag = `${provider.name}:${provider.model}`
 
+      const handleOpenAiLines = (lines) => {
+        for (const line of lines) {
+          const trimmed = line.trim()
+          if (!trimmed.startsWith('data:')) continue
+          const payload = trimmed.slice(5).trim()
+          if (!payload || payload === '[DONE]') continue
+          try {
+            const parsed = JSON.parse(payload)
+            const delta = parsed?.choices?.[0]?.delta?.content
+            if (typeof delta === 'string' && delta.length > 0) {
+              const cleanDelta = redactPrivateIds(delta)
+              fullAccumulated += cleanDelta
+              if (!headersOpened) {
+                clearTimeout(timer)
+                headersOpened = true
+                res.status(200)
+                res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+                res.setHeader('Cache-Control', 'no-cache, no-transform')
+                res.setHeader('Connection', 'keep-alive')
+                res.setHeader('X-Accel-Buffering', 'no')
+                if (typeof res.flushHeaders === 'function') res.flushHeaders()
+                writeSseEvent(res, {
+                  type: 'meta',
+                  modelUsed: modelTag,
+                  role,
+                  language: validLanguage,
+                  ...(turathSources.length > 0 ? { sources: turathSources } : {}),
+                })
+              }
+              writeSseEvent(res, { type: 'delta', text: cleanDelta })
+            }
+          } catch {
+            // Ignore partial JSON lines
+          }
+        }
+      }
+
       try {
         while (!isClientClosed()) {
-          const { value, done } = await withTimeout(reader.read(), 22000, `${provider.name} chunk`)
+          const { value, done } = await withTimeout(reader.read(), 25000, `${provider.name} chunk`)
           if (done) break
           buffer += decoder.decode(value, { stream: true })
           const lines = buffer.split('\n')
           buffer = lines.pop() || ''
-
-          for (const line of lines) {
-            const trimmed = line.trim()
-            if (!trimmed.startsWith('data:')) continue
-            const payload = trimmed.slice(5).trim()
-            if (!payload || payload === '[DONE]') continue
-            try {
-              const parsed = JSON.parse(payload)
-              const delta = parsed?.choices?.[0]?.delta?.content
-              if (typeof delta === 'string' && delta.length > 0) {
-                const cleanDelta = redactPrivateIds(delta)
-                fullAccumulated += cleanDelta
-                if (!headersOpened) {
-                  clearTimeout(timer)
-                  headersOpened = true
-                  res.status(200)
-                  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
-                  res.setHeader('Cache-Control', 'no-cache, no-transform')
-                  res.setHeader('Connection', 'keep-alive')
-                  res.setHeader('X-Accel-Buffering', 'no')
-                  if (typeof res.flushHeaders === 'function') res.flushHeaders()
-                  writeSseEvent(res, {
-                    type: 'meta',
-                    modelUsed: modelTag,
-                    role,
-                    language: validLanguage,
-                    ...(turathSources.length > 0 ? { sources: turathSources } : {}),
-                  })
-                }
-                writeSseEvent(res, { type: 'delta', text: cleanDelta })
-              }
-            } catch {
-              // Ignore partial JSON lines
-            }
-          }
+          handleOpenAiLines(lines)
+        }
+        buffer += decoder.decode()
+        if (buffer.trim()) {
+          handleOpenAiLines(buffer.split('\n'))
         }
       } finally {
         clearTimeout(timer)
@@ -841,22 +857,32 @@ export default async function handler(req, res) {
       return
     }
 
-    // Live Turath (تراث) & Shamela classical book grounding (server-side authenticated via TURATH_API_KEY)
+    // Live Turath (تراث) & Shamela classical book grounding (direct bayt/page lookup first, then keyword search)
     let turathSources = []
     let turathContextBlock = ''
     if (useTurathLibrary && rawText) {
       try {
-        const plan = await deriveTurathSearchPlan(rawText, role)
-        if (plan?.query) {
-          turathSources = await searchTurathShamelaCorpus(plan.query, 4, {
-            bookIds: plan.bookIds,
-            catId: plan.catId,
-          })
-          if (turathSources.length > 0) {
-            turathContextBlock = formatTurathSourcesForSystemPrompt(plan.query, turathSources)
-          } else {
-            turathContextBlock =
-              "\n\n[TURATH/SHAMELA NOTE: Live Turath/Shamela lookup returned no exact verbatim passage for this query. Answer accurately from authentic classical Sunni Shafi'i scholarship, and DO NOT invent or guess fake Turath/Shamela volume numbers, page numbers, or book URLs.]"
+        const directLookup = await resolveTurathDirectLookup(rawText)
+        if (directLookup && Array.isArray(directLookup.sources) && directLookup.sources.length > 0) {
+          turathSources = directLookup.sources
+          turathContextBlock = formatTurathSourcesForSystemPrompt(
+            directLookup.queryLabel,
+            turathSources,
+            { exactBayt: directLookup.exactBayt },
+          )
+        } else {
+          const plan = await deriveTurathSearchPlan(rawText, role)
+          if (plan?.query) {
+            turathSources = await searchTurathShamelaCorpus(plan.query, 4, {
+              bookIds: plan.bookIds,
+              catId: plan.catId,
+            })
+            if (turathSources.length > 0) {
+              turathContextBlock = formatTurathSourcesForSystemPrompt(plan.query, turathSources)
+            } else {
+              turathContextBlock =
+                "\n\n[TURATH/SHAMELA NOTE: Live Turath/Shamela lookup returned no exact verbatim passage for this query. Answer accurately from authentic classical Sunni Shafi'i scholarship, and DO NOT invent or guess fake Turath/Shamela volume numbers, page numbers, verse numbers, or book URLs.]"
+            }
           }
         }
       } catch {
@@ -923,9 +949,9 @@ export default async function handler(req, res) {
       let lastErr = null
       const startedAt = Date.now()
       const firstChunkTimeoutMs =
-        longFormInfo.isLongForm || validAttachments.length > 0 ? 12000 : 5500
+        longFormInfo.isLongForm || validAttachments.length > 0 ? 18000 : 12000
       const maxRetryBudgetMs =
-        longFormInfo.isLongForm || validAttachments.length > 0 ? 24000 : 12000
+        longFormInfo.isLongForm || validAttachments.length > 0 ? 32000 : 22000
 
       for (let keyIdx = 0; keyIdx < geminiKeys.length; keyIdx++) {
         const ai = createAiClient(geminiKeys[keyIdx])
@@ -950,7 +976,7 @@ export default async function handler(req, res) {
             if (clientClosed) return
             try {
               const config = buildModelConfig(modelName, systemInstruction, longFormInfo.isLongForm)
-              const attemptTimeoutMs = pass > 0 ? firstChunkTimeoutMs + 1500 : firstChunkTimeoutMs
+              const attemptTimeoutMs = pass > 0 ? firstChunkTimeoutMs + 2500 : firstChunkTimeoutMs
               const streamIterable = await withTimeout(
                 ai.models.generateContentStream({
                   model: modelName,
@@ -963,6 +989,7 @@ export default async function handler(req, res) {
 
               const iterator = streamIterable[Symbol.asyncIterator]()
               let firstText = ''
+              let lastFinishReason = ''
 
               while (true) {
                 const step = await withTimeout(
@@ -971,6 +998,8 @@ export default async function handler(req, res) {
                   `${modelName} first token`,
                 )
                 if (step.done) break
+                const fr = step.value?.candidates?.[0]?.finishReason
+                if (fr) lastFinishReason = String(fr)
                 const chunkText = typeof step.value?.text === 'string' ? step.value.text : ''
                 if (chunkText) {
                   firstText = redactPrivateIds(chunkText)
@@ -1007,8 +1036,10 @@ export default async function handler(req, res) {
 
               let fullReply = firstText
               while (!clientClosed) {
-                const nextStep = await withTimeout(iterator.next(), 25000, `${modelName} chunk`)
+                const nextStep = await withTimeout(iterator.next(), 28000, `${modelName} chunk`)
                 if (nextStep.done) break
+                const fr = nextStep.value?.candidates?.[0]?.finishReason
+                if (fr) lastFinishReason = String(fr)
                 const deltaText = typeof nextStep.value?.text === 'string' ? nextStep.value.text : ''
                 if (deltaText) {
                   const cleanDelta = redactPrivateIds(deltaText)
@@ -1017,7 +1048,12 @@ export default async function handler(req, res) {
                 }
               }
 
-              if (isCacheableQuery && fullReply.trim()) {
+              const endedAbruptly =
+                (lastFinishReason &&
+                  !['STOP', 'FINISH_REASON_UNSPECIFIED'].includes(lastFinishReason.toUpperCase())) ||
+                /(?:^|\n)\s*\d+[.)]\s*$/.test(fullReply.trim())
+
+              if (isCacheableQuery && fullReply.trim() && !endedAbruptly) {
                 setCachedReply(cacheKey, fullReply.trim(), modelName, turathSources)
               }
 
@@ -1025,6 +1061,7 @@ export default async function handler(req, res) {
                 writeSseEvent(res, {
                   type: 'done',
                   modelUsed: modelName,
+                  ...(lastFinishReason ? { finishReason: lastFinishReason } : {}),
                   ...(turathSources.length > 0 ? { sources: turathSources } : {}),
                 })
                 res.end()
