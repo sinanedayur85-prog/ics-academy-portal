@@ -1767,6 +1767,7 @@ export const NOT_HELD_REASONS = [
   'Official Academy / Jamiathul Hind Duty',
   'Combined Session / Special Lecture',
   'Internal Exam / Study Revision Hour',
+  'Event outside the academy / Dikr',
 ] as const
 
 export type SubstituteUsthadAssignment = {
@@ -7643,6 +7644,7 @@ export function getActiveLeaveSortTimestampMs(
 export const LEAVE_OTHER_OPTION = 'Other' as const
 
 export const USTHAD_LEAVE_REASONS = [
+  'Weekly Leave',
   'Medical / Hospital Visit',
   'Home Visit / Family Need',
   'Official Duty / Academic Program',
