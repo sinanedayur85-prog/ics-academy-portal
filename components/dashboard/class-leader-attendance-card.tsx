@@ -31,6 +31,7 @@ import {
   ABSENT_REASONS,
   ATTENDANCE_LEAVE_REASONS,
   CLASS_USTHADS,
+  LEAVE_OTHER_OPTION,
   LEAVE_RECORDS_UPDATED_EVENT,
   NOT_HELD_REASONS,
   OFFICIAL_CLASS_USTHADS,
@@ -165,6 +166,11 @@ export function ClassLeaderAttendanceCard({
   const [draftReasons, setDraftReasons] = useState<Record<string, string>>({})
   const [draftSessionStatus, setDraftSessionStatus] = useState<PeriodSessionStatus>('conducted')
   const [draftNotHeldReason, setDraftNotHeldReason] = useState<string>(NOT_HELD_REASONS[0])
+  const [draftNotHeldCustomReason, setDraftNotHeldCustomReason] = useState<string>('')
+  const resolvedNotHeldReason =
+    draftNotHeldReason === LEAVE_OTHER_OPTION
+      ? draftNotHeldCustomReason.trim()
+      : draftNotHeldReason
   const [draftSubstituteUsthadId, setDraftSubstituteUsthadId] = useState<string>(
     () => CLASS_USTHADS[0]?.id ?? 'usthad-14',
   )
@@ -448,7 +454,14 @@ export function ClassLeaderAttendanceCard({
 
     const statusFromSaved: PeriodSessionStatus = saved?.sessionStatus ?? 'conducted'
     setDraftSessionStatus(statusFromSaved)
-    setDraftNotHeldReason(saved?.notHeldReason ?? NOT_HELD_REASONS[0])
+    const savedNotHeld = saved?.notHeldReason?.trim()
+    if (savedNotHeld && !(NOT_HELD_REASONS as readonly string[]).includes(savedNotHeld)) {
+      setDraftNotHeldReason(LEAVE_OTHER_OPTION)
+      setDraftNotHeldCustomReason(savedNotHeld)
+    } else {
+      setDraftNotHeldReason(savedNotHeld || NOT_HELD_REASONS[0])
+      setDraftNotHeldCustomReason('')
+    }
     if (saved?.substituteUsthad?.usthadId) {
       setDraftSubstituteUsthadId(saved.substituteUsthad.usthadId)
     } else {
@@ -588,12 +601,12 @@ export function ClassLeaderAttendanceCard({
 
     if (draftSessionStatus === 'not-held') {
       const savedReason = existingSubmission.notHeldReason ?? NOT_HELD_REASONS[0]
-      return draftNotHeldReason !== savedReason
+      return resolvedNotHeldReason !== savedReason
     }
 
     if (draftSessionStatus === 'substituted') {
       const savedReason = existingSubmission.notHeldReason ?? NOT_HELD_REASONS[0]
-      if (draftNotHeldReason !== savedReason) return true
+      if (resolvedNotHeldReason !== savedReason) return true
       const savedSubId = getCanonicalUsthadId(existingSubmission.substituteUsthad?.usthadId ?? '')
       if (getCanonicalUsthadId(selectedSubstituteUsthad?.id ?? '') !== savedSubId) return true
     }
@@ -620,7 +633,7 @@ export function ClassLeaderAttendanceCard({
   }, [
     existingSubmission,
     draftSessionStatus,
-    draftNotHeldReason,
+    resolvedNotHeldReason,
     selectedSubstituteUsthad,
     classStudents,
     draftRecords,
@@ -767,7 +780,14 @@ export function ClassLeaderAttendanceCard({
       setDraftRecords(next)
       setDraftReasons(nextReasons)
       setDraftSessionStatus(existingSubmission.sessionStatus ?? 'conducted')
-      setDraftNotHeldReason(existingSubmission.notHeldReason ?? NOT_HELD_REASONS[0])
+      const existingNotHeld = existingSubmission.notHeldReason?.trim()
+      if (existingNotHeld && !(NOT_HELD_REASONS as readonly string[]).includes(existingNotHeld)) {
+        setDraftNotHeldReason(LEAVE_OTHER_OPTION)
+        setDraftNotHeldCustomReason(existingNotHeld)
+      } else {
+        setDraftNotHeldReason(existingNotHeld || NOT_HELD_REASONS[0])
+        setDraftNotHeldCustomReason('')
+      }
     } else {
       setDraftSessionStatus('conducted')
       const next: Record<string, PeriodAttendanceStatus> = {}
@@ -789,6 +809,7 @@ export function ClassLeaderAttendanceCard({
   function handleSaveClassNotHeld() {
     if (isEditingLocked) return
     if (getAttendancePeriodTimeLockStatus(selectedDate, activePeriod.time).isLocked) return
+    if (!resolvedNotHeldReason) return
     if (existingSubmission && !hasUnsavedChanges) return
     const nowIso = new Date().toISOString()
     const actorName = submittedByNameOverride ?? leader.name
@@ -823,7 +844,7 @@ export function ClassLeaderAttendanceCard({
       records: {},
       reasons: {},
       sessionStatus: 'not-held',
-      notHeldReason: draftNotHeldReason,
+      notHeldReason: resolvedNotHeldReason,
       markedNotHeldBy: actorDisplay,
     }
 
@@ -1206,7 +1227,11 @@ export function ClassLeaderAttendanceCard({
                     onClick={() => setNotHeldReasonOpen((prev) => !prev)}
                     className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-red-500/15 px-3 py-1.5 text-xs font-semibold text-red-700 transition-colors hover:bg-red-500/22 disabled:opacity-60 dark:text-red-300"
                   >
-                    <span className="truncate">{draftNotHeldReason}</span>
+                    <span className="truncate">
+                      {draftNotHeldReason === LEAVE_OTHER_OPTION
+                        ? resolvedNotHeldReason || 'Other (Enter reason)'
+                        : draftNotHeldReason}
+                    </span>
                     <ChevronDown
                       className={cn(
                         'size-3.5 shrink-0 transition-transform duration-150',
@@ -1219,7 +1244,7 @@ export function ClassLeaderAttendanceCard({
 
                 {notHeldReasonOpen && (
                   <div className="grid gap-1.5 sm:grid-cols-2">
-                    {NOT_HELD_REASONS.map((reason) => {
+                    {[...NOT_HELD_REASONS, LEAVE_OTHER_OPTION].map((reason) => {
                       const isSelected = draftNotHeldReason === reason
                       return (
                         <button
@@ -1229,6 +1254,9 @@ export function ClassLeaderAttendanceCard({
                           onClick={() => {
                             if (isEditingLocked) return
                             setDraftNotHeldReason(reason)
+                            if (reason !== LEAVE_OTHER_OPTION) {
+                              setDraftNotHeldCustomReason('')
+                            }
                             setNotHeldReasonOpen(false)
                             setJustSubmittedMessage(null)
                           }}
@@ -1250,6 +1278,22 @@ export function ClassLeaderAttendanceCard({
                     })}
                   </div>
                 )}
+
+                {draftNotHeldReason === LEAVE_OTHER_OPTION && (
+                  <div className="pt-1">
+                    <Input
+                      type="text"
+                      disabled={isEditingLocked}
+                      value={draftNotHeldCustomReason}
+                      onChange={(e) => {
+                        setDraftNotHeldCustomReason(e.target.value)
+                        setJustSubmittedMessage(null)
+                      }}
+                      placeholder="Enter reason for Class Not Held..."
+                      className="h-10 rounded-xl border-red-500/30 bg-card text-xs"
+                    />
+                  </div>
+                )}
               </div>
 
               {isSessionNotHeld && (
@@ -1269,7 +1313,9 @@ export function ClassLeaderAttendanceCard({
                     id={`confirm-not-held-btn-${leader.className}-${activePeriod.index}`}
                     type="button"
                     disabled={
-                      isEditingLocked || Boolean(existingSubmission && !hasUnsavedChanges)
+                      isEditingLocked ||
+                      !resolvedNotHeldReason ||
+                      Boolean(existingSubmission && !hasUnsavedChanges)
                     }
                     onClick={handleSaveClassNotHeld}
                     className={cn(

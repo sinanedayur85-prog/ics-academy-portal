@@ -367,6 +367,9 @@ export function PrincipalDashboard() {
   )
   const [quickPeriodIndex, setQuickPeriodIndex] = useState<number>(1)
   const [quickNotHeldReason, setQuickNotHeldReason] = useState<string>(NOT_HELD_REASONS[0])
+  const [quickNotHeldCustomReason, setQuickNotHeldCustomReason] = useState<string>('')
+  const resolvedQuickNotHeldReason =
+    quickNotHeldReason === 'Other' ? quickNotHeldCustomReason.trim() : quickNotHeldReason
   const [quickSubstituteUsthadId, setQuickSubstituteUsthadId] = useState<string>('')
   const [sessionActionToast, setSessionActionToast] = useState<string | null>(null)
 
@@ -1056,7 +1059,7 @@ export function PrincipalDashboard() {
     const existing = periodSubmissions[subKey]
     const isNotHeldUnchanged =
       existing?.sessionStatus === 'not-held' &&
-      (existing.notHeldReason ?? NOT_HELD_REASONS[0]) === quickNotHeldReason
+      (existing.notHeldReason ?? NOT_HELD_REASONS[0]) === resolvedQuickNotHeldReason
     const resolvedSubUsthad =
       OFFICIAL_CLASS_USTHADS.find((u) => u.id === quickSubstituteUsthadId) ??
       OFFICIAL_CLASS_USTHADS.find((u) => u.className !== quickClassName) ??
@@ -1064,13 +1067,13 @@ export function PrincipalDashboard() {
     const isSubstitutedUnchanged =
       existing?.sessionStatus === 'substituted' &&
       existing.substituteUsthad?.usthadId === resolvedSubUsthad?.id &&
-      (existing.notHeldReason ?? NOT_HELD_REASONS[0]) === quickNotHeldReason
+      (existing.notHeldReason ?? NOT_HELD_REASONS[0]) === resolvedQuickNotHeldReason
     return { isNotHeldUnchanged, isSubstitutedUnchanged }
   }, [
     selectedDate,
     quickClassName,
     quickPeriodIndex,
-    quickNotHeldReason,
+    resolvedQuickNotHeldReason,
     quickSubstituteUsthadId,
     periodSubmissions,
     configVersion,
@@ -1211,6 +1214,11 @@ export function PrincipalDashboard() {
     const batchStudents = students.filter((s) => s.className === targetRow.className)
 
     if (mode === 'not-held') {
+      if (!resolvedQuickNotHeldReason) {
+        setSessionActionToast('Please enter a reason for Class Not Held.')
+        window.setTimeout(() => setSessionActionToast(null), 4000)
+        return
+      }
       const newSub: PeriodAttendanceSubmission = {
         key: subKey,
         date: selectedDate,
@@ -1236,7 +1244,7 @@ export function PrincipalDashboard() {
         records: {},
         reasons: {},
         sessionStatus: 'not-held',
-        notHeldReason: quickNotHeldReason,
+        notHeldReason: resolvedQuickNotHeldReason,
         markedNotHeldBy: `Principal • ${principal.shortName}`,
       }
       const nextMap = { ...periodSubmissions, [subKey]: newSub }
@@ -1291,7 +1299,7 @@ export function PrincipalDashboard() {
             : defaultRecords,
         reasons: existing?.reasons ?? {},
         sessionStatus: 'substituted',
-        notHeldReason: quickNotHeldReason,
+        notHeldReason: resolvedQuickNotHeldReason || NOT_HELD_REASONS[0],
         markedNotHeldBy:
           existing?.markedNotHeldBy ?? `Principal • ${principal.shortName}`,
         substituteUsthad: {
@@ -3178,7 +3186,12 @@ export function PrincipalDashboard() {
                           <ThemeSelect
                             id="quick-reason-select"
                             value={quickNotHeldReason}
-                            onChange={(e) => setQuickNotHeldReason(e.target.value)}
+                            onChange={(e) => {
+                              setQuickNotHeldReason(e.target.value)
+                              if (e.target.value !== 'Other') {
+                                setQuickNotHeldCustomReason('')
+                              }
+                            }}
                             className="h-10 rounded-xl bg-popover px-3 text-xs font-semibold text-foreground outline-none"
                           >
                             {NOT_HELD_REASONS.map((r) => (
@@ -3186,7 +3199,17 @@ export function PrincipalDashboard() {
                                 {r}
                               </option>
                             ))}
+                            <option value="Other">Other</option>
                           </ThemeSelect>
+                          {quickNotHeldReason === 'Other' && (
+                            <Input
+                              type="text"
+                              value={quickNotHeldCustomReason}
+                              onChange={(e) => setQuickNotHeldCustomReason(e.target.value)}
+                              placeholder="Enter reason for Class Not Held..."
+                              className="h-9 rounded-xl text-xs"
+                            />
+                          )}
                         </div>
 
                         <div className="flex min-w-0 flex-col gap-1.5">
@@ -3233,7 +3256,9 @@ export function PrincipalDashboard() {
                                 type="button"
                                 size="sm"
                                 disabled={
-                                  quickOverrideStatus.isNotHeldUnchanged || quickTimeLock.isLocked
+                                  quickOverrideStatus.isNotHeldUnchanged ||
+                                  quickTimeLock.isLocked ||
+                                  !resolvedQuickNotHeldReason
                                 }
                                 onClick={() => handlePrincipalQuickPeriodAction('not-held')}
                                 className="rounded-full bg-red-600 px-3.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
