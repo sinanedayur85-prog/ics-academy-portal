@@ -48,7 +48,7 @@ import {
   getClassLeadersForClass,
   getClassSemesterTimetable,
   getLocalTodayIsoDate,
-  getUsthadActiveLeaveForDate,
+  getUsthadRegisteredLeaveForPeriod,
   isClassOnOfficialHolidayNowOrDate,
   isNonTeachingTimetableSlot,
   loadActiveOnLeaveStudentsForClass,
@@ -364,13 +364,26 @@ export function ClassLeaderAttendanceCard({
     activePeriodTimeLock.isLocked
 
   const activePeriodUsthadLeave = useMemo(
-    () => getUsthadActiveLeaveForDate(activePeriod.teacher, selectedDate),
-    [activePeriod.teacher, selectedDate, configVersion],
+    () =>
+      getUsthadRegisteredLeaveForPeriod(
+        activePeriod.teacher,
+        selectedDate,
+        activePeriod.time,
+      ),
+    [activePeriod.teacher, activePeriod.time, selectedDate, configVersion],
+  )
+
+  const isExistingActivePeriodConducted = Boolean(
+    existingSubmission &&
+      existingSubmission.sessionStatus !== 'not-held' &&
+      existingSubmission.sessionStatus !== 'substituted' &&
+      Object.keys(existingSubmission.records ?? {}).length > 0,
   )
 
   const isAutoNotHeldByUsthadLeave = Boolean(
     activePeriodUsthadLeave &&
       !isAssignedSubstituteForActivePeriod &&
+      !isExistingActivePeriodConducted &&
       existingSubmission?.sessionStatus !== 'substituted' &&
       draftSessionStatus !== 'substituted',
   )
@@ -686,16 +699,32 @@ export function ClassLeaderAttendanceCard({
   }, [classStudents, draftRecords, isSessionNotHeld])
 
   const periodStatusCountsForDate = useMemo(() => {
+    void configVersion
     let conducted = 0
     let notHeld = 0
     let substituted = 0
     for (const p of periods) {
       if (p.isNonTeaching) continue
       const sub = submissions[`${selectedDate}__${leader.className}__${p.index}`]
-      if (!sub) continue
-      if (sub.sessionStatus === 'not-held') notHeld += 1
-      else if (sub.sessionStatus === 'substituted') substituted += 1
-      else conducted += 1
+      const hasConducted = Boolean(
+        sub &&
+          sub.sessionStatus !== 'not-held' &&
+          sub.sessionStatus !== 'substituted' &&
+          Object.keys(sub.records ?? {}).length > 0,
+      )
+      const isSubstituted = Boolean(sub?.sessionStatus === 'substituted' || sub?.substituteUsthad)
+      const periodUsthadLeave =
+        !isSubstituted && !hasConducted
+          ? getUsthadRegisteredLeaveForPeriod(p.teacher, selectedDate, p.time)
+          : null
+
+      if (isSubstituted) {
+        substituted += 1
+      } else if (periodUsthadLeave || sub?.sessionStatus === 'not-held') {
+        notHeld += 1
+      } else if (sub) {
+        conducted += 1
+      }
     }
     return {
       totalSubmitted: conducted + notHeld + substituted,
@@ -703,7 +732,7 @@ export function ClassLeaderAttendanceCard({
       notHeld,
       substituted,
     }
-  }, [periods, submissions, selectedDate, leader.className])
+  }, [periods, submissions, selectedDate, leader.className, configVersion])
 
   function handleStatusChange(studentId: string, status: PeriodAttendanceStatus) {
     if (isSessionNotHeld || isEditingLocked || onLeaveStudentIds.has(studentId)) return
@@ -1560,7 +1589,9 @@ export function ClassLeaderAttendanceCard({
                 <AlertTriangle className="mt-0.5 size-4 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
                 <span>
                   {isAutoNotHeldByUsthadLeave && activePeriodUsthadLeave
-                    ? `Auto Not Held: ${activePeriodUsthadLeave.usthadName} is currently on leave (${activePeriodUsthadLeave.reason}). All classes remain automatically marked Not Held until campus return or Substitute assignment.`
+                    ? activePeriodUsthadLeave.isReturned && activePeriodUsthadLeave.returnTime
+                      ? `Auto Not Held: ${activePeriodUsthadLeave.usthadName} was on leave (${activePeriodUsthadLeave.reason}) from ${activePeriodUsthadLeave.sinceDate} ${activePeriodUsthadLeave.sinceTime} until ${activePeriodUsthadLeave.returnDate || activePeriodUsthadLeave.sinceDate} ${activePeriodUsthadLeave.returnTime}.`
+                      : `Auto Not Held: ${activePeriodUsthadLeave.usthadName} is on leave (${activePeriodUsthadLeave.reason}) since ${activePeriodUsthadLeave.sinceDate} ${activePeriodUsthadLeave.sinceTime}. Only classes during this leave period are automatically marked Not Held.`
                     : `Student attendance is locked because ${activePeriod.label} (${activePeriod.subject}) was not held.`}
                 </span>
               </div>
@@ -2191,7 +2222,24 @@ export function ClassLeaderAttendanceCard({
               const periodKey = `${selectedDate}__${leader.className}__${period.index}`
               const sub = submissions[periodKey]
               const isSubmitted = Boolean(sub)
-              const sessionState = sub?.sessionStatus ?? (isSubmitted ? 'conducted' : 'pending')
+              const hasConductedRecords = Boolean(
+                sub &&
+                  sub.sessionStatus !== 'not-held' &&
+                  sub.sessionStatus !== 'substituted' &&
+                  Object.keys(sub.records ?? {}).length > 0,
+              )
+              const isPeriodSubstituted = Boolean(
+                sub?.sessionStatus === 'substituted' || sub?.substituteUsthad,
+              )
+              const periodUsthadLeave =
+                !isPeriodSubstituted && !hasConductedRecords
+                  ? getUsthadRegisteredLeaveForPeriod(period.teacher, selectedDate, period.time)
+                  : null
+              const sessionState = isPeriodSubstituted
+                ? 'substituted'
+                : periodUsthadLeave
+                  ? 'not-held'
+                  : (sub?.sessionStatus ?? (isSubmitted ? 'conducted' : 'pending'))
               const isExpanded = expandedPeriodIndex === period.index
               const isOwnedByRestrictedUsthad = restrictedUsthad
                 ? doesUsthadMatchTeacherName(restrictedUsthad, period.teacher)

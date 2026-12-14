@@ -138,7 +138,7 @@ import {
   getNextSuggestedAdmissionNo,
   getNoticeTargetClasses,
   getStudentLeaveExecutiveRecipientIds,
-  getUsthadActiveLeaveForDate,
+  getUsthadRegisteredLeaveForPeriod,
   isClassOnOfficialHolidayNowOrDate,
   isLeaveDateTimeInFuture,
   isNonTeachingTimetableSlot,
@@ -910,12 +910,18 @@ export function PrincipalDashboard() {
         const subKey = `${selectedDate}__${usthad.className}__${periodIndex}`
         const sub = !isNonTeaching ? periodSubmissions[subKey] : undefined
         const usthadLeave = !isNonTeaching
-          ? getUsthadActiveLeaveForDate(slot.teacher, selectedDate)
+          ? getUsthadRegisteredLeaveForPeriod(slot.teacher, selectedDate, p.time)
           : null
         const isSubstituted = Boolean(
           sub?.sessionStatus === 'substituted' || sub?.substituteUsthad,
         )
-        const autoNotHeldByLeave = Boolean(usthadLeave && !isSubstituted)
+        const isAlreadyConducted = Boolean(
+          sub &&
+            sub.sessionStatus !== 'not-held' &&
+            sub.sessionStatus !== 'substituted' &&
+            Object.keys(sub.records ?? {}).length > 0,
+        )
+        const autoNotHeldByLeave = Boolean(usthadLeave && !isSubstituted && !isAlreadyConducted)
         const state: 'conducted' | 'not-held' | 'substituted' | 'pending' | 'break' =
           isNonTeaching
             ? 'break'

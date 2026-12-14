@@ -7,8 +7,8 @@ import {
   getActiveSemester,
   getClassSemesterTimetableByClassName,
   getEffectiveStudentAttendance,
-  getUsthadActiveLeaveForDate,
   getUsthadEffectivePeriodsForDate,
+  getUsthadRegisteredLeaveForPeriod,
   isNonTeachingTimetableSlot,
   loadActiveOnLeaveStudentsForClass,
   loadAttendanceOverrides,
@@ -351,15 +351,23 @@ export async function exportUsthadDailyAttendanceVectorPdf(params: {
   let totalAbsent = 0
   let totalLeave = 0
 
-  const usthadLeaveInfo = getUsthadActiveLeaveForDate(usthad, dateIso)
-
   const enrichedSlots = slots.map((slot) => {
     const key = `${dateIso}__${slot.className}__${slot.periodIndex}`
     const sub = subsMap[key]
+    const slotLeaveInfo = !slot.isSubstituteSlot
+      ? getUsthadRegisteredLeaveForPeriod(usthad, dateIso, slot.time)
+      : null
+    const hasConductedRecords = Boolean(
+      sub &&
+        sub.sessionStatus !== 'not-held' &&
+        sub.sessionStatus !== 'substituted' &&
+        Object.keys(sub.records ?? {}).length > 0,
+    )
     const isAutoNotHeld = Boolean(
-      usthadLeaveInfo &&
+      slotLeaveInfo &&
         !slot.isSubstituteSlot &&
         !slot.substitutedToUsthad &&
+        !hasConductedRecords &&
         sub?.sessionStatus !== 'substituted',
     )
     const counts = isAutoNotHeld
@@ -372,7 +380,7 @@ export async function exportUsthadDailyAttendanceVectorPdf(params: {
       totalAbsent += counts.absent
       totalLeave += counts.leave
     }
-    return { slot, sub, counts, hasRecords, isAutoNotHeld }
+    return { slot, sub, counts, hasRecords, isAutoNotHeld, slotLeaveInfo }
   })
 
   // KPI strip
@@ -539,7 +547,7 @@ export async function exportUsthadDailyAttendanceVectorPdf(params: {
   y += 6
 
   // Detailed Student Attendance Breakdown per Marked Period
-  for (const { slot, sub, counts, hasRecords, isAutoNotHeld } of enrichedSlots) {
+  for (const { slot, sub, counts, hasRecords, isAutoNotHeld, slotLeaveInfo } of enrichedSlots) {
     if (!isAutoNotHeld && (!sub || (!hasRecords && sub.sessionStatus !== 'not-held'))) continue
 
     ensureSpace(22)
@@ -571,7 +579,7 @@ export async function exportUsthadDailyAttendanceVectorPdf(params: {
     pdf.setFontSize(7)
     pdf.setTextColor(isAutoNotHeld || sub?.sessionStatus === 'not-held' ? 185 : 71, isAutoNotHeld || sub?.sessionStatus === 'not-held' ? 28 : 85, isAutoNotHeld || sub?.sessionStatus === 'not-held' ? 28 : 105)
     const metaText = isAutoNotHeld
-      ? `Class Not Held (Auto) · Usthad On Leave (${usthadLeaveInfo?.reason || 'Leave'})`
+      ? `Class Not Held (Auto) · Usthad On Leave (${slotLeaveInfo?.reason || 'Leave'})`
       : sub?.sessionStatus === 'not-held'
         ? `Class Not Held · Reason: ${sub.notHeldReason || 'Not specified'} · Marked by ${sub.markedNotHeldBy || sub.submittedByName}`
         : `Present: ${counts.present}  |  Absent: ${counts.absent}  |  On Leave: ${counts.leave}  |  Submitted by: ${sub?.submittedByName ?? ''}`
@@ -782,8 +790,19 @@ export async function exportPrincipalDailyAttendanceVectorPdf(params: {
         campusTotalPeriods += 1
         const subKey = `${dateIso}__${className}__${periodIndex}`
         const sub = subsMap[subKey]
-        const teacherLeave = getUsthadActiveLeaveForDate(slot.teacher, dateIso)
-        const isAutoNotHeld = Boolean(teacherLeave && sub?.sessionStatus !== 'substituted')
+        const teacherLeave = getUsthadRegisteredLeaveForPeriod(slot.teacher, dateIso, pDef.time)
+        const hasConductedRecords = Boolean(
+          sub &&
+            sub.sessionStatus !== 'not-held' &&
+            sub.sessionStatus !== 'substituted' &&
+            Object.keys(sub.records ?? {}).length > 0,
+        )
+        const isAutoNotHeld = Boolean(
+          teacherLeave &&
+            !hasConductedRecords &&
+            sub?.sessionStatus !== 'substituted' &&
+            !sub?.substituteUsthad,
+        )
         const counts = isAutoNotHeld
           ? summarizeSubmissionCounts(undefined, className, dateIso)
           : summarizeSubmissionCounts(sub, className, dateIso)

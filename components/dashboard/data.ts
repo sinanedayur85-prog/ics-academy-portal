@@ -7969,13 +7969,22 @@ export function parseLeaveDateTimeToMs(
     monthIdx = m - 1
     day = d
   } else {
-    const parts = cleanDate.split(/\s+/)
+    const parts = cleanDate.replace(/,/g, ' ').split(/\s+/).filter(Boolean)
     if (parts.length >= 3) {
-      day = Number.parseInt(parts[0], 10)
-      monthIdx = LEAVE_MONTH_NAMES_SHORT.findIndex(
-        (m) => m.toLowerCase() === parts[1].slice(0, 3).toLowerCase(),
-      )
-      year = Number.parseInt(parts[2], 10)
+      const firstNum = Number.parseInt(parts[0], 10)
+      if (!Number.isNaN(firstNum)) {
+        day = firstNum
+        monthIdx = LEAVE_MONTH_NAMES_SHORT.findIndex(
+          (m) => m.toLowerCase() === parts[1].slice(0, 3).toLowerCase(),
+        )
+        year = Number.parseInt(parts[2], 10)
+      } else {
+        monthIdx = LEAVE_MONTH_NAMES_SHORT.findIndex(
+          (m) => m.toLowerCase() === parts[0].slice(0, 3).toLowerCase(),
+        )
+        day = Number.parseInt(parts[1], 10)
+        year = Number.parseInt(parts[2], 10)
+      }
     }
   }
 
@@ -8489,6 +8498,224 @@ export function getUsthadActiveLeaveForDate(
 
   const cid = getCanonicalUsthadId(usthadOrName.id)
   return activeMap[cid] ?? null
+}
+
+export interface UsthadRegisteredLeaveInterval {
+  startMs: number
+  endMs: number
+  isReturned: boolean
+  departureEntry: UsthadLeaveEntry
+  returnEntry?: UsthadLeaveEntry
+}
+
+export interface UsthadPeriodLeaveMatch extends ActiveUsthadLeaveInfo {
+  isReturned: boolean
+  returnDate?: string
+  returnTime?: string
+}
+
+function parseSinglePeriodClockPart(rawPart: string): {
+  hour: number
+  minute: number
+  mer: 'am' | 'pm' | ''
+} | null {
+  const match = String(rawPart || '')
+    .trim()
+    .match(/^(\d{1,2}):(\d{2})\s*(am|pm)?/i)
+  if (!match) return null
+  const hour = Number.parseInt(match[1], 10)
+  const minute = Number.parseInt(match[2], 10)
+  if (Number.isNaN(hour) || Number.isNaN(minute)) return null
+  const mer = (match[3] || '').toLowerCase() as 'am' | 'pm' | ''
+  return { hour, minute, mer }
+}
+
+/**
+ * Parses a timetable date (`YYYY-MM-DD`) + period time range (e.g. `6:30 am – 7:15 am`, `14:00 – 15:15`)
+ * into local epoch millisecond boundaries `{ startMs, endMs }`.
+ */
+export function parseTimetablePeriodTimeRangeToMs(
+  dateIso: string,
+  periodTimeRange: string,
+): { startMs: number; endMs: number } | null {
+  const cleanDate = String(dateIso || '').trim()
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) return null
+  const [y, m, d] = cleanDate.split('-').map((n) => Number.parseInt(n, 10))
+  if (Number.isNaN(y) || Number.isNaN(m) || Number.isNaN(d)) return null
+
+  const parts = String(periodTimeRange || '')
+    .split(/[–—-]|to/i)
+    .map((s) => s.trim())
+    .filter(Boolean)
+  if (parts.length === 0) return null
+
+  const startParsed = parseSinglePeriodClockPart(parts[0])
+  if (!startParsed) return null
+  const endParsed = parts[1] ? parseSinglePeriodClockPart(parts[1]) : null
+
+  let startHour = startParsed.hour
+  let startMer = startParsed.mer
+  if (!startMer && endParsed?.mer === 'pm' && startHour >= 1 && startHour <= 6) {
+    startMer = 'pm'
+  }
+  if (startMer === 'pm' && startHour < 12) startHour += 12
+  else if (startMer === 'am' && startHour === 12) startHour = 0
+
+  const startMs = new Date(y, m - 1, d, startHour, startParsed.minute, 0, 0).getTime()
+  if (!Number.isFinite(startMs)) return null
+
+  let endMs = startMs + 45 * 60_000
+  if (endParsed) {
+    let endHour = endParsed.hour
+    const endMer = endParsed.mer || startMer
+    if (endMer === 'pm' && endHour < 12) endHour += 12
+    else if (endMer === 'am' && endHour === 12) endHour = 0
+    const candidateEndMs = new Date(y, m - 1, d, endHour, endParsed.minute, 0, 0).getTime()
+    if (Number.isFinite(candidateEndMs) && candidateEndMs > startMs) {
+      endMs = candidateEndMs
+    }
+  }
+
+  return { startMs, endMs }
+}
+
+/**
+ * Pairs an Usthad's registered leave departure (`application`) and campus return (`return`)
+ * records chronologically into exact `[startMs, endMs]` intervals.
+ * Strictly ignores Official Holiday auto-leave notices.
+ */
+export function getUsthadRegisteredLeaveIntervals(
+  usthadId: string,
+): UsthadRegisteredLeaveInterval[] {
+  if (typeof window === 'undefined' || !usthadId) return []
+  const canonical = getCanonicalUsthadId(usthadId)
+  if (!canonical) return []
+
+  const entries = loadUsthadLeaveRecordsLocal(canonical)
+  if (entries.length === 0) return []
+
+  const chronological = [...entries].sort((a, b) => {
+    const aMs = parseLeaveDateTimeToMs(a.dateString, a.timeString, a.createdAtMs || 0)
+    const bMs = parseLeaveDateTimeToMs(b.dateString, b.timeString, b.createdAtMs || 0)
+    if (aMs !== bMs) return aMs - bMs
+    if (a.recordType !== b.recordType) {
+      return a.recordType === 'application' ? -1 : 1
+    }
+    return (a.createdAtMs || 0) - (b.createdAtMs || 0)
+  })
+
+  const intervals: UsthadRegisteredLeaveInterval[] = []
+  let openDeparture: { entry: UsthadLeaveEntry; startMs: number } | null = null
+
+  for (const entry of chronological) {
+    const entryMs = parseLeaveDateTimeToMs(
+      entry.dateString,
+      entry.timeString,
+      entry.createdAtMs || 0,
+    )
+    if (entry.recordType === 'application') {
+      if (openDeparture !== null) {
+        if (entryMs > openDeparture.startMs) {
+          intervals.push({
+            startMs: openDeparture.startMs,
+            endMs: entryMs,
+            isReturned: false,
+            departureEntry: openDeparture.entry,
+          })
+        }
+      }
+      openDeparture = { entry, startMs: entryMs }
+    } else if (entry.recordType === 'return' && openDeparture !== null) {
+      const endMs = Math.max(openDeparture.startMs, entryMs)
+      intervals.push({
+        startMs: openDeparture.startMs,
+        endMs,
+        isReturned: true,
+        departureEntry: openDeparture.entry,
+        returnEntry: entry,
+      })
+      openDeparture = null
+    }
+  }
+
+  if (openDeparture !== null) {
+    intervals.push({
+      startMs: openDeparture.startMs,
+      endMs: Number.POSITIVE_INFINITY,
+      isReturned: false,
+      departureEntry: openDeparture.entry,
+    })
+  }
+
+  return intervals
+}
+
+/**
+ * Returns registered leave info ONLY when a specific scheduled period (`dateIso` + `periodTimeRange`)
+ * falls strictly between the Usthad's registered leave departure time (inclusive) and
+ * campus return time (exclusive).
+ *
+ * - Periods before leave registration time return `null`.
+ * - Periods at or after campus return time return `null`.
+ * - Periods without an actual registered leave (e.g. Official Holidays or no leave) return `null`.
+ */
+export function getUsthadRegisteredLeaveForPeriod(
+  usthadOrName: ClassUsthad | string | null | undefined,
+  dateIso: string,
+  periodTimeRange: string,
+): UsthadPeriodLeaveMatch | null {
+  if (typeof window === 'undefined' || !usthadOrName) return null
+
+  const periodRange = parseTimetablePeriodTimeRangeToMs(dateIso, periodTimeRange)
+  if (!periodRange) return null
+
+  let canonicalId = ''
+  let matchedProfile: ClassUsthad | undefined
+
+  if (typeof usthadOrName === 'string') {
+    matchedProfile = resolveUsthadProfileByTeacherName(usthadOrName)
+    canonicalId = matchedProfile
+      ? getCanonicalUsthadId(matchedProfile.id)
+      : getCanonicalUsthadId(usthadOrName)
+  } else {
+    matchedProfile = usthadOrName
+    canonicalId = getCanonicalUsthadId(usthadOrName.id)
+  }
+
+  if (!canonicalId) return null
+
+  const intervals = getUsthadRegisteredLeaveIntervals(canonicalId)
+  if (intervals.length === 0) return null
+
+  const matchedInterval = intervals.find(
+    (interval) =>
+      periodRange.startMs >= interval.startMs && periodRange.startMs < interval.endMs,
+  )
+  if (!matchedInterval) return null
+
+  const dep = matchedInterval.departureEntry
+  const ret = matchedInterval.returnEntry
+  const actorMeta = extractLeaveActorMeta(dep)
+  const cleanReason = getCleanLeaveReason(dep.reason)
+
+  return {
+    usthadId: canonicalId,
+    usthadName: dep.usthadName || matchedProfile?.name || 'Usthad',
+    staffId: dep.staffId || matchedProfile?.staffId || '',
+    reason: cleanReason || 'On Leave',
+    details: dep.details?.trim() || '',
+    sinceDate: String(dep.dateString ?? ''),
+    sinceTime: String(dep.timeString ?? ''),
+    recordedById: actorMeta?.id || dep.recordedById,
+    recordedByName: actorMeta?.displayLabel || dep.recordedByName,
+    recordedByRole: dep.recordedByRole,
+    createdAtMs: dep.createdAtMs,
+    isHolidayAuto: false,
+    entry: dep,
+    isReturned: matchedInterval.isReturned,
+    returnDate: ret ? String(ret.dateString ?? '') : undefined,
+    returnTime: ret ? String(ret.timeString ?? '') : undefined,
+  }
 }
 
 export function getUsthadWeekendExemptionStatus(

@@ -115,6 +115,7 @@ import {
   getUsthadEffectivePeriodsForDate,
   getUsthadLeaveAuthorizedClasses,
   getUsthadOfficialHolidayStatus,
+  getUsthadRegisteredLeaveForPeriod,
   getUsthadScheduledPeriodsAcrossClasses,
   getUsthadTeachingClasses,
   getUsthadWeekendExemptionStatus,
@@ -804,11 +805,6 @@ export function UsthadDashboard() {
     void usthadLeaveVersion
     return getUsthadActiveLeaveForDate(liveBaseUsthad)
   }, [liveBaseUsthad, usthadLeaveVersion])
-
-  const myActiveUsthadLeaveForSelectedDate = useMemo(() => {
-    void usthadLeaveVersion
-    return getUsthadActiveLeaveForDate(liveBaseUsthad, periodAttendanceDate)
-  }, [liveBaseUsthad, periodAttendanceDate, usthadLeaveVersion])
 
   const myTimeStats = useMemo(() => {
     void usthadLeaveVersion
@@ -3159,10 +3155,24 @@ export function UsthadDashboard() {
                   const hasMarkedSubstituteAttendance =
                     slotSub?.sessionStatus === 'substituted' &&
                     Object.keys(slotSub.records ?? {}).length > 0
+                  const hasRecordedConductedAttendance = Boolean(
+                    slotSub &&
+                      slotSub.sessionStatus !== 'not-held' &&
+                      slotSub.sessionStatus !== 'substituted' &&
+                      Object.keys(slotSub.records ?? {}).length > 0,
+                  )
+                  const slotRegisteredLeave = !slot.isSubstituteSlot
+                    ? getUsthadRegisteredLeaveForPeriod(
+                        liveBaseUsthad,
+                        periodAttendanceDate,
+                        slot.time,
+                      )
+                    : null
                   const isAutoNotHeldBecauseUsthadOnLeave = Boolean(
-                    myActiveUsthadLeaveForSelectedDate &&
+                    slotRegisteredLeave &&
                       !slot.isSubstituteSlot &&
                       !slot.substitutedToUsthad &&
+                      !hasRecordedConductedAttendance &&
                       slotSub?.sessionStatus !== 'substituted',
                   )
                   const slotStatus = isAutoNotHeldBecauseUsthadOnLeave
