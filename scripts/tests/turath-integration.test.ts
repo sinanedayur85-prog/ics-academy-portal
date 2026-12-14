@@ -10,6 +10,7 @@ export async function runTurathIntegrationTests(): Promise<number> {
     const {
       clearTurathSearchCache,
       deriveTurathArabicQuery,
+      deriveTurathSearchPlan,
       formatTurathSourcesForSystemPrompt,
       getTurathApiKey,
       searchTurathShamelaCorpus,
@@ -34,18 +35,40 @@ export async function runTurathIntegrationTests(): Promise<number> {
         },
       },
       {
-        name: 'deriveTurathArabicQuery maps Malayalam & English Kitab queries directly to Classical Arabic',
+        name: 'deriveTurathSearchPlan maps Malayalam & English Kitab queries to verified book IDs and clean Classical Arabic keywords',
         async fn() {
           assert.equal(await deriveTurathArabicQuery('ഹായ്', 'usthad'), null)
           assert.equal(await deriveTurathArabicQuery('السلام عليكم', 'usthad'), null)
 
-          const mlFiqh = await deriveTurathArabicQuery('ഫത്ഹുൽ മുഈൻ പ്രകാരം വുളൂഅ് ശർത്വുകൾ എന്തൊക്കെയാണ്?', 'usthad')
-          assert.ok(mlFiqh && mlFiqh.includes('فتح المعين'), `Expected فتح المعين in "${mlFiqh}"`)
-          assert.ok(mlFiqh.includes('الوضوء'), `Expected الوضوء in "${mlFiqh}"`)
+          const mlPlan = await deriveTurathSearchPlan(
+            'ഫത്ഹുൽ മുഈൻ പ്രകാരം വുളൂഅ് ശർത്വുകൾ എന്തൊക്കെയാണ്?',
+            'usthad',
+          )
+          assert.ok(mlPlan, 'Expected search plan for Malayalam Fathul Mueen query')
+          assert.ok(mlPlan.bookIds.includes(11327), `Expected Fathul Mueen bookId 11327 in [${mlPlan.bookIds}]`)
+          assert.equal(mlPlan.catId, 16)
+          assert.ok(mlPlan.query.includes('الوضوء'), `Expected الوضوء in "${mlPlan.query}"`)
+          assert.ok(mlPlan.query.includes('شروط'), `Expected شروط in "${mlPlan.query}"`)
+          assert.equal(
+            mlPlan.query.includes('فتح المعين'),
+            false,
+            'Book title must not pollute full-text q= query',
+          )
 
-          const enKitab = await deriveTurathArabicQuery('What does Tuhfatul Muhtaj say about Tayammum?', 'usthad')
-          assert.ok(enKitab && enKitab.includes('تحفة المحتاج'))
-          assert.ok(enKitab.includes('شروط التيمم'))
+          const enPlan = await deriveTurathSearchPlan(
+            'What does Tuhfatul Muhtaj say about Tayammum?',
+            'usthad',
+          )
+          assert.ok(enPlan, 'Expected search plan for English Tuhfatul Muhtaj query')
+          assert.ok(enPlan.bookIds.includes(9059), `Expected Tuhfatul Muhtaj bookId 9059 in [${enPlan.bookIds}]`)
+          assert.equal(enPlan.catId, 16)
+          assert.ok(enPlan.query.includes('التيمم'), `Expected التيمم in "${enPlan.query}"`)
+
+          const mlQuery = await deriveTurathArabicQuery(
+            'ഫത്ഹുൽ മുഈൻ പ്രകാരം വുളൂഅ് ശർത്വുകൾ എന്തൊക്കെയാണ്?',
+            'usthad',
+          )
+          assert.equal(mlQuery, mlPlan.query)
         },
       },
       {

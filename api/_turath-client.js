@@ -13,31 +13,31 @@ const turathSearchCache = new Map()
  */
 const KITAB_BOOK_MAPPINGS = [
   {
-    pattern: /ഫത്ഹു(?:ൽ|ല്)\s*മുഈ(?:ൻ|ന)|fath(?:ul| al[- ]?)?mu['’]?[ei]+n|فتح\s+المعين/i,
+    pattern: /ഫത്ഹു(?:ൽ|ല്)\s*മുഈ(?:ൻ|ന)|fath(?:ul|\s+al[- ]?)?\s*mu['’]?[ei]+n|فتح\s+المعين/i,
     bookIds: [11327, 963], // فتح المعين + إعانة الطالبين
     catId: 16,
     stripArabic: /فتح\s+المعين|بشرح\s+قرة\s+العين|قرة\s+العين/g,
   },
   {
-    pattern: /ഇആനത|i['’]?anat(?:ul| al[- ]?)?talibin|إعانة\s+الطالبين/i,
+    pattern: /ഇആനത|i['’]?anat(?:ul|\s+al[- ]?)?\s*talibin|إعانة\s+الطالبين/i,
     bookIds: [963, 11327],
     catId: 16,
     stripArabic: /إعانة\s+الطالبين/g,
   },
   {
-    pattern: /തുഹ്ഫ|tuhfa(?:tul|h|t al[- ]?)?muhtaj|تحفة\s+المحتاج/i,
+    pattern: /തുഹ്ഫ|tuhfa(?:tul|h|t\s+al[- ]?)?\s*muhtaj|تحفة\s+المحتاج/i,
     bookIds: [9059], // تحفة المحتاج في شرح المنهاج وحواشي الشرواني والعبادي
     catId: 16,
     stripArabic: /تحفة\s+المحتاج/g,
   },
   {
-    pattern: /നിഹായ|nihaya(?:tul|h|t al[- ]?)?muhtaj|نهاية\s+المحتاج/i,
+    pattern: /നിഹായ|nihaya(?:tul|h|t\s+al[- ]?)?\s*muhtaj|نهاية\s+المحتاج/i,
     bookIds: [3565], // نهاية المحتاج إلى شرح المنهاج
     catId: 16,
     stripArabic: /نهاية\s+المحتاج/g,
   },
   {
-    pattern: /മുഗ്നി|mughni\s*al[- ]?muhtaj|مغني\s+المحتاج/i,
+    pattern: /മുഗ്നി|mughni\s*(?:al[- ]?)?\s*muhtaj|مغني\s+المحتاج/i,
     bookIds: [11444], // مغني المحتاج
     catId: 16,
     stripArabic: /مغني\s+المحتاج/g,
@@ -520,7 +520,7 @@ function parseTurathRowToSource(row, requestedBookIdsSet, preferredCatId) {
   if (!bookName) return null
 
   const rawExcerpt = stripTurathHtml(row.text || row.snip || '')
-  if (!rawExcerpt || rawExcerpt.length < 25) return null
+  if (!rawExcerpt || rawExcerpt.length < 12) return null
 
   const catId = Number(row?.cat_id)
   const pageIdNum = Number(metaObj.page_id)
