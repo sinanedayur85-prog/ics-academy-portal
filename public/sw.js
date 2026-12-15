@@ -1,5 +1,5 @@
 // ICS Academy Service Worker for Instant Black Launch, Offline Support & Real-Time Web Push (Android + iOS Home Screen PWA)
-const CACHE_NAME = 'ics-academy-pwa-v41';
+const CACHE_NAME = 'ics-academy-pwa-v42';
 const RTDB_BASE_URL = 'https://ics-academy-push-default-rtdb.asia-southeast1.firebasedatabase.app';
 const PRECACHE_URLS = [
   '/',
@@ -149,10 +149,11 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 2. Hashed static bundles, fonts & icons (/assets/*, /fonts/*, /icons/*, /images/*)
+  // 2. Hashed static bundles, fonts, audio & icons (/assets/*, /fonts/*, /audio/*, /icons/*, /images/*)
   if (
     url.pathname.startsWith('/assets/') ||
     url.pathname.startsWith('/fonts/') ||
+    url.pathname.startsWith('/audio/') ||
     url.pathname.startsWith('/icons/') ||
     url.pathname.startsWith('/images/')
   ) {

@@ -36,7 +36,14 @@ import {
   X,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { fetchTtsSpeechAudio } from '@/lib/ai-chat-client'
+import {
+  downloadOrbitOfflineVoicePack,
+  fetchTtsSpeechAudio,
+} from '@/lib/ai-chat-client'
+import {
+  listOfflineSavedOrbitClipIds,
+  probeBundledGuideClipIds,
+} from '@/lib/orbit-offline-cache'
 import {
   ALL_GUIDE_ROLES,
   GUIDE_CHAPTERS_BY_ROLE,
@@ -1355,6 +1362,10 @@ export function AppVideoGuideModal({
   const [isMuted, setIsMuted] = useState(false)
   const [progressPercent, setProgressPercent] = useState(0)
   const [autoAdvanceChapters, setAutoAdvanceChapters] = useState(true)
+  const [offlineSavedIds, setOfflineSavedIds] = useState<Set<string>>(new Set())
+  const [isDownloadingPack, setIsDownloadingPack] = useState(false)
+  const [packProgress, setPackProgress] = useState<{ done: number; total: number } | null>(null)
+  const [packStatusNote, setPackStatusNote] = useState<string | null>(null)
 
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const objectUrlRef = useRef<string | null>(null)
@@ -1362,6 +1373,7 @@ export function AppVideoGuideModal({
   const webAudioTimerRef = useRef<number | null>(null)
   const visualTimerRef = useRef<number | null>(null)
   const playSessionRef = useRef<number>(0)
+  const cancelPackRef = useRef<boolean>(false)
 
   const chapters = useMemo(
     () => GUIDE_CHAPTERS_BY_ROLE[activeRole] ?? GUIDE_CHAPTERS_BY_ROLE.student,
@@ -1473,24 +1485,49 @@ export function AppVideoGuideModal({
       }
 
       setIsLoadingAudio(true)
+      const clipId = `guide:${chapter.id}`
+      const staticUrl = `/audio/orbit/guide/${chapter.id}.mp3`
       const ttsData = await fetchTtsSpeechAudio({
         text: chapter.voiceScript,
         language: 'ml',
         voiceName: 'Orbit',
+        clipId,
+        staticUrl,
       })
 
       if (sessionId !== playSessionRef.current) return
       setIsLoadingAudio(false)
 
+      if (ttsData?.audioBase64) {
+        setOfflineSavedIds((prev) => {
+          if (prev.has(clipId)) return prev
+          const next = new Set(prev)
+          next.add(clipId)
+          return next
+        })
+      }
+
       const scheduleNextPrefetch = () => {
         const nextChapter = roleChapters[targetIdx + 1]
         if (!nextChapter) return
+        const nextClipId = `guide:${nextChapter.id}`
         window.setTimeout(() => {
           if (sessionId !== playSessionRef.current) return
           void fetchTtsSpeechAudio({
             text: nextChapter.voiceScript,
             language: 'ml',
             voiceName: 'Orbit',
+            clipId: nextClipId,
+            staticUrl: `/audio/orbit/guide/${nextChapter.id}.mp3`,
+          }).then((res) => {
+            if (res?.audioBase64) {
+              setOfflineSavedIds((prev) => {
+                if (prev.has(nextClipId)) return prev
+                const next = new Set(prev)
+                next.add(nextClipId)
+                return next
+              })
+            }
           })
         }, 2800)
       }
@@ -1604,19 +1641,85 @@ export function AppVideoGuideModal({
     [autoAdvanceChapters, isMuted, stopAllAudioAndTimers],
   )
 
+  const refreshOfflineSavedStatus = useCallback(async () => {
+    const allIds = ALL_GUIDE_ROLES.flatMap((r) =>
+      (GUIDE_CHAPTERS_BY_ROLE[r] ?? []).map((c) => c.id),
+    )
+    const [dbIds, bundledIds] = await Promise.all([
+      listOfflineSavedOrbitClipIds(),
+      probeBundledGuideClipIds(allIds),
+    ])
+    const merged = new Set<string>()
+    dbIds.forEach((id) => merged.add(id))
+    bundledIds.forEach((id) => merged.add(id))
+    setOfflineSavedIds(merged)
+  }, [])
+
+  const handleDownloadRoleOfflinePack = useCallback(async () => {
+    if (isDownloadingPack) {
+      cancelPackRef.current = true
+      return
+    }
+    unlockAndroidAudioOnGesture()
+    cancelPackRef.current = false
+    setIsDownloadingPack(true)
+    setPackStatusNote(null)
+
+    const items = chapters.map((ch) => ({
+      clipId: `guide:${ch.id}`,
+      text: ch.voiceScript,
+      language: 'ml' as const,
+      staticUrl: `/audio/orbit/guide/${ch.id}.mp3`,
+    }))
+    setPackProgress({ done: 0, total: items.length })
+
+    const res = await downloadOrbitOfflineVoicePack(items, {
+      shouldCancel: () => cancelPackRef.current,
+      onProgress: (done, total, savedClipId) => {
+        setPackProgress({ done, total })
+        if (savedClipId) {
+          setOfflineSavedIds((prev) => {
+            if (prev.has(savedClipId)) return prev
+            const next = new Set(prev)
+            next.add(savedClipId)
+            return next
+          })
+        }
+      },
+    })
+
+    setIsDownloadingPack(false)
+    setPackProgress(null)
+    if (res.saved >= res.total) {
+      setPackStatusNote('എല്ലാ അധ്യായങ്ങളും ഓഫ്‌ലൈൻ ഓർബിറ്റ് ശബ്ദത്തിൽ സേവ് ചെയ്തു ✓')
+    } else if (res.failed > 0) {
+      setPackStatusNote(
+        `${res.saved}/${res.total} സേവ് ചെയ്തു — ഓർബിറ്റ് സെർവർ തിരക്കിലായതിനാൽ ബാക്കി അൽപസമയം കഴിഞ്ഞ് വീണ്ടും ശ്രമിക്കാം`,
+      )
+    }
+  }, [chapters, isDownloadingPack])
+
   useEffect(() => {
     setMounted(true)
     unlockAndroidAudioOnGesture()
+    void refreshOfflineSavedStatus()
     const timer = window.setTimeout(() => {
       void startChapterNarration(initialRole, 0)
     }, 120)
     return () => {
+      cancelPackRef.current = true
       window.clearTimeout(timer)
       stopAllAudioAndTimers()
     }
-  }, [initialRole, startChapterNarration, stopAllAudioAndTimers])
+  }, [initialRole, refreshOfflineSavedStatus, startChapterNarration, stopAllAudioAndTimers])
 
   if (!mounted || typeof document === 'undefined') return null
+
+  const roleSavedCount = chapters.filter((ch) =>
+    offlineSavedIds.has(`guide:${ch.id}`),
+  ).length
+  const isRoleFullyOffline =
+    chapters.length > 0 && roleSavedCount >= chapters.length
 
   const ChapterIcon = currentChapter.icon
 
@@ -1701,10 +1804,51 @@ export function AppVideoGuideModal({
             })}
           </div>
 
-          <p className="font-malayalam text-[11px] leading-relaxed text-muted-foreground">
-            <strong className="text-foreground">{ROLE_LABELS[activeRole]}:</strong>{' '}
-            {ROLE_DESCRIPTIONS[activeRole]}
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="font-malayalam text-[11px] leading-relaxed text-muted-foreground">
+              <strong className="text-foreground">{ROLE_LABELS[activeRole]}:</strong>{' '}
+              {ROLE_DESCRIPTIONS[activeRole]}
+            </p>
+            <button
+              type="button"
+              onClick={() => void handleDownloadRoleOfflinePack()}
+              disabled={isRoleFullyOffline && !isDownloadingPack}
+              className={cn(
+                'inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-xl px-3 py-1 font-malayalam text-[11px] font-bold transition-all active:scale-[0.98]',
+                isRoleFullyOffline
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  : isDownloadingPack
+                    ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                    : 'bg-[#0095F6]/12 text-[#0077CC] hover:bg-[#0095F6]/20 dark:text-[#38BDF8]',
+              )}
+            >
+              {isDownloadingPack ? (
+                <>
+                  <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                  <span>
+                    ഓഫ്‌ലൈൻ സേവ് ({packProgress?.done ?? 0}/{packProgress?.total ?? chapters.length})
+                  </span>
+                </>
+              ) : isRoleFullyOffline ? (
+                <>
+                  <CheckCircle2 className="size-3.5" aria-hidden="true" />
+                  <span>ഓഫ്‌ലൈൻ ഓർബിറ്റ് റെഡി ({roleSavedCount}/{chapters.length})</span>
+                </>
+              ) : (
+                <>
+                  <Download className="size-3.5" aria-hidden="true" />
+                  <span>
+                    ഓഫ്‌ലൈൻ ഓർബിറ്റ് സേവ് ({roleSavedCount}/{chapters.length})
+                  </span>
+                </>
+              )}
+            </button>
+          </div>
+          {packStatusNote && (
+            <p className="font-malayalam text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+              {packStatusNote}
+            </p>
+          )}
         </div>
 
         {/* Main Scrollable Content */}
@@ -1713,6 +1857,7 @@ export function AppVideoGuideModal({
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {chapters.map((ch, idx) => {
               const active = idx === chapterIndex
+              const isCachedOffline = offlineSavedIds.has(`guide:${ch.id}`)
               const ChIcon = ch.icon
               return (
                 <button
@@ -1733,6 +1878,12 @@ export function AppVideoGuideModal({
                   <span>
                     {ch.chapterNumber}. {ch.shortTitle}
                   </span>
+                  {isCachedOffline && (
+                    <span
+                      title="ഓഫ്‌ലൈൻ ഓർബിറ്റ് സേവ് ചെയ്തു"
+                      className="size-1.5 rounded-full bg-emerald-500 shrink-0"
+                    />
+                  )}
                 </button>
               )
             })}

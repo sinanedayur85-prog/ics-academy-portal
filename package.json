@@ -15,7 +15,8 @@
     "test:leave": "tsx scripts/tests/leave-register-sync.test.ts",
     "test:alarms": "tsx scripts/tests/five-pm-alarm-suppression.test.ts",
     "cap:add:android": "npx cap add android",
-    "cap:sync": "npm run build && npx cap sync android"
+    "cap:sync": "npm run build && npx cap sync android",
+    "download:orbit-voices": "tsx scripts/download-orbit-offline-pack.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

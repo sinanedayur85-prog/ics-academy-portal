@@ -426,11 +426,22 @@ async function speakArabicOrbitVoice(
   }
 
   try {
-    const ttsData = await fetchTtsSpeechAudio({
+    let ttsData = await fetchTtsSpeechAudio({
       text,
       language: 'ar',
       voiceName: 'Orbit',
     })
+    if (!ttsData?.audioBase64) {
+      // Offline failsafe: try generic pre-bundled Arabic Orbit clip if bundled in the app
+      ttsData = await fetchTtsSpeechAudio({
+        text: 'يا مدرس، يرجى تسجيل حضور طلاب فصل هذه الحصة اليوم.',
+        language: 'ar',
+        voiceName: 'Orbit',
+        clipId: 'alarm:generic',
+        staticUrl: '/audio/orbit/alarm/generic.mp3',
+        offlineOnly: true,
+      })
+    }
     if (
       ttsData?.audioBase64 &&
       ttsData.voiceUsed &&

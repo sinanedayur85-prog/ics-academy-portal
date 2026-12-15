@@ -515,6 +515,33 @@ public class ClassAlarmService extends Service {
                 }
             }
 
+            // Tier 1: Check pre-bundled offline Orbit MP3 inside APK assets (instant, zero network)
+            String[] assetCandidates = new String[]{
+                "public/audio/orbit/alarm/orbit_" + hash + ".mp3",
+                "public/audio/orbit/alarm/" + hash + ".mp3",
+            };
+            for (String assetPath : assetCandidates) {
+                try (InputStream assetIn = ctx.getAssets().open(assetPath)) {
+                    File tmp = new File(cacheDir, mp3File.getName() + "." + Thread.currentThread().getId() + ".asset.tmp");
+                    try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = assetIn.read(buf)) > 0) {
+                            fos.write(buf, 0, n);
+                        }
+                    }
+                    if (tmp.exists() && tmp.length() > 1000L) {
+                        synchronized (ORBIT_CACHE_LOCK) {
+                            if (tmp.renameTo(mp3File) || (mp3File.exists() && mp3File.length() > 1000L)) {
+                                return mp3File;
+                            }
+                            tmp.delete();
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+
             HttpURLConnection conn = null;
             try {
                 URL url = new URL(ORBIT_TTS_ENDPOINT);
@@ -573,15 +600,6 @@ public class ClassAlarmService extends Service {
                                     }
                                     tmp.delete();
                                 }
-                            } else {
-                                // Do not permanently cache non-Orbit fallback so real Gemini Orbit is retried next time
-                                File tempFallback = new File(cacheDir, "orbit_temp_" + hash + (isMp3 ? ".mp3" : ".wav"));
-                                try (FileOutputStream fos = new FileOutputStream(tempFallback)) {
-                                    fos.write(audioBytes);
-                                }
-                                if (tempFallback.exists() && tempFallback.length() > 1000L) {
-                                    return tempFallback;
-                                }
                             }
                         }
                     }
@@ -593,6 +611,30 @@ public class ClassAlarmService extends Service {
                     } catch (Exception ignored) {
                     }
                 }
+            }
+
+            // Offline failsafe: if network failed, try generic pre-bundled Arabic Orbit clip if present in APK
+            try (InputStream genericIn = ctx.getAssets().open("public/audio/orbit/alarm/generic.mp3")) {
+                File genericFile = new File(cacheDir, "orbit_generic_ar.mp3");
+                if (!genericFile.exists() || genericFile.length() <= 1000L) {
+                    File tmp = new File(cacheDir, "orbit_generic_ar." + Thread.currentThread().getId() + ".tmp");
+                    try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = genericIn.read(buf)) > 0) {
+                            fos.write(buf, 0, n);
+                        }
+                    }
+                    synchronized (ORBIT_CACHE_LOCK) {
+                        if (!tmp.renameTo(genericFile) && tmp.exists()) {
+                            tmp.delete();
+                        }
+                    }
+                }
+                if (genericFile.exists() && genericFile.length() > 1000L) {
+                    return genericFile;
+                }
+            } catch (Exception ignored) {
             }
         } catch (Exception ignored) {
         }

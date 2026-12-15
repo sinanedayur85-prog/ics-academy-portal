@@ -22,6 +22,69 @@ async function synthesizeWithGeminiSdk(apiKey, modelName, language, text) {
         ? 'Deep, warm, clear adult male English narrator speaking naturally'
         : 'Deep, warm, clear adult male Malayalam narrator explaining app features naturally step by step'
 
+  const langTag = language === 'ar' ? 'ar-XA' : language === 'en' ? 'en-US' : 'ml-IN'
+
+  // 1. Primary path: Gemini 3.8 TTS Interactions API (v1beta, unary WAV)
+  try {
+    if (ttsAi?.interactions && typeof ttsAi.interactions.create === 'function') {
+      const interaction = await ttsAi.interactions.create({
+        model: modelName,
+        input: [
+          {
+            type: 'text',
+            text,
+            annotations: [
+              {
+                type: 'speech_metadata',
+                style,
+              },
+            ],
+          },
+        ],
+        response_format: { type: 'audio' },
+        generation_config: {
+          speech_config: [
+            {
+              language: langTag,
+              voice: 'Orbit',
+            },
+          ],
+        },
+        store: false,
+      })
+
+      const outAudio = interaction?.output_audio
+      if (outAudio?.data) {
+        const rawBuf = Buffer.from(outAudio.data, 'base64')
+        const rawMime = String(outAudio.mime_type || 'audio/wav')
+        if (
+          rawMime.toLowerCase().includes('l16') ||
+          rawMime.toLowerCase().includes('pcm') ||
+          rawBuf.subarray(0, 4).toString('ascii') !== 'RIFF'
+        ) {
+          const wavBuf = wrapPcm24kToWavBuffer(rawBuf)
+          return {
+            audioBase64: wavBuf.toString('base64'),
+            mimeType: 'audio/wav',
+            voiceUsed: 'Orbit',
+          }
+        }
+        return {
+          audioBase64: outAudio.data,
+          mimeType: 'audio/wav',
+          voiceUsed: 'Orbit',
+        }
+      }
+    }
+  } catch (interactionErr) {
+    const errMsg = interactionErr instanceof Error ? interactionErr.message : String(interactionErr)
+    if (/429|RESOURCE_EXHAUSTED|quota/i.test(errMsg)) {
+      throw interactionErr
+    }
+    // Fall through to models.generateContent for compatibility
+  }
+
+  // 2. Secondary path: models.generateContent with Orbit prebuiltVoiceConfig
   const response = await ttsAi.models.generateContent({
     model: modelName,
     contents: [
@@ -106,15 +169,18 @@ export default async function handler(req, res) {
     const selectedVoice = 'Orbit'
     const cacheKey = `orbit-only-v6:${selectedVoice}:${language}:${cleanText}`
     if (memoryCache.has(cacheKey)) {
+      res.setHeader('Cache-Control', 'public, max-age=86400')
       res.status(200).json(memoryCache.get(cacheKey))
       return
     }
 
     const apiKeys = getGeminiApiKeys({ excludeCoolingDown: true })
     let lastErrorMsg = 'Orbit voice service unavailable.'
+    let sawQuotaError = false
 
     for (let pass = 0; pass < 2; pass++) {
       if (pass > 0) {
+        if (sawQuotaError) break
         await sleep(650)
       }
       for (const modelName of ORBIT_TTS_MODELS) {
@@ -131,11 +197,15 @@ export default async function handler(req, res) {
               if (firstKey) memoryCache.delete(firstKey)
             }
             memoryCache.set(cacheKey, payload)
+            res.setHeader('Cache-Control', 'public, max-age=86400')
             res.status(200).json(payload)
             return
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err)
             lastErrorMsg = msg
+            if (/429|RESOURCE_EXHAUSTED|quota/i.test(msg)) {
+              sawQuotaError = true
+            }
             if (/API_KEY_INVALID|API key not valid|PERMISSION_DENIED/i.test(msg)) {
               markGeminiKeyInvalid(apiKey)
             }
@@ -145,9 +215,10 @@ export default async function handler(req, res) {
       }
     }
 
-    // Never fall back to Google Translate female TTS — return 503 so client retries Orbit cleanly
+    // Never fall back to Google Translate female TTS — return 503 so client handles Orbit cleanly
     res.status(503).json({
       error: 'Orbit voice is temporarily busy. Please try again in a moment.',
+      quotaExceeded: sawQuotaError,
       detail: lastErrorMsg.slice(0, 140),
     })
   } catch (err) {

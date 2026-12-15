@@ -1,5 +1,12 @@
 'use client'
 
+import {
+  computeOrbitCacheKey,
+  loadBundledOrbitAudio,
+  readOrbitClipFromOfflineDb,
+  saveOrbitClipToOfflineDb,
+} from '@/lib/orbit-offline-cache'
+
 export type ChatRole = 'usthad' | 'academic' | 'language' | 'campus'
 export type ChatLanguage = 'ml' | 'en' | 'ar' | 'ur' | 'es' | 'de'
 export type ChatModelTier = 'flash' | 'flash-lite'
@@ -578,77 +585,260 @@ export async function normalizeSpokenVoiceText(payload: {
 
 const clientTtsAudioCache = new Map<
   string,
-  { audioBase64: string; mimeType: string; voiceUsed?: string }
+  {
+    audioBase64: string
+    mimeType: string
+    voiceUsed?: string
+    source?: 'memory' | 'bundled' | 'offline-db' | 'network'
+  }
 >()
 
-export async function fetchTtsSpeechAudio(payload: {
+const inFlightTtsRequests = new Map<
+  string,
+  Promise<{
+    audioBase64: string
+    mimeType: string
+    voiceUsed?: string
+    source?: 'memory' | 'bundled' | 'offline-db' | 'network'
+  } | null>
+>()
+
+export interface OrbitTtsPayload {
   text: string
   language?: 'ml' | 'en' | 'ar'
   voiceGender?: 'male' | 'female'
   voiceName?: string
-}): Promise<{ audioBase64: string; mimeType: string; voiceUsed?: string } | null> {
+  /** Optional stable clip identifier (e.g. 'guide:st-profile') for offline caching & bundled MP3 lookup */
+  clipId?: string
+  /** Optional static pre-bundled audio URL (e.g. '/audio/orbit/guide/st-profile.mp3') */
+  staticUrl?: string
+  /** If true, ONLY check local memory / bundled MP3 / IndexedDB without hitting network */
+  offlineOnly?: boolean
+}
+
+export interface OrbitTtsResult {
+  audioBase64: string
+  mimeType: string
+  voiceUsed?: string
+  source?: 'memory' | 'bundled' | 'offline-db' | 'network'
+}
+
+export async function fetchTtsSpeechAudio(
+  payload: OrbitTtsPayload,
+): Promise<OrbitTtsResult | null> {
   const clean = payload.text.trim()
   if (!clean) return null
 
   const voiceName = 'Orbit'
   const lang = payload.language ?? 'ml'
-  const cacheKey = `orbit-only-v6:${voiceName}:${lang}:${clean}`
-  const cached = clientTtsAudioCache.get(cacheKey)
-  if (cached) return cached
+  const clipId = payload.clipId?.trim() || undefined
+  const primaryKey = computeOrbitCacheKey(lang, clean, clipId)
+  const textKey = computeOrbitCacheKey(lang, clean)
 
-  const urls = getCandidateApiUrls('/api/ai/tts')
+  // 1. Instant in-memory hit (0ms)
+  const memHit =
+    clientTtsAudioCache.get(primaryKey) ?? clientTtsAudioCache.get(textKey)
+  if (memHit) {
+    return { ...memHit, source: 'memory' }
+  }
 
-  // Strictly require authentic Orbit male voice — NEVER return fallback-raw or female TTS
-  for (let attempt = 0; attempt < 3; attempt++) {
-    if (attempt > 0) {
-      await sleepWithAbort(attempt === 1 ? 850 : 1800)
-    }
-
-    for (const url of urls) {
-      const controller = new AbortController()
-      const timeoutId = setTimeout(() => controller.abort(), 36000)
-
-      try {
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({
-            text: clean,
-            language: lang,
-            voiceName,
-          }),
-        })
-        clearTimeout(timeoutId)
-
-        const contentType = res.headers.get('content-type') || ''
-        if (res.ok && contentType.includes('application/json')) {
-          const data = (await res.json()) as {
-            audioBase64?: string
-            mimeType?: string
-            voiceUsed?: string
-          }
-          const resolvedVoice = (data?.voiceUsed || '').trim()
-          if (
-            data?.audioBase64 &&
-            resolvedVoice &&
-            resolvedVoice.toLowerCase() === 'orbit'
-          ) {
-            const result = {
-              audioBase64: data.audioBase64,
-              mimeType: data.mimeType || 'audio/wav',
-              voiceUsed: 'Orbit',
-            }
-            clientTtsAudioCache.set(cacheKey, result)
-            return result
-          }
-        }
-      } catch {
-        clearTimeout(timeoutId)
-      }
+  // 2. Instant pre-bundled static Orbit MP3 (/audio/orbit/...) (<5ms, 100% offline)
+  if (payload.staticUrl) {
+    const bundled = await loadBundledOrbitAudio(payload.staticUrl)
+    if (bundled) {
+      clientTtsAudioCache.set(primaryKey, bundled)
+      clientTtsAudioCache.set(textKey, bundled)
+      return bundled
     }
   }
 
-  return null
+  // 3. Permanent on-device IndexedDB offline storage (<10ms, survives restarts & airplane mode)
+  const offlineDbHit = await readOrbitClipFromOfflineDb(primaryKey, textKey)
+  if (offlineDbHit) {
+    clientTtsAudioCache.set(primaryKey, offlineDbHit)
+    clientTtsAudioCache.set(textKey, offlineDbHit)
+    return offlineDbHit
+  }
+
+  if (payload.offlineOnly) {
+    return null
+  }
+
+  // If browser reports offline, fail fast without waiting for network timeouts
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return null
+  }
+
+  // 4. Deduplicate concurrent requests for the same clip
+  const existingPromise = inFlightTtsRequests.get(primaryKey)
+  if (existingPromise) {
+    return existingPromise
+  }
+
+  const requestPromise = (async (): Promise<OrbitTtsResult | null> => {
+    const urls = getCandidateApiUrls('/api/ai/tts')
+
+    // Strictly require authentic Orbit male voice — NEVER return fallback-raw or female TTS
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt > 0) {
+        await sleepWithAbort(900)
+      }
+
+      let hitHardQuota = false
+
+      for (const url of urls) {
+        const controller = new AbortController()
+        const timeoutId = setTimeout(() => controller.abort(), 28000)
+
+        try {
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+              text: clean,
+              language: lang,
+              voiceName,
+            }),
+          })
+          clearTimeout(timeoutId)
+
+          const contentType = res.headers.get('content-type') || ''
+          if (res.ok && contentType.includes('application/json')) {
+            const data = (await res.json()) as {
+              audioBase64?: string
+              mimeType?: string
+              voiceUsed?: string
+            }
+            const resolvedVoice = (data?.voiceUsed || '').trim()
+            if (
+              data?.audioBase64 &&
+              resolvedVoice &&
+              resolvedVoice.toLowerCase() === 'orbit'
+            ) {
+              const result: OrbitTtsResult = {
+                audioBase64: data.audioBase64,
+                mimeType: data.mimeType || 'audio/wav',
+                voiceUsed: 'Orbit',
+                source: 'network',
+              }
+              clientTtsAudioCache.set(primaryKey, result)
+              clientTtsAudioCache.set(textKey, result)
+              // Save permanently to IndexedDB so future replays are 100% instant & offline!
+              void saveOrbitClipToOfflineDb({
+                key: primaryKey,
+                clipId,
+                language: lang,
+                mimeType: result.mimeType,
+                audioBase64: result.audioBase64,
+              })
+              if (textKey !== primaryKey) {
+                void saveOrbitClipToOfflineDb({
+                  key: textKey,
+                  clipId,
+                  language: lang,
+                  mimeType: result.mimeType,
+                  audioBase64: result.audioBase64,
+                })
+              }
+              return result
+            }
+          } else if (contentType.includes('application/json')) {
+            const errBody = (await res.json().catch(() => null)) as {
+              quotaExceeded?: boolean
+              detail?: string
+            } | null
+            if (
+              res.status === 429 ||
+              errBody?.quotaExceeded ||
+              /429|quota|RESOURCE_EXHAUSTED/i.test(String(errBody?.detail || ''))
+            ) {
+              hitHardQuota = true
+            }
+          }
+        } catch {
+          clearTimeout(timeoutId)
+        }
+      }
+
+      // Do not waste 30+ seconds retrying if Gemini API returned hard quota exhaustion
+      if (hitHardQuota) {
+        break
+      }
+    }
+
+    return null
+  })()
+
+  inFlightTtsRequests.set(primaryKey, requestPromise)
+  try {
+    return await requestPromise
+  } finally {
+    inFlightTtsRequests.delete(primaryKey)
+  }
 }
+
+/**
+ * Sequentially downloads and permanently saves a list of Orbit voice clips to IndexedDB
+ * for instant offline playback (paced gently to avoid rate-limit spikes).
+ */
+export async function downloadOrbitOfflineVoicePack(
+  items: {
+    clipId: string
+    text: string
+    language: 'ml' | 'en' | 'ar'
+    staticUrl?: string
+  }[],
+  options?: {
+    onProgress?: (completed: number, total: number, savedClipId?: string) => void
+    shouldCancel?: () => boolean
+  },
+): Promise<{ saved: number; total: number; failed: number }> {
+  let saved = 0
+  let failed = 0
+  const total = items.length
+
+  for (let i = 0; i < items.length; i += 1) {
+    if (options?.shouldCancel?.()) break
+    const item = items[i]
+    const existing = await fetchTtsSpeechAudio({
+      text: item.text,
+      language: item.language,
+      voiceName: 'Orbit',
+      clipId: item.clipId,
+      staticUrl: item.staticUrl,
+      offlineOnly: true,
+    })
+
+    if (existing) {
+      saved += 1
+      options?.onProgress?.(saved, total, item.clipId)
+      continue
+    }
+
+    const fetched = await fetchTtsSpeechAudio({
+      text: item.text,
+      language: item.language,
+      voiceName: 'Orbit',
+      clipId: item.clipId,
+      staticUrl: item.staticUrl,
+    })
+
+    if (fetched) {
+      saved += 1
+      options?.onProgress?.(saved, total, item.clipId)
+      // Polite spacing between live Gemini TTS requests
+      if (i + 1 < items.length) {
+        await sleepWithAbort(650)
+      }
+    } else {
+      failed += 1
+      // If network/quota failed, stop hammering the API
+      break
+    }
+  }
+
+  return { saved, total, failed }
+}
+
 

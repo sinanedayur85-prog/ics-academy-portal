@@ -1907,44 +1907,96 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
       })
 
       const orbitModels = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'] as const
+      const langTag = language === 'ar' ? 'ar-XA' : language === 'en' ? 'en-US' : 'ml-IN'
+      let sawQuotaError = false
 
       for (const modelName of orbitModels) {
         for (const apiKey of candidateKeys) {
           try {
             const ttsAi = getTtsAiClientForKey(apiKey)
-            const ttsResponse = await withTimeout(
-              ttsAi.models.generateContent({
-                model: modelName,
-                contents: [
-                  {
-                    role: 'user',
-                    parts: [
-                      {
-                        text: cleanText,
-                        speechMetadata: {
+            let rawAudioBase64 = ''
+
+            // 1. Primary path: Gemini 3.8 TTS Interactions API (v1beta)
+            try {
+              const interaction = await withTimeout(
+                ttsAi.interactions.create({
+                  model: modelName,
+                  input: [
+                    {
+                      type: 'text',
+                      text: cleanText,
+                      annotations: [
+                        {
+                          type: 'speech_metadata',
                           style: ttsStyle,
                         },
+                      ],
+                    },
+                  ],
+                  response_format: { type: 'audio' },
+                  generation_config: {
+                    speech_config: [
+                      {
+                        language: langTag,
+                        voice: selectedVoice,
                       },
                     ],
                   },
-                ],
-                config: {
-                  responseModalities: ['AUDIO'],
-                  speechConfig: {
-                    voiceConfig: {
-                      prebuiltVoiceConfig: { voiceName: selectedVoice },
+                  store: false,
+                }),
+                28000,
+                `${modelName}:interactions`,
+              )
+              if (interaction.output_audio?.data) {
+                rawAudioBase64 = interaction.output_audio.data
+              }
+            } catch (intErr) {
+              const intMsg = intErr instanceof Error ? intErr.message : String(intErr)
+              if (/429|RESOURCE_EXHAUSTED|quota/i.test(intMsg)) {
+                throw intErr
+              }
+            }
+
+            // 2. Secondary path: models.generateContent
+            if (!rawAudioBase64) {
+              const ttsResponse = await withTimeout(
+                ttsAi.models.generateContent({
+                  model: modelName,
+                  contents: [
+                    {
+                      role: 'user',
+                      parts: [
+                        {
+                          text: cleanText,
+                          speechMetadata: {
+                            style: ttsStyle,
+                          },
+                        },
+                      ],
+                    },
+                  ],
+                  config: {
+                    responseModalities: ['AUDIO'],
+                    speechConfig: {
+                      voiceConfig: {
+                        prebuiltVoiceConfig: { voiceName: selectedVoice },
+                      },
                     },
                   },
-                },
-              }),
-              28000,
-              modelName,
-            )
+                }),
+                28000,
+                modelName,
+              )
 
-            const inlineAudio =
-              ttsResponse.candidates?.[0]?.content?.parts?.[0]?.inlineData
-            if (inlineAudio?.data) {
-              const rawWavBuf = Buffer.from(inlineAudio.data, 'base64')
+              const inlineAudio =
+                ttsResponse.candidates?.[0]?.content?.parts?.[0]?.inlineData
+              if (inlineAudio?.data) {
+                rawAudioBase64 = inlineAudio.data
+              }
+            }
+
+            if (rawAudioBase64) {
+              const rawWavBuf = Buffer.from(rawAudioBase64, 'base64')
               const converted = await convertWavToMp3(rawWavBuf)
               const payload = {
                 audioBase64: converted.buffer.toString('base64'),
@@ -1956,11 +2008,15 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
                 if (firstKey) ttsCache.delete(firstKey)
               }
               ttsCache.set(cacheKey, payload)
+              res.setHeader('Cache-Control', 'public, max-age=86400')
               res.json(payload)
               return
             }
           } catch (err) {
             const errMsg = err instanceof Error ? err.message : String(err)
+            if (/429|RESOURCE_EXHAUSTED|quota/i.test(errMsg)) {
+              sawQuotaError = true
+            }
             if (/API_KEY_INVALID|API key not valid|PERMISSION_DENIED/i.test(errMsg)) {
               invalidGeminiTtsKeysUntil.set(apiKey, Date.now() + 5 * 60 * 1000)
             }
@@ -1972,6 +2028,7 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
       // Never fall back to Google Translate female TTS — return 503 so client routes to production Orbit TTS
       res.status(503).json({
         error: 'Orbit voice is temporarily busy on this node. Retrying production Orbit TTS.',
+        quotaExceeded: sawQuotaError,
       })
     } catch (error) {
       const errMessage =
