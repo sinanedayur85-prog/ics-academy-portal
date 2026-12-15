@@ -40,6 +40,7 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.util.Locale;
 
 public class ClassAlarmActivity extends AppCompatActivity {
@@ -1158,7 +1159,9 @@ public class ClassAlarmActivity extends AppCompatActivity {
                 int streamAlarm = AudioManager.STREAM_ALARM;
                 mp.setAudioStreamType(streamAlarm);
             }
-            mp.setDataSource(audioFile.getAbsolutePath());
+            try (FileInputStream fis = new FileInputStream(audioFile)) {
+                mp.setDataSource(fis.getFD());
+            }
             mp.setVolume(1.0f, 1.0f);
             mp.setOnCompletionListener(player -> {
                 releaseActivityOrbitMediaPlayer();

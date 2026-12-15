@@ -435,7 +435,8 @@ export async function runFivePmAlarmSuppressionTests(): Promise<number> {
           path.resolve('android-native/java/com/icsacademy/manhappatta/ClassAlarmService.java'),
           'utf8',
         )
-        assert.ok(alarmServiceJava.includes('/api/ai/tts'))
+        assert.ok(alarmServiceJava.includes('https://ics-academy-manhappatta.vercel.app/api/ai/tts'))
+        assert.ok(!alarmServiceJava.includes('icsacademymanhappatta.vercel.app'))
         assert.ok(alarmServiceJava.includes('"Orbit"'))
         assert.ok(alarmServiceJava.includes('fetchOrLoadCachedOrbitVoiceFile'))
         assert.ok(alarmServiceJava.includes('prefetchOrbitVoiceForScheduleAsync'))

@@ -33,6 +33,7 @@ import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -49,9 +50,10 @@ import java.util.Set;
 public class ClassAlarmService extends Service {
     public static final String ACTION_START_ALARM = "com.icsacademy.manhappatta.ACTION_START_ALARM_SERVICE";
     public static final String ACTION_STOP_ALARM = "com.icsacademy.manhappatta.ACTION_STOP_ALARM_SERVICE";
-    private static final String ORBIT_TTS_ENDPOINT = "https://icsacademymanhappatta.vercel.app/api/ai/tts";
-    private static final String ORBIT_TTS_ORIGIN = "https://icsacademymanhappatta.vercel.app";
+    private static final String ORBIT_TTS_ENDPOINT = "https://ics-academy-manhappatta.vercel.app/api/ai/tts";
+    private static final String ORBIT_TTS_ORIGIN = "https://ics-academy-manhappatta.vercel.app";
     private static final String ORBIT_CACHE_DIR = "orbit_tts_cache";
+    private static final Object ORBIT_CACHE_LOCK = new Object();
 
     private static volatile boolean servicePlaying = false;
     private static volatile int activeNotifyId = 0;
@@ -498,16 +500,19 @@ public class ClassAlarmService extends Service {
             if (!cacheDir.exists()) {
                 cacheDir.mkdirs();
             }
-            String key = "orbit_v4_" + sha256Hex(cleanPhrase);
+            String hash = sha256Hex(cleanPhrase);
+            String key = "orbit_v4_" + hash;
             File wavFile = new File(cacheDir, key + ".wav");
-            if (wavFile.exists() && wavFile.length() > 1000L) {
-                wavFile.setLastModified(System.currentTimeMillis());
-                return wavFile;
-            }
             File mp3File = new File(cacheDir, key + ".mp3");
-            if (mp3File.exists() && mp3File.length() > 1000L) {
-                mp3File.setLastModified(System.currentTimeMillis());
-                return mp3File;
+            synchronized (ORBIT_CACHE_LOCK) {
+                if (wavFile.exists() && wavFile.length() > 1000L) {
+                    wavFile.setLastModified(System.currentTimeMillis());
+                    return wavFile;
+                }
+                if (mp3File.exists() && mp3File.length() > 1000L) {
+                    mp3File.setLastModified(System.currentTimeMillis());
+                    return mp3File;
+                }
             }
 
             HttpURLConnection conn = null;
@@ -515,8 +520,8 @@ public class ClassAlarmService extends Service {
                 URL url = new URL(ORBIT_TTS_ENDPOINT);
                 conn = (HttpURLConnection) url.openConnection();
                 conn.setRequestMethod("POST");
-                conn.setConnectTimeout(4500);
-                conn.setReadTimeout(7500);
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(20000);
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
                 conn.setRequestProperty("Accept", "application/json");
@@ -544,17 +549,39 @@ public class ClassAlarmService extends Service {
                     JSONObject res = new JSONObject(sb.toString());
                     String audioB64 = res.optString("audioBase64", "").trim();
                     String mimeType = res.optString("mimeType", "audio/wav").toLowerCase(Locale.US);
+                    String voiceUsed = res.optString("voiceUsed", "").trim();
                     if (!audioB64.isEmpty()) {
                         byte[] audioBytes = Base64.decode(audioB64, Base64.DEFAULT);
                         if (audioBytes != null && audioBytes.length > 1000) {
-                            File target = mimeType.contains("mpeg") || mimeType.contains("mp3") ? mp3File : wavFile;
-                            File tmp = new File(cacheDir, target.getName() + ".tmp");
-                            try (FileOutputStream fos = new FileOutputStream(tmp)) {
-                                fos.write(audioBytes);
-                            }
-                            if (tmp.renameTo(target) || target.exists()) {
-                                pruneOrbitCacheDir(cacheDir);
-                                return target;
+                            boolean isMp3 = mimeType.contains("mpeg") || mimeType.contains("mp3");
+                            boolean isVerifiedOrbit = "Orbit".equalsIgnoreCase(voiceUsed);
+                            if (isVerifiedOrbit) {
+                                File target = isMp3 ? mp3File : wavFile;
+                                File tmp = new File(cacheDir, target.getName() + "." + Thread.currentThread().getId() + ".tmp");
+                                try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                                    fos.write(audioBytes);
+                                }
+                                synchronized (ORBIT_CACHE_LOCK) {
+                                    if (target.exists() && target.length() > 1000L) {
+                                        tmp.delete();
+                                        target.setLastModified(System.currentTimeMillis());
+                                        return target;
+                                    }
+                                    if (tmp.renameTo(target) || (target.exists() && target.length() > 1000L)) {
+                                        pruneOrbitCacheDir(cacheDir);
+                                        return target;
+                                    }
+                                    tmp.delete();
+                                }
+                            } else {
+                                // Do not permanently cache non-Orbit fallback so real Gemini Orbit is retried next time
+                                File tempFallback = new File(cacheDir, "orbit_temp_" + hash + (isMp3 ? ".mp3" : ".wav"));
+                                try (FileOutputStream fos = new FileOutputStream(tempFallback)) {
+                                    fos.write(audioBytes);
+                                }
+                                if (tempFallback.exists() && tempFallback.length() > 1000L) {
+                                    return tempFallback;
+                                }
                             }
                         }
                     }
@@ -577,12 +604,12 @@ public class ClassAlarmService extends Service {
         final Context appCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
         final Set<String> phrases = new HashSet<>();
         if (slots != null) {
-            for (int i = 0; i < slots.length() && phrases.size() < 12; i++) {
+            for (int i = 0; i < slots.length() && phrases.size() < 11; i++) {
                 JSONObject slot = slots.optJSONObject(i);
                 if (slot == null) continue;
                 JSONArray classes = slot.optJSONArray("classes");
                 if (classes == null) continue;
-                for (int cIdx = 0; cIdx < classes.length() && phrases.size() < 12; cIdx++) {
+                for (int cIdx = 0; cIdx < classes.length() && phrases.size() < 11; cIdx++) {
                     JSONObject c = classes.optJSONObject(cIdx);
                     if (c == null) continue;
                     String subject = c.optString("subject", "").trim();
@@ -591,9 +618,7 @@ public class ClassAlarmService extends Service {
                 }
             }
         }
-        if (phrases.isEmpty()) {
-            phrases.add(buildArabicTenMinOrbitPhrase("\u0641\u062a\u062d \u0627\u0644\u0645\u0639\u064a\u0646", "BS 3"));
-        }
+        phrases.add(buildArabicTenMinOrbitPhrase("\u0641\u062a\u062d \u0627\u0644\u0645\u0639\u064a\u0646", "BS 3"));
         new Thread(() -> {
             for (String p : phrases) {
                 try {
@@ -701,7 +726,9 @@ public class ClassAlarmService extends Service {
                 int streamAlarm = AudioManager.STREAM_ALARM;
                 mp.setAudioStreamType(streamAlarm);
             }
-            mp.setDataSource(audioFile.getAbsolutePath());
+            try (FileInputStream fis = new FileInputStream(audioFile)) {
+                mp.setDataSource(fis.getFD());
+            }
             mp.setVolume(1.0f, 1.0f);
             mp.setOnCompletionListener(player -> {
                 releaseOrbitMediaPlayer();
