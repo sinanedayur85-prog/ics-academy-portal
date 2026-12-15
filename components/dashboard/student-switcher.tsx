@@ -20,11 +20,14 @@ import {
   X,
 } from 'lucide-react'
 import {
+  ACADEMY_ASSISTANT_MANAGER,
   ACADEMY_MANAGER,
   ACADEMY_PRINCIPAL,
   OFFICIAL_CLASS_USTHADS,
+  getActiveLoggedInManager,
   getCanonicalUsthadId,
   hasAccountCustomPassword,
+  isAssistantManagerUsthad,
   updateNonStudentCredentialsBySelf,
   updateStudentPasswordBySelf,
   type ClassUsthad,
@@ -788,6 +791,28 @@ export function UsthadSwitcher({ usthad }: { usthad: ClassUsthad }) {
             </button>
           ) : null}
 
+          {isAssistantManagerUsthad(canonicalUsthadId) ? (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false)
+                window.dispatchEvent(
+                  new CustomEvent('ics-switch-role', {
+                    detail: {
+                      role: 'institution',
+                      usthadId: canonicalUsthadId,
+                      managerId: ACADEMY_ASSISTANT_MANAGER.id,
+                    },
+                  }),
+                )
+              }}
+              className="mb-2 flex h-10 w-full items-center justify-center gap-2 rounded-2xl bg-amber-600 px-4 text-xs font-semibold text-white transition-all duration-150 outline-none hover:bg-amber-700 active:scale-[0.98]"
+            >
+              <Building2 className="size-4" aria-hidden="true" />
+              Switch to Institution Dashboard
+            </button>
+          ) : null}
+
           <Link
             href="/"
             onClick={(event) => {
@@ -1215,6 +1240,7 @@ export function PrincipalSwitcher({ principal }: { principal: PrincipalProfile }
 
 export function InstitutionManagerSwitcher({ onSignOut }: { onSignOut: () => void }) {
   const [open, setOpen] = useState(false)
+  const [photoModalOpen, setPhotoModalOpen] = useState(false)
   const [editingCreds, setEditingCreds] = useState(false)
   const [savingCreds, setSavingCreds] = useState(false)
   const [loginIdInput, setLoginIdInput] = useState('')
@@ -1227,13 +1253,27 @@ export function InstitutionManagerSwitcher({ onSignOut }: { onSignOut: () => voi
   useEffect(() => {
     const syncConfig = () => setConfigVersion((v) => v + 1)
     window.addEventListener('ics-academy-config-updated', syncConfig)
+    window.addEventListener('ics-auth-updated', syncConfig)
     return () => {
       window.removeEventListener('ics-academy-config-updated', syncConfig)
+      window.removeEventListener('ics-auth-updated', syncConfig)
     }
   }, [])
 
-  const liveManagerId = ACADEMY_MANAGER.staffId || 'MGR-001'
-  const hasCustomManagerPwd = hasAccountCustomPassword('manager')
+  const activeManager = getActiveLoggedInManager()
+  const isAssistant = Boolean(activeManager.isAssistantManager && activeManager.usthadId)
+  const linkedUsthad = isAssistant
+    ? OFFICIAL_CLASS_USTHADS.find(
+        (u) => getCanonicalUsthadId(u.id) === getCanonicalUsthadId(activeManager.usthadId || ''),
+      )
+    : undefined
+  const liveManagerId = isAssistant
+    ? linkedUsthad?.staffId || activeManager.staffId || 'UST-08'
+    : ACADEMY_MANAGER.staffId || 'MGR-001'
+  const liveAvatarUrl = linkedUsthad?.avatarUrl
+  const hasCustomManagerPwd = hasAccountCustomPassword(
+    isAssistant && activeManager.usthadId ? activeManager.usthadId : 'manager',
+  )
 
   useEffect(() => {
     if (!open) {
@@ -1262,11 +1302,20 @@ export function InstitutionManagerSwitcher({ onSignOut }: { onSignOut: () => voi
     const nextPassword = passwordInput.trim()
     setSavingCreds(true)
     try {
-      const res = await updateNonStudentCredentialsBySelf({
-        kind: 'manager',
-        newLoginId: loginIdInput,
-        newPassword: nextPassword || undefined,
-      })
+      const res = await updateNonStudentCredentialsBySelf(
+        isAssistant && activeManager.usthadId
+          ? {
+              kind: 'usthad',
+              usthadId: activeManager.usthadId,
+              newLoginId: loginIdInput,
+              newPassword: nextPassword || undefined,
+            }
+          : {
+              kind: 'manager',
+              newLoginId: loginIdInput,
+              newPassword: nextPassword || undefined,
+            },
+      )
       if (!res.ok) {
         setCredFeedback({ kind: 'error', text: res.error || 'Could not update credentials.' })
         return
@@ -1275,7 +1324,7 @@ export function InstitutionManagerSwitcher({ onSignOut }: { onSignOut: () => voi
       setPasswordInput('')
       setCredFeedback({
         kind: 'success',
-        text: `Updated Manager ID (${res.updatedLoginId})${nextPassword ? ' & Encrypted Password' : ''}.`,
+        text: `Updated ${isAssistant ? 'Assistant Manager' : 'Manager'} ID (${res.updatedLoginId})${nextPassword ? ' & Encrypted Password' : ''}.`,
       })
     } finally {
       setSavingCreds(false)
@@ -1286,7 +1335,7 @@ export function InstitutionManagerSwitcher({ onSignOut }: { onSignOut: () => voi
     <div ref={containerRef} className="relative">
       <button
         type="button"
-        aria-label="Institution Manager Profile"
+        aria-label={isAssistant ? 'Assistant Manager Profile' : 'Institution Manager Profile'}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={popoverId}
@@ -1296,10 +1345,18 @@ export function InstitutionManagerSwitcher({ onSignOut }: { onSignOut: () => voi
           open && 'scale-95',
         )}
       >
-        <ProfileInitialsAvatar
-          name={ACADEMY_MANAGER.name}
-          className="size-full bg-gradient-to-tr from-amber-600 via-amber-500 to-yellow-500"
-        />
+        {liveAvatarUrl ? (
+          <img
+            src={liveAvatarUrl}
+            alt={activeManager.name}
+            className="size-full rounded-full object-cover"
+          />
+        ) : (
+          <ProfileInitialsAvatar
+            name={activeManager.name}
+            className="size-full bg-gradient-to-tr from-amber-600 via-amber-500 to-yellow-500"
+          />
+        )}
         <span className="sr-only">Institution Manager account profile</span>
       </button>
 
@@ -1311,19 +1368,42 @@ export function InstitutionManagerSwitcher({ onSignOut }: { onSignOut: () => voi
           className="absolute right-0 z-50 mt-2.5 w-[min(21rem,calc(100vw-1.5rem))] origin-top-right rounded-3xl bg-popover p-4 shadow-[0_20px_50px_rgba(0,0,0,0.45)] animate-in fade-in-0 zoom-in-95 duration-150"
         >
           <div className="flex items-center gap-3.5 pb-4">
-            <ProfileInitialsAvatar
-              name={ACADEMY_MANAGER.name}
-              className="size-14 bg-gradient-to-tr from-amber-600 via-amber-500 to-yellow-500 text-sm ring-2 ring-amber-500/40"
-            />
+            <button
+              type="button"
+              onClick={() => {
+                if (isAssistant) {
+                  setOpen(false)
+                  setPhotoModalOpen(true)
+                }
+              }}
+              className={cn(
+                'relative shrink-0 rounded-full outline-none',
+                isAssistant && 'group cursor-pointer',
+              )}
+              aria-label={isAssistant ? 'Update profile photo' : activeManager.name}
+            >
+              {liveAvatarUrl ? (
+                <img
+                  src={liveAvatarUrl}
+                  alt={activeManager.name}
+                  className="size-14 rounded-full object-cover ring-2 ring-amber-500/40"
+                />
+              ) : (
+                <ProfileInitialsAvatar
+                  name={activeManager.name}
+                  className="size-14 bg-gradient-to-tr from-amber-600 via-amber-500 to-yellow-500 text-sm ring-2 ring-amber-500/40"
+                />
+              )}
+            </button>
             <div className="min-w-0 flex-1">
               <p className="text-[0.68rem] font-semibold uppercase tracking-[0.16em] text-amber-700 dark:text-amber-400">
-                Institution Manager
+                {isAssistant ? 'Assistant Manager' : 'Institution Manager'}
               </p>
               <p className="mt-0.5 truncate font-display text-lg font-semibold text-foreground">
-                {ACADEMY_MANAGER.name}
+                {activeManager.name}
               </p>
               <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                {ACADEMY_MANAGER.arabicName}
+                {activeManager.arabicName}
               </p>
             </div>
           </div>
@@ -1334,7 +1414,7 @@ export function InstitutionManagerSwitcher({ onSignOut }: { onSignOut: () => voi
                 <User className="size-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
                 Full Name
               </dt>
-              <dd className="text-right text-xs font-medium text-foreground">{ACADEMY_MANAGER.name}</dd>
+              <dd className="text-right text-xs font-medium text-foreground">{activeManager.name}</dd>
             </div>
 
             <div className="h-px bg-border/40" aria-hidden="true" />
@@ -1342,7 +1422,7 @@ export function InstitutionManagerSwitcher({ onSignOut }: { onSignOut: () => voi
             <div className="flex items-center justify-between gap-3">
               <dt className="flex items-center gap-2 text-xs text-muted-foreground">
                 <Hash className="size-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
-                Manager ID
+                {isAssistant ? 'Staff / Manager ID' : 'Manager ID'}
               </dt>
               <dd className="font-mono text-xs font-semibold tabular-nums text-amber-700 dark:text-amber-400">
                 {liveManagerId}
@@ -1384,7 +1464,7 @@ export function InstitutionManagerSwitcher({ onSignOut }: { onSignOut: () => voi
               >
                 <div className="flex flex-col gap-1">
                   <label className="text-[10.5px] font-medium text-muted-foreground">
-                    Manager Login ID
+                    {isAssistant ? 'Assistant Manager Login ID' : 'Manager Login ID'}
                   </label>
                   <input
                     type="text"
@@ -1393,7 +1473,7 @@ export function InstitutionManagerSwitcher({ onSignOut }: { onSignOut: () => voi
                     maxLength={24}
                     value={loginIdInput}
                     onChange={(e) => setLoginIdInput(e.target.value)}
-                    placeholder="e.g. MGR-001 or custom ID"
+                    placeholder={isAssistant ? 'e.g. UST-08 or custom ID' : 'e.g. MGR-001 or custom ID'}
                     className="h-8 w-full rounded-lg border border-border/60 bg-background px-2.5 font-mono text-xs text-foreground outline-none focus:border-amber-500"
                   />
                 </div>
@@ -1462,6 +1542,24 @@ export function InstitutionManagerSwitcher({ onSignOut }: { onSignOut: () => voi
             </div>
           </dl>
 
+          {isAssistant && activeManager.usthadId ? (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false)
+                window.dispatchEvent(
+                  new CustomEvent('ics-switch-role', {
+                    detail: { role: 'usthad', usthadId: activeManager.usthadId },
+                  }),
+                )
+              }}
+              className="mb-2 flex h-10 w-full items-center justify-center gap-2 rounded-2xl bg-[#0095F6] px-4 text-xs font-semibold text-white transition-all duration-150 outline-none hover:bg-[#0084DC] active:scale-[0.98]"
+            >
+              <BookOpen className="size-4" aria-hidden="true" />
+              Switch to My Class Usthad Workspace
+            </button>
+          ) : null}
+
           <button
             type="button"
             onClick={() => {
@@ -1474,6 +1572,18 @@ export function InstitutionManagerSwitcher({ onSignOut }: { onSignOut: () => voi
             Log out
           </button>
         </div>
+      ) : null}
+
+      {isAssistant && activeManager.usthadId ? (
+        <ProfilePhotoModal
+          actorId={activeManager.usthadId}
+          actorRole="usthad"
+          name={activeManager.name}
+          subtitle={`Assistant Manager • ${liveManagerId}`}
+          currentAvatarUrl={liveAvatarUrl}
+          open={photoModalOpen}
+          onClose={() => setPhotoModalOpen(false)}
+        />
       ) : null}
     </div>
   )

@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react'
 import {
+  ACADEMY_ASSISTANT_MANAGER,
   ACADEMY_MANAGER,
   ACADEMY_PRINCIPAL,
   CLASS_USTHADS,
@@ -224,10 +225,16 @@ function resolveEligibleUsthadForCurrentDevice(): {
 } | null {
   const owner = getPrimaryDeviceOwnerIdentity()
   if (!owner || !owner.actorId) return null
-  if (owner.role !== 'usthad' && owner.role !== 'principal') return null
   if (owner.actorId === ACADEMY_MANAGER.id) return null
+  const isAssistantMgrOwner =
+    owner.role === 'institution' &&
+    (owner.actorId === ACADEMY_ASSISTANT_MANAGER.id ||
+      getCanonicalUsthadId(owner.actorId) === ACADEMY_ASSISTANT_MANAGER.usthadId)
+  if (owner.role !== 'usthad' && owner.role !== 'principal' && !isAssistantMgrOwner) return null
 
-  const canonicalId = getCanonicalUsthadId(owner.actorId)
+  const canonicalId = isAssistantMgrOwner
+    ? (ACADEMY_ASSISTANT_MANAGER.usthadId || 'usthad-08')
+    : getCanonicalUsthadId(owner.actorId)
   const matched =
     OFFICIAL_CLASS_USTHADS.find((u) => getCanonicalUsthadId(u.id) === canonicalId) ??
     CLASS_USTHADS.find((u) => getCanonicalUsthadId(u.id) === canonicalId) ??

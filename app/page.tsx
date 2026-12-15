@@ -144,11 +144,15 @@ export default function Page() {
       const custom = event as CustomEvent<{
         role: 'principal' | 'usthad' | 'institution'
         usthadId?: string
+        managerId?: string
       }>
       const nextRole = custom.detail?.role
       if (!nextRole) return
       if (custom.detail?.usthadId) {
         window.localStorage.setItem('loggedInUsthadId', custom.detail.usthadId)
+      }
+      if (custom.detail?.managerId) {
+        window.localStorage.setItem('loggedInManagerId', custom.detail.managerId)
       }
       window.localStorage.setItem(AUTH_STORAGE_KEY, 'true')
       window.localStorage.setItem(AUTH_ROLE_STORAGE_KEY, nextRole)
@@ -157,6 +161,7 @@ export default function Page() {
       setSplashRunId((n) => n + 1)
       setAuthRole(nextRole)
       setIsLoggedIn(true)
+      window.dispatchEvent(new CustomEvent('ics-auth-updated'))
       window.scrollTo({ top: 0 })
     }
 

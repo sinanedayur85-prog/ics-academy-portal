@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import {
+  BookOpen,
   BookOpenCheck,
   Building2,
   CalendarClock,
@@ -29,7 +30,6 @@ import { CampusNotificationBar, CampusNotificationBell } from '@/components/camp
 import { InstitutionManagerSwitcher } from '@/components/dashboard/student-switcher'
 import { CalendarDatePicker } from '@/components/ui/calendar-time-pickers'
 import {
-  ACADEMY_MANAGER,
   ACADEMY_PRINCIPAL,
   ALL_ACADEMY_CLASS_NAMES,
   CLASS_LEADERS,
@@ -42,6 +42,7 @@ import {
   ensureLiveCampusFirestoreSync,
   ensureStudentLeavesRtdbSync,
   ensureUsthadLeavesRtdbSync,
+  getActiveLoggedInManager,
   getActiveSemester,
   getActiveStaffSecretaryUsthad,
   getActiveStaffSecretaryUsthadId,
@@ -183,6 +184,10 @@ export function InstitutionManagerDashboard() {
     }
   }, [])
 
+  const activeManager = useMemo(() => {
+    void configTick
+    return getActiveLoggedInManager()
+  }, [configTick])
   const activeSemester = getActiveSemester()
   const lastActiveSemesterRef = useRef<1 | 2>(activeSemester)
   useEffect(() => {
@@ -402,7 +407,7 @@ export function InstitutionManagerDashboard() {
     try {
       await exportAllClassesMasterTimetablePdf({
         semester: selectedTtSemester,
-        preparedByName: `${ACADEMY_MANAGER.name} (Manager)`,
+        preparedByName: `${activeManager.name} (${activeManager.isAssistantManager ? 'Assistant Manager' : 'Manager'})`,
         mode,
       })
     } finally {
@@ -545,10 +550,12 @@ export function InstitutionManagerDashboard() {
 
           <div className="hidden min-w-0 lg:block">
             <p className="text-[0.7rem] font-semibold uppercase tracking-[0.18em] text-amber-600 dark:text-amber-400">
-              Institution Portal · Manager Oversight
+              {activeManager.isAssistantManager
+                ? 'Institution Portal · Assistant Manager'
+                : 'Institution Portal · Manager Oversight'}
             </p>
             <p className="truncate text-sm font-semibold text-foreground">
-              {ACADEMY_MANAGER.name}
+              {activeManager.name}
             </p>
           </div>
 
@@ -569,7 +576,7 @@ export function InstitutionManagerDashboard() {
         <CampusNotificationBar />
 
         <main className="mx-auto flex w-full max-w-7xl flex-col gap-5 px-3.5 py-5 sm:gap-6 sm:px-5 sm:py-7 md:px-8 lg:py-9">
-          {/* Welcome Banner — English Manager Name */}
+          {/* Welcome Banner — English Manager / Assistant Manager Name */}
           <div
             className={cn(
               'flex flex-col justify-between gap-4 rounded-3xl bg-gradient-to-br from-amber-500/14 via-card to-card p-4 sm:p-6 md:flex-row md:items-center',
@@ -580,7 +587,7 @@ export function InstitutionManagerDashboard() {
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
                 <span className="inline-flex items-center gap-1.5 font-semibold text-amber-700 dark:text-amber-400">
                   <Building2 className="size-3.5 shrink-0" aria-hidden="true" />
-                  Institution Manager
+                  {activeManager.isAssistantManager ? 'Assistant Manager' : 'Institution Manager'}
                 </span>
                 <span aria-hidden="true" className="text-muted-foreground/60">
                   ·
@@ -590,14 +597,31 @@ export function InstitutionManagerDashboard() {
                 </span>
               </div>
               <h1 className="font-display text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
-                {ACADEMY_MANAGER.name}
+                {activeManager.name}
               </h1>
               <p className="text-xs font-medium text-muted-foreground sm:text-sm">
-                {ACADEMY_MANAGER.designation}
+                {activeManager.designation}
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {activeManager.usthadId ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    window.dispatchEvent(
+                      new CustomEvent('ics-switch-role', {
+                        detail: { role: 'usthad', usthadId: activeManager.usthadId },
+                      }),
+                    )
+                  }}
+                  className="h-10 rounded-full bg-amber-600 px-4 text-xs font-semibold text-white hover:bg-amber-700"
+                >
+                  <BookOpen className="mr-1.5 size-3.5" aria-hidden="true" />
+                  My Class Usthad Workspace
+                </Button>
+              ) : null}
               <Button
                 type="button"
                 size="sm"
@@ -1378,8 +1402,8 @@ export function InstitutionManagerDashboard() {
         {/* TAB 4: JAMIATHUL HIND SYLLABUS & STAFF MEETINGS (READ-ONLY) */}
         {activeTab === 'syllabus' && (
           <StaffSecretaryPanel
-            actorId={ACADEMY_MANAGER.id}
-            actorName={ACADEMY_MANAGER.name}
+            actorId={activeManager.usthadId || activeManager.id}
+            actorName={activeManager.name}
             readOnly
           />
         )}

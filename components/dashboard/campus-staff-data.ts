@@ -33,6 +33,7 @@ export const SHAIKHUNA_HAMZA_USTHAD: SupremeScholarProfile = {
 
 export type InstitutionManagerProfile = {
   id: string
+  usthadId?: string
   staffId: string
   defaultPassword: string
   name: string
@@ -42,12 +43,13 @@ export type InstitutionManagerProfile = {
   isClassUsthad: false
   takesClasses: true
   hasLoginId: true
+  isAssistantManager?: boolean
 }
 
 /**
  * Institution Manager at ICS Academy Manhappatta:
  * الأستاذ نعيم الثقافي (Usthad Muhammed Naeem Saqafi — Manager)
- * - Runs and oversees the institution via the Institution Portal (read-only oversight + Principal & Staff Secretary appointment).
+ * - Runs and oversees the institution via the Institution Portal (oversight + Principal, Swadr & Staff Secretary appointment).
  * - Also appears in the Arabic Timetable Usthad dropdown as الأستاذ نعيم الثقافي.
  */
 export const ACADEMY_MANAGER: InstitutionManagerProfile = {
@@ -64,6 +66,28 @@ export const ACADEMY_MANAGER: InstitutionManagerProfile = {
   hasLoginId: true,
 }
 
+/**
+ * Assistant Institution Manager at ICS Academy Manhappatta:
+ * الأستاذ علاء الدين الأحسني (Usthad Alavudheen Ahsani — Assistant Manager & Class Usthad BS 2)
+ * - Full Institution Dashboard access & management authority alongside Usthad Naeem Saqafi.
+ * - Can sign in directly via Institution Portal (UST-08 / AMGR-001) or switch 1-tap from Usthad Portal.
+ */
+export const ACADEMY_ASSISTANT_MANAGER: InstitutionManagerProfile = {
+  id: 'manager-alavudheen-ahsani',
+  usthadId: 'usthad-08',
+  staffId: 'UST-08',
+  defaultPassword: '',
+  name: 'Usthad Alavudheen Ahsani',
+  arabicName: 'الأستاذ علاء الدين الأحسني',
+  designation: 'Assistant Manager • ICS Academy & Da’wa College Manhappatta',
+  roleSummary:
+    'Assistant Institution Manager & Class Usthad (BS 2) with full Institution Portal oversight, Principal, Swadr & Staff Secretary management.',
+  isClassUsthad: false,
+  takesClasses: true,
+  hasLoginId: true,
+  isAssistantManager: true,
+}
+
 export type ClassUsthad = {
   id: string
   staffId: string
@@ -73,6 +97,7 @@ export type ClassUsthad = {
   designation: string
   institutionalRole?: 'Principal' | 'Swadr' | 'Class Usthad'
   isPrincipalRole?: boolean
+  isAssistantManagerRole?: boolean
   teachingBatches?: string[]
   className: string
   fullClassLabel: string
@@ -192,14 +217,15 @@ export const OFFICIAL_CLASS_USTHADS: ClassUsthad[] = [
     staffId: 'UST-08',
     name: 'Usthad Alavudheen Ahsani',
     shortName: 'Usthad Alavudheen Ahsani',
-    designation: 'Class Usthad',
+    designation: 'Assistant Manager & Class Usthad',
     institutionalRole: 'Class Usthad',
+    isAssistantManagerRole: true,
     teachingBatches: ['BS 2'],
     className: 'BS 2',
     fullClassLabel: 'Class BS 2',
     batch: 'Batch 08',
     batchCode: '08',
-    specialization: 'Nahw & Classical Sarf',
+    specialization: 'Assistant Manager • Nahw & Classical Sarf',
   },
   {
     id: 'usthad-09',

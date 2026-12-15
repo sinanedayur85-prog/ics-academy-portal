@@ -73,6 +73,7 @@ import {
 import { exportNoticeAsPdf, printOfficialNotice } from '@/components/dashboard/notice-pdf'
 import {
   ABSENT_REASONS,
+  ACADEMY_ASSISTANT_MANAGER,
   ACADEMY_MANAGER,
   ACADEMY_PRINCIPAL,
   ALL_ACADEMY_CLASS_NAMES,
@@ -118,6 +119,7 @@ import {
   getUsthadLeaveAuthorizedClasses,
   getUsthadOfficialHolidayStatus,
   getUsthadRegisteredLeaveForPeriod,
+  isAssistantManagerUsthad,
   getUsthadScheduledPeriodsAcrossClasses,
   getUsthadTeachingClasses,
   getUsthadWeekendExemptionStatus,
@@ -2439,6 +2441,27 @@ export function UsthadDashboard() {
                 className="rounded-full bg-[#0095F6] px-4 text-xs font-bold text-white hover:bg-[#0084DC]"
               >
                 Switch to Principal Command Center (All 11 Classes)
+              </Button>
+            )}
+
+            {isAssistantManagerUsthad(usthad.id) && (
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  window.dispatchEvent(
+                    new CustomEvent('ics-switch-role', {
+                      detail: {
+                        role: 'institution',
+                        usthadId: getCanonicalUsthadId(usthad.id),
+                        managerId: ACADEMY_ASSISTANT_MANAGER.id,
+                      },
+                    }),
+                  )
+                }}
+                className="rounded-full bg-amber-600 px-4 text-xs font-bold text-white hover:bg-amber-700"
+              >
+                Switch to Institution Manager Dashboard (Assistant Manager)
               </Button>
             )}
 

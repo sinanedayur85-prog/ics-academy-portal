@@ -91,6 +91,7 @@ import {
   type UsthadScheduledPeriodSlot,
 } from '@/components/dashboard/campus-timetable-data'
 import {
+  ACADEMY_ASSISTANT_MANAGER,
   ACADEMY_MANAGER,
   CLASS_USTHADS,
   OFFICIAL_CLASS_USTHADS,
@@ -248,6 +249,43 @@ export function getActiveSemester(): 1 | 2 {
 }
 
 
+export function isAssistantManagerUsthad(usthadId?: string | null): boolean {
+  if (!usthadId) return false
+  const canonical = getCanonicalUsthadId(String(usthadId))
+  return (
+    canonical === (ACADEMY_ASSISTANT_MANAGER.usthadId || 'usthad-08') ||
+    String(usthadId) === ACADEMY_ASSISTANT_MANAGER.id
+  )
+}
+
+export function getLiveAssistantManagerProfile(): InstitutionManagerProfile {
+  const liveUsthad = OFFICIAL_CLASS_USTHADS.find(
+    (u) => getCanonicalUsthadId(u.id) === (ACADEMY_ASSISTANT_MANAGER.usthadId || 'usthad-08'),
+  )
+  return {
+    ...ACADEMY_ASSISTANT_MANAGER,
+    staffId: liveUsthad?.staffId || ACADEMY_ASSISTANT_MANAGER.staffId,
+    name: liveUsthad?.name || ACADEMY_ASSISTANT_MANAGER.name,
+  }
+}
+
+export function getActiveLoggedInManager(): InstitutionManagerProfile {
+  if (typeof window !== 'undefined') {
+    try {
+      const storedManagerId = window.localStorage.getItem('loggedInManagerId') || ''
+      if (
+        storedManagerId === ACADEMY_ASSISTANT_MANAGER.id ||
+        isAssistantManagerUsthad(storedManagerId)
+      ) {
+        return getLiveAssistantManagerProfile()
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }
+  return ACADEMY_MANAGER
+}
+
 export async function authenticateInstitutionManager(
   identifier: string,
   password: string,
@@ -255,22 +293,54 @@ export async function authenticateInstitutionManager(
   const cleanedId = normalizeAdmissionKey(identifier)
   const cleanPwd = String(password || '').trim()
   if (!cleanedId || !cleanPwd) return undefined
+
+  // 1. Primary Institution Manager (Usthad Naeem Saqafi)
   const activeMgrKey = normalizeAdmissionKey(ACADEMY_MANAGER.staffId || 'MGR-001')
-  const validIds = new Set<string>([activeMgrKey])
+  const validMgrIds = new Set<string>([activeMgrKey])
   if (activeMgrKey === 'MGR001') {
-    validIds.add('MGR001')
-    validIds.add('MGR1')
-    validIds.add('INST001')
-    validIds.add('INST1')
-    validIds.add('MANAGER')
-    validIds.add('INSTITUTION')
+    validMgrIds.add('MGR001')
+    validMgrIds.add('MGR1')
+    validMgrIds.add('INST001')
+    validMgrIds.add('INST1')
+    validMgrIds.add('MANAGER')
+    validMgrIds.add('INSTITUTION')
   }
-  if (!validIds.has(cleanedId)) return undefined
-  const ok = await verifyAccountPassword('manager', cleanPwd, ACADEMY_MANAGER.defaultPassword)
-  if (!ok) {
+  if (validMgrIds.has(cleanedId)) {
+    const ok = await verifyAccountPassword('manager', cleanPwd, ACADEMY_MANAGER.defaultPassword)
+    if (ok) {
+      return ACADEMY_MANAGER
+    }
     return undefined
   }
-  return ACADEMY_MANAGER
+
+  // 2. Assistant Manager (Usthad Alavudheen Ahsani — UST-08)
+  const liveAssistant = getLiveAssistantManagerProfile()
+  const assistantCanonicalId = liveAssistant.usthadId || 'usthad-08'
+  const activeAssistantKey = normalizeAdmissionKey(liveAssistant.staffId || 'UST-08')
+  const validAssistantIds = new Set<string>([
+    activeAssistantKey,
+    'UST08',
+    'UST8',
+    'AMGR001',
+    'AMGR1',
+    'MGR002',
+    'MGR2',
+    'ASSISTANTMANAGER',
+    'ASSTMANAGER',
+    'ALAVUDHEEN',
+  ])
+  const trimmedLower = String(identifier || '').trim().toLowerCase()
+  const matchesAssistant =
+    validAssistantIds.has(cleanedId) ||
+    trimmedLower.includes('alavudheen')
+  if (matchesAssistant) {
+    const ok = await verifyAccountPassword(assistantCanonicalId, cleanPwd)
+    if (ok) {
+      return liveAssistant
+    }
+  }
+
+  return undefined
 }
 
 
@@ -2713,15 +2783,19 @@ export function getStrictPhoneOwnerNotificationProfile(): StrictPhoneOwnerNotifi
   if (!owner || !owner.actorId) return null
 
   if (owner.role === 'institution' || owner.actorId === ACADEMY_MANAGER.id) {
+    const isAssistantOwner =
+      owner.actorId === ACADEMY_ASSISTANT_MANAGER.id ||
+      isAssistantManagerUsthad(owner.actorId)
+    const activeMgr = isAssistantOwner ? getLiveAssistantManagerProfile() : ACADEMY_MANAGER
     return {
       role: 'institution',
-      actorId: ACADEMY_MANAGER.id,
-      actorName: ACADEMY_MANAGER.name,
+      actorId: activeMgr.usthadId || activeMgr.id,
+      actorName: activeMgr.name,
       className: 'Institution',
       assignedClasses: [...ALL_ACADEMY_CLASS_NAMES],
       isStaff: true,
       isPrincipal: true,
-      identifierHint: ACADEMY_MANAGER.staffId,
+      identifierHint: activeMgr.staffId,
     }
   }
 
@@ -2838,11 +2912,12 @@ export function isNotificationVisibleForDeviceOwner(notif: CampusNotification): 
     return notif.targetRecipientId === myActorId || canonicalTarget === canonicalMyActorId
   }
 
-  // 2b. Private Usthad Leave Alerts: Strictly Principal & Institution Manager ONLY
+  // 2b. Private Usthad Leave Alerts: Strictly Principal, Institution Manager & Assistant Manager ONLY
   if (notif.targetPrincipalAndManagerOnly || notif.category === 'usthad-leave-private') {
     const isManagerOwner =
       owner.role === 'institution' ||
       myActorId === ACADEMY_MANAGER.id ||
+      isAssistantManagerUsthad(canonicalMyActorId) ||
       String(myActorId).startsWith('manager-')
     return ownerIsPrincipal || isManagerOwner
   }
@@ -3025,15 +3100,16 @@ export function getCurrentSessionIdentity(): {
 
     const rawRole = window.localStorage.getItem('authRole') || 'student'
     if (rawRole === 'institution') {
+      const activeMgr = getActiveLoggedInManager()
       const identity = {
         role: 'institution' as const,
-        actorId: ACADEMY_MANAGER.id,
-        actorName: ACADEMY_MANAGER.name,
+        actorId: activeMgr.usthadId || activeMgr.id,
+        actorName: activeMgr.name,
         className: 'Institution',
         assignedClasses: [...ALL_ACADEMY_CLASS_NAMES],
         isStaff: true,
         isPrincipal: true,
-        identifierHint: ACADEMY_MANAGER.staffId,
+        identifierHint: activeMgr.staffId,
       }
       return {
         isAuthenticated: true,
@@ -3218,12 +3294,13 @@ export function isNotificationVisibleForStudent(
     return Boolean(myActorId && notif.targetRecipientId === myActorId)
   }
 
-  // 2b. Private Usthad Leave Alerts: Strictly Principal & Institution Manager ONLY (never students or other Usthads)
+  // 2b. Private Usthad Leave Alerts: Strictly Principal, Institution Manager & Assistant Manager ONLY
   if (notif.targetPrincipalAndManagerOnly || notif.category === 'usthad-leave-private') {
     if (studentId) return false
     const isManagerViewer =
       session.role === 'institution' ||
       myActorId === ACADEMY_MANAGER.id ||
+      isAssistantManagerUsthad(canonicalMyActorId) ||
       String(myActorId || '').startsWith('manager-')
     return viewerIsPrincipal || isManagerViewer
   }
@@ -5638,6 +5715,8 @@ export function setPrincipalByManager(usthadId: string): ClassUsthad | undefined
   const target = OFFICIAL_CLASS_USTHADS.find((u) => getCanonicalUsthadId(u.id) === canonicalId)
   if (!target) return undefined
 
+  const actorMgr = getActiveLoggedInManager()
+  const actorRoleLabel = actorMgr.isAssistantManager ? 'Assistant Manager' : 'Manager'
   const current = loadAcademyAdminConfig()
   const updated = saveAcademyAdminConfig(
     {
@@ -5646,7 +5725,7 @@ export function setPrincipalByManager(usthadId: string): ClassUsthad | undefined
     },
     {
       title: `Principal Updated • ${target.name}`,
-      message: `${ACADEMY_MANAGER.arabicName} (Manager) has appointed ${target.name} (${target.staffId}) as Principal of ICS Academy Manhappatta.`,
+      message: `${actorMgr.arabicName} (${actorRoleLabel}) has appointed ${target.name} (${target.staffId}) as Principal of ICS Academy Manhappatta.`,
     },
   )
   mirrorGovernanceToRtdb({
@@ -5665,6 +5744,8 @@ export function setSwadrByManager(usthadId: string): ClassUsthad | undefined {
     ? OFFICIAL_CLASS_USTHADS.find((u) => getCanonicalUsthadId(u.id) === canonicalId)
     : undefined
 
+  const actorMgr = getActiveLoggedInManager()
+  const actorRoleLabel = actorMgr.isAssistantManager ? 'Assistant Manager' : 'Manager'
   const current = loadAcademyAdminConfig()
   const updated = saveAcademyAdminConfig(
     {
@@ -5676,8 +5757,8 @@ export function setSwadrByManager(usthadId: string): ClassUsthad | undefined {
         ? `Swadr Appointed • ${target.name}`
         : 'Swadr Assignment Cleared',
       message: target
-        ? `${ACADEMY_MANAGER.arabicName} (Manager) has appointed ${target.name} (${target.staffId}) as Swadr of ICS Academy Manhappatta.`
-        : `${ACADEMY_MANAGER.arabicName} (Manager) cleared the active Swadr assignment.`,
+        ? `${actorMgr.arabicName} (${actorRoleLabel}) has appointed ${target.name} (${target.staffId}) as Swadr of ICS Academy Manhappatta.`
+        : `${actorMgr.arabicName} (${actorRoleLabel}) cleared the active Swadr assignment.`,
     },
   )
   mirrorGovernanceToRtdb({
@@ -5695,6 +5776,8 @@ export function setStaffSecretaryByManager(usthadId: string): ClassUsthad | unde
     ? OFFICIAL_CLASS_USTHADS.find((u) => getCanonicalUsthadId(u.id) === canonicalId)
     : undefined
 
+  const actorMgr = getActiveLoggedInManager()
+  const actorRoleLabel = actorMgr.isAssistantManager ? 'Assistant Manager' : 'Manager'
   const current = loadAcademyAdminConfig()
   const updated = saveAcademyAdminConfig(
     {
@@ -5706,8 +5789,8 @@ export function setStaffSecretaryByManager(usthadId: string): ClassUsthad | unde
         ? `Staff Secretary Appointed • ${target.name}`
         : 'Staff Secretary Assignment Cleared',
       message: target
-        ? `${ACADEMY_MANAGER.arabicName} (Manager) has appointed ${target.name} (${target.staffId}) as Staff Secretary for Jamiathul Hind Syllabus, Student Leave Authority & Staff Meetings.`
-        : `${ACADEMY_MANAGER.arabicName} (Manager) cleared the active Staff Secretary assignment.`,
+        ? `${actorMgr.arabicName} (${actorRoleLabel}) has appointed ${target.name} (${target.staffId}) as Staff Secretary for Jamiathul Hind Syllabus, Student Leave Authority & Staff Meetings.`
+        : `${actorMgr.arabicName} (${actorRoleLabel}) cleared the active Staff Secretary assignment.`,
     },
   )
   mirrorGovernanceToRtdb({

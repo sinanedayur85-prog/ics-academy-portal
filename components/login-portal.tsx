@@ -37,6 +37,7 @@ import {
   findStudentByAdmissionNo,
   findUsthadByStaffId,
   getCanonicalUsthadId,
+  getLiveAssistantManagerProfile,
   getPrimaryDeviceOwnerIdentity,
   normalizeAdmissionKey,
   verifyAccountPassword,
@@ -129,9 +130,9 @@ const institutionRole: Role = {
   id: 'institution',
   tier: 'Manager',
   title: 'Institution',
-  description: 'Read-only institutional oversight & leadership appointments.',
-  idLabel: 'Manager ID',
-  idPlaceholder: 'e.g. MGR-001',
+  description: 'Institution Manager & Assistant Manager oversight & appointments.',
+  idLabel: 'Manager / Asst. Manager ID',
+  idPlaceholder: 'e.g. MGR-001 or UST-08',
   icon: Building2,
   tone: 'lime',
 }
@@ -359,6 +360,8 @@ export function LoginPortal({
     if (ownerRoleInput === 'institution') {
       const cleanedMgr = normalizeAdmissionKey(cleanId)
       const activeMgrKey = normalizeAdmissionKey(ACADEMY_MANAGER.staffId || 'MGR-001')
+      const liveAssistant = getLiveAssistantManagerProfile()
+      const activeAssistantKey = normalizeAdmissionKey(liveAssistant.staffId || 'UST-08')
       const matchesManager =
         cleanedMgr === activeMgrKey ||
         (activeMgrKey === 'MGR001' &&
@@ -367,23 +370,34 @@ export function LoginPortal({
             cleanedMgr === 'INST001' ||
             cleanedMgr === 'MANAGER' ||
             cleanId.toLowerCase().includes('naeem')))
-      if (!matchesManager) {
+      const matchesAssistantManager =
+        cleanedMgr === activeAssistantKey ||
+        cleanedMgr === 'UST08' ||
+        cleanedMgr === 'UST8' ||
+        cleanedMgr === 'AMGR001' ||
+        cleanedMgr === 'AMGR1' ||
+        cleanedMgr === 'MGR002' ||
+        cleanedMgr === 'MGR2' ||
+        cleanedMgr === 'ASSISTANTMANAGER' ||
+        cleanId.toLowerCase().includes('alavudheen')
+      if (!matchesManager && !matchesAssistantManager) {
         setOwnerFeedback({
           kind: 'error',
-          text: `Manager ID not recognized. Enter your official Manager ID (e.g. ${ACADEMY_MANAGER.staffId}).`,
+          text: `Manager ID not recognized. Enter Manager ID (${ACADEMY_MANAGER.staffId}) or Assistant Manager ID (${liveAssistant.staffId}).`,
         })
         return
       }
+      const chosenMgr = matchesAssistantManager ? liveAssistant : ACADEMY_MANAGER
       bindDeviceNotificationIdentity(
         {
           role: 'institution',
-          actorId: ACADEMY_MANAGER.id,
-          actorName: ACADEMY_MANAGER.name,
+          actorId: chosenMgr.usthadId || chosenMgr.id,
+          actorName: chosenMgr.name,
           className: 'Institution',
           assignedClasses: [...ALL_ACADEMY_CLASS_NAMES],
           isStaff: true,
           isPrincipal: true,
-          identifierHint: ACADEMY_MANAGER.staffId,
+          identifierHint: chosenMgr.staffId,
         },
         { forceOverwritePrimaryOwner: true },
       )
@@ -392,7 +406,7 @@ export function LoginPortal({
       setOwnerIdInput('')
       setOwnerFeedback({
         kind: 'success',
-        text: `${ACADEMY_MANAGER.name} (Institution Manager) is now set as this phone's Owner.`,
+        text: `${chosenMgr.name} (${chosenMgr.isAssistantManager ? 'Assistant Manager' : 'Institution Manager'}) is now set as this phone's Owner.`,
       })
       return
     }
@@ -623,14 +637,18 @@ export function LoginPortal({
       if (matchedManager && onInstitutionLogin) {
         setInvalidRoleId(null)
         setErrorMessage(null)
-        window.localStorage.setItem('loggedInManagerId', ACADEMY_MANAGER.id)
+        window.localStorage.setItem('loggedInManagerId', matchedManager.id)
+        if (matchedManager.usthadId) {
+          window.localStorage.setItem('loggedInUsthadId', matchedManager.usthadId)
+          window.localStorage.setItem('usthadStaffId', matchedManager.staffId)
+        }
         window.localStorage.setItem('authRole', 'institution')
         onInstitutionLogin()
         return
       }
       setInvalidRoleId(role.id)
       setErrorMessage(
-        'Invalid Institution Manager credentials. Please verify Manager ID and Password.',
+        'Invalid Institution Manager / Assistant Manager credentials. Please verify your ID and Password.',
       )
       return
     }
