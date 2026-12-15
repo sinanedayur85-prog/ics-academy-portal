@@ -67,26 +67,45 @@ jobs:
             fs.writeFileSync("public/version.json", JSON.stringify(versionInfo, null, 2));
           '
 
+      - name: Cache NPM download cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-${{ hashFiles('package.json') }}
+          restore-keys: |
+            ${{ runner.os }}-npm-
+
       - name: Install NPM dependencies
         run: |
-          for attempt in 1 2 3; do
-            echo "NPM install attempt ${attempt}/3..."
-            if npm install --legacy-peer-deps --no-audit --no-fund --fetch-retries=5 --fetch-retry-mintimeout=5000 --fetch-retry-maxtimeout=30000; then
+          set -o pipefail
+          for attempt in 1 2 3 4; do
+            echo "NPM install attempt ${attempt}/4..."
+            if npm install --legacy-peer-deps --no-audit --no-fund --prefer-offline --maxsockets=8 --fetch-retries=5 --fetch-retry-mintimeout=5000 --fetch-retry-maxtimeout=30000 2>&1 | tee /tmp/npm-install.log; then
               exit 0
             fi
-            echo "NPM install attempt ${attempt} failed; cleaning cache and retrying in 5s..."
+            echo "NPM install attempt ${attempt} failed; cleaning partial state and retrying..."
             rm -rf node_modules/.cache || true
-            sleep 5
+            if [ "${attempt}" -ge 2 ]; then
+              rm -rf node_modules || true
+              npm cache clean --force || true
+            fi
+            sleep $((attempt * 8))
           done
+          {
+            echo "### ❌ NPM Install Failed After 4 Attempts"
+            echo '```'
+            tail -n 50 /tmp/npm-install.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY" || true
           exit 1
 
       - name: Install Capacitor Android packages
         run: |
-          for attempt in 1 2 3; do
-            if npm install --legacy-peer-deps --no-audit --no-fund --fetch-retries=5 @capacitor/core@8.6.2 @capacitor/cli@8.6.2 @capacitor/android@8.6.2; then
+          for attempt in 1 2 3 4; do
+            if npm install --legacy-peer-deps --no-audit --no-fund --prefer-offline --maxsockets=8 --fetch-retries=5 @capacitor/core@8.6.2 @capacitor/cli@8.6.2 @capacitor/android@8.6.2; then
               exit 0
             fi
-            sleep 5
+            sleep $((attempt * 6))
           done
           exit 1
 
