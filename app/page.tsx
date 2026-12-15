@@ -230,72 +230,65 @@ export default function Page() {
     completeRoleLogin('institution')
   }
 
-  if (!hasMounted) {
-    return (
-      <>
-        <SplashIntro
-          key={splashRunId}
-          ready={false}
-          isTransition={splashRunId > 0}
-          onAnimationComplete={() => setSplashAnimDone(true)}
-        />
-        <div className="min-h-svh bg-background" aria-hidden="true" />
-      </>
-    )
-  }
-
-  if (isLoggedIn) {
-    return (
-      <>
-        <AppBackGuard />
-        <SplashIntro
-          key={splashRunId}
-          ready={portalReady}
-          isTransition={splashRunId > 0}
-          onAnimationComplete={() => setSplashAnimDone(true)}
-        />
-        {splashAnimDone ? (
-          <Suspense fallback={<SilentPortalFallback />}>
-            <CampusCallProvider authRole={authRole}>
-              <AppUpdateBanner />
-              <UsthadClassAlarmManager />
-              <Suspense fallback={<SilentPortalFallback />}>
-                <PortalReadySignal onReady={() => setPortalReady(true)} />
-                {authRole === 'institution' ? (
-                  <InstitutionManagerDashboard />
-                ) : authRole === 'principal' ? (
-                  <PrincipalDashboard />
-                ) : authRole === 'usthad' ? (
-                  <UsthadDashboard />
-                ) : (
-                  <DashboardShell isClassLeader={authRole === 'class-leader'} />
-                )}
-              </Suspense>
-            </CampusCallProvider>
-          </Suspense>
-        ) : (
-          <SilentPortalFallback />
-        )}
-      </>
-    )
-  }
-
   return (
     <>
       <AppBackGuard />
-      <SplashIntro
-        key={splashRunId}
-        ready={portalReady}
-        isTransition={splashRunId > 0}
-        onAnimationComplete={() => setSplashAnimDone(true)}
-      />
-      {splashAnimDone ? (
+      {!hasMounted ? (
         <>
-          <PortalReadySignal onReady={() => setPortalReady(true)} />
-          <AppUpdateBanner />
-          <CampusNotificationBar />
-          <UsthadClassAlarmManager />
-          <SiteHeader />
+          <SplashIntro
+            key={splashRunId}
+            ready={false}
+            isTransition={splashRunId > 0}
+            onAnimationComplete={() => setSplashAnimDone(true)}
+          />
+          <div className="min-h-svh bg-background" aria-hidden="true" />
+        </>
+      ) : isLoggedIn ? (
+        <>
+          <SplashIntro
+            key={splashRunId}
+            ready={portalReady}
+            isTransition={splashRunId > 0}
+            onAnimationComplete={() => setSplashAnimDone(true)}
+          />
+          {splashAnimDone ? (
+            <Suspense fallback={<SilentPortalFallback />}>
+              <CampusCallProvider authRole={authRole}>
+                <AppUpdateBanner />
+                <UsthadClassAlarmManager />
+                <Suspense fallback={<SilentPortalFallback />}>
+                  <PortalReadySignal onReady={() => setPortalReady(true)} />
+                  {authRole === 'institution' ? (
+                    <InstitutionManagerDashboard />
+                  ) : authRole === 'principal' ? (
+                    <PrincipalDashboard />
+                  ) : authRole === 'usthad' ? (
+                    <UsthadDashboard />
+                  ) : (
+                    <DashboardShell isClassLeader={authRole === 'class-leader'} />
+                  )}
+                </Suspense>
+              </CampusCallProvider>
+            </Suspense>
+          ) : (
+            <SilentPortalFallback />
+          )}
+        </>
+      ) : (
+        <>
+          <SplashIntro
+            key={splashRunId}
+            ready={portalReady}
+            isTransition={splashRunId > 0}
+            onAnimationComplete={() => setSplashAnimDone(true)}
+          />
+          {splashAnimDone ? (
+            <>
+              <PortalReadySignal onReady={() => setPortalReady(true)} />
+              <AppUpdateBanner />
+              <CampusNotificationBar />
+              <UsthadClassAlarmManager />
+              <SiteHeader />
           <main>
             <Hero />
             <CampusMarqueeRibbon />
@@ -369,9 +362,11 @@ export default function Page() {
         </div>
       </main>
       <SiteFooter />
+            </>
+          ) : (
+            <SilentPortalFallback />
+          )}
         </>
-      ) : (
-        <SilentPortalFallback />
       )}
     </>
   )

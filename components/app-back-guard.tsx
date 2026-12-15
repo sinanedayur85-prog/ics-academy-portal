@@ -14,6 +14,12 @@ declare global {
   }
 }
 
+type HistoryGuardState = {
+  icsBackBase?: boolean
+  icsBackGuard?: boolean
+  activated?: boolean
+}
+
 function isInsidePhotoZoomSurface(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false
   return Boolean(
@@ -31,10 +37,33 @@ function isInteractiveControl(target: EventTarget | null): boolean {
   )
 }
 
+function hasNativeBackBridge(): boolean {
+  if (typeof window === 'undefined') return false
+  const bridge = (
+    window as unknown as {
+      ICSNativeBridge?: {
+        supportsNativeBack?: () => boolean
+        exitApp?: () => void
+      }
+    }
+  ).ICSNativeBridge
+  if (!bridge) return false
+  try {
+    if (typeof bridge.supportsNativeBack === 'function' && bridge.supportsNativeBack()) {
+      return true
+    }
+  } catch {
+    // Ignore bridge call error
+  }
+  return typeof bridge.exitApp === 'function'
+}
+
 /**
  * Global mobile/PWA guard:
- * 1. Connects Android hardware Back (`window.__icsHandleNativeBack`) and iOS/PWA `popstate`
- *    to our centralized back-navigation stack so the app never closes accidentally.
+ * 1. Connects Android hardware Back (`window.__icsHandleNativeBack`) AND user-activated
+ *    `history.pushState` + `popstate` (for iPhone Add-to-Home-Screen PWA, Android Chrome PWA,
+ *    and older installed Android APKs that haven't updated MainActivity yet) to our centralized
+ *    back-navigation stack so the app NEVER closes accidentally on a single Back press.
  * 2. Prevents accidental pinch-zoom and double-tap zoom everywhere EXCEPT inside opened photos.
  * 3. Renders the subtle "Tap again to exit" bar cleanly above the bottom menu bar on Home.
  */
@@ -49,44 +78,75 @@ export function AppBackGuard() {
     }
   }, [])
 
-  // 1. Native Android Back hook + iOS PWA / Mobile Browser history sentinel
+  // 1. Native Android Back hook + User-Activated Web/PWA/Legacy-APK History Guard
   useEffect(() => {
     if (typeof window === 'undefined') return
 
     window.__icsHandleNativeBack = () => handleAppBackPress('native')
 
-    const isNativeBridge = Boolean(
-      (window as unknown as { ICSNativeBridge?: unknown }).ICSNativeBridge,
-    )
+    const nativeHandlesBack = hasNativeBackBridge()
 
-    const pushGuardState = () => {
+    const pushGuardEntry = (activated: boolean) => {
       try {
-        const current = window.history.state as { icsBackGuard?: boolean } | null
-        if (!current || !current.icsBackGuard) {
+        const current = window.history.state as HistoryGuardState | null
+        if (activated) {
+          if (current?.icsBackGuard && current?.activated) return
           window.history.pushState(
-            { ...(current && typeof current === 'object' ? current : {}), icsBackGuard: true },
+            { icsBackGuard: true, activated: true } satisfies HistoryGuardState,
             '',
             window.location.href,
           )
+        } else {
+          if (!current?.icsBackBase && !current?.icsBackGuard) {
+            window.history.replaceState(
+              { icsBackBase: true } satisfies HistoryGuardState,
+              '',
+              window.location.href,
+            )
+          }
+          if (!current?.icsBackGuard) {
+            window.history.pushState(
+              { icsBackGuard: true, activated: false } satisfies HistoryGuardState,
+              '',
+              window.location.href,
+            )
+          }
         }
       } catch {
         // Ignore history restrictions in sandboxed contexts
       }
     }
 
-    // Seed sentinel entry for Web & iOS Add-to-Home-Screen PWA
-    if (!isNativeBridge) {
-      pushGuardState()
+    // Seed initial history guard immediately for Web, iOS/Android PWA, and older installed APKs
+    if (!nativeHandlesBack) {
+      pushGuardEntry(false)
     }
 
-    const handlePopState = () => {
-      if (isNativeBridge) return
+    // CRITICAL for Chrome / Android WebView / iOS Safari History Manipulation Intervention:
+    // Chrome skips pushState entries created before a real user gesture. Pushing the activated
+    // sentinel synchronously inside the first real tap/click guarantees Back is ALWAYS intercepted!
+    const handleUserActivation = () => {
+      if (nativeHandlesBack) return
+      pushGuardEntry(true)
+    }
+
+    const handleHashChange = () => {
+      if (nativeHandlesBack) return
+      pushGuardEntry(true)
+    }
+
+    const handlePopState = (event: PopStateEvent) => {
+      if (nativeHandlesBack) return
       if (isAllowingWebExit()) return
 
-      const handledOrBlocked = handleAppBackPress('web')
-      if (handledOrBlocked) {
+      const keepAppOpen = handleAppBackPress('web', event.state)
+      if (keepAppOpen) {
         try {
-          window.history.pushState({ icsBackGuard: true }, '', window.location.href)
+          window.history.pushState(
+            { icsBackGuard: true, activated: true } satisfies HistoryGuardState,
+            '',
+            window.location.href,
+          )
         } catch {
           // Ignore
         }
@@ -94,9 +154,19 @@ export function AppBackGuard() {
     }
 
     window.addEventListener('popstate', handlePopState)
+    window.addEventListener('hashchange', handleHashChange)
+    window.addEventListener('pointerdown', handleUserActivation, { capture: true, passive: true })
+    window.addEventListener('touchstart', handleUserActivation, { capture: true, passive: true })
+    window.addEventListener('click', handleUserActivation, { capture: true, passive: true })
+    window.addEventListener('keydown', handleUserActivation, { capture: true, passive: true })
 
     return () => {
       window.removeEventListener('popstate', handlePopState)
+      window.removeEventListener('hashchange', handleHashChange)
+      window.removeEventListener('pointerdown', handleUserActivation, { capture: true })
+      window.removeEventListener('touchstart', handleUserActivation, { capture: true })
+      window.removeEventListener('click', handleUserActivation, { capture: true })
+      window.removeEventListener('keydown', handleUserActivation, { capture: true })
       if (window.__icsHandleNativeBack) {
         delete window.__icsHandleNativeBack
       }

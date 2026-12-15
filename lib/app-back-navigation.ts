@@ -107,7 +107,10 @@ export function useBackHandler(priority: number, enabled: boolean, handler: Back
  * Returns `true` if the back press was handled inside the app (or blocked by the 1st Home tap),
  * or `false` if confirmed double-back exit was triggered.
  */
-export function handleAppBackPress(source: 'native' | 'web' = 'native'): boolean {
+export function handleAppBackPress(
+  source: 'native' | 'web' = 'native',
+  poppedState?: unknown,
+): boolean {
   if (typeof window === 'undefined') return true
 
   // Sort by highest priority first, then most recently registered (LIFO)
@@ -139,20 +142,22 @@ export function handleAppBackPress(source: 'native' | 'web' = 'native'): boolean
       }
     ).ICSNativeBridge
 
-    if (source === 'native' && typeof nativeBridge?.exitApp === 'function') {
+    if (typeof nativeBridge?.exitApp === 'function') {
       nativeBridge.exitApp()
       return false
     }
 
     if (source === 'web') {
       allowNextWebExit = true
-      window.history.back()
+      const st = poppedState as { icsBackGuard?: boolean; activated?: boolean } | null | undefined
+      if (st?.icsBackGuard && !st?.activated) {
+        window.history.go(-2)
+      } else {
+        window.history.back()
+      }
       return false
     }
 
-    if (typeof nativeBridge?.exitApp === 'function') {
-      nativeBridge.exitApp()
-    }
     return false
   }
 

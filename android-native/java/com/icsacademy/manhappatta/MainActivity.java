@@ -78,6 +78,8 @@ public class MainActivity extends BridgeActivity {
     private static volatile long pendingNotificationTsMs = 0L;
     private int lastStatusBarHeightDp = 28;
     private final ArrayList<String> groupedNotificationLines = new ArrayList<>();
+    private OnBackPressedCallback icsBackCallback = null;
+    private long lastFallbackBackTapMs = 0L;
 
     public static boolean isActivityInForeground() {
         return activityInForeground;
@@ -282,29 +284,7 @@ public class MainActivity extends BridgeActivity {
         CampusFirebaseMessagingService.syncCurrentTokenToServer(this);
         CampusBackgroundNotificationService.schedulePeriodic(this);
         ClassAlarmScheduler.rescheduleFromPrefs(this);
-
-        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
-            @Override
-            public void handleOnBackPressed() {
-                if (bridge != null && bridge.getWebView() != null) {
-                    final WebView webView = bridge.getWebView();
-                    webView.post(() -> webView.evaluateJavascript(
-                        "(function(){try{if(typeof window.__icsHandleNativeBack==='function'){return window.__icsHandleNativeBack()?'handled':'exit';}}catch(e){}return 'fallback';})()",
-                        result -> {
-                            if (result != null && result.contains("fallback")) {
-                                if (webView.canGoBack()) {
-                                    webView.goBack();
-                                } else {
-                                    moveTaskToBack(true);
-                                }
-                            }
-                        }
-                    ));
-                } else {
-                    moveTaskToBack(true);
-                }
-            }
-        });
+        registerTopBackCallback();
 
         Window window = getWindow();
         window.getDecorView().setBackgroundColor(Color.parseColor("#0A0B0E"));
@@ -462,11 +442,60 @@ public class MainActivity extends BridgeActivity {
         webView.post(() -> webView.evaluateJavascript(js, null));
     }
 
+    private void registerTopBackCallback() {
+        try {
+            if (icsBackCallback != null) {
+                icsBackCallback.remove();
+            }
+            icsBackCallback = new OnBackPressedCallback(true) {
+                @Override
+                public void handleOnBackPressed() {
+                    handleNativeBackPress();
+                }
+            };
+            getOnBackPressedDispatcher().addCallback(this, icsBackCallback);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void handleNativeBackPress() {
+        if (bridge != null && bridge.getWebView() != null) {
+            final WebView webView = bridge.getWebView();
+            webView.post(() -> webView.evaluateJavascript(
+                "(function(){try{if(typeof window.__icsHandleNativeBack==='function'){return window.__icsHandleNativeBack()?'handled':'exit';}}catch(e){}return 'fallback';})()",
+                result -> {
+                    if (result != null && result.contains("fallback")) {
+                        long now = System.currentTimeMillis();
+                        if (lastFallbackBackTapMs > 0L && (now - lastFallbackBackTapMs) <= 2200L) {
+                            lastFallbackBackTapMs = 0L;
+                            moveTaskToBack(true);
+                            finish();
+                        } else {
+                            lastFallbackBackTapMs = now;
+                            Toast.makeText(MainActivity.this, "Tap again to exit", Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                }
+            ));
+        } else {
+            long now = System.currentTimeMillis();
+            if (lastFallbackBackTapMs > 0L && (now - lastFallbackBackTapMs) <= 2200L) {
+                lastFallbackBackTapMs = 0L;
+                moveTaskToBack(true);
+                finish();
+            } else {
+                lastFallbackBackTapMs = now;
+                Toast.makeText(MainActivity.this, "Tap again to exit", Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
     @Override
     public void onResume() {
         super.onResume();
         activeInstance = this;
         activityInForeground = true;
+        registerTopBackCallback();
         clearGroupedSystemNotifications();
         CampusFirebaseMessagingService.syncTopicsForIdentity(this);
         CampusFirebaseMessagingService.syncCurrentTokenToServer(this);
@@ -1043,6 +1072,11 @@ public class MainActivity extends BridgeActivity {
                     Toast.makeText(MainActivity.this, "Update error: " + e.getMessage(), Toast.LENGTH_LONG).show();
                 }
             });
+        }
+
+        @JavascriptInterface
+        public boolean supportsNativeBack() {
+            return true;
         }
 
         @JavascriptInterface
