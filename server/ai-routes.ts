@@ -1879,162 +1879,100 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
   app.post('/api/ai/tts', async (req, res) => {
     res.setHeader('Content-Type', 'application/json')
     try {
-      const { text = '', language = 'ml', voiceName = 'Orbit' } = req.body ?? {}
+      const { text = '', language = 'ml' } = req.body ?? {}
       const cleanText = typeof text === 'string' ? text.trim().slice(0, 1800) : ''
       if (!cleanText) {
         res.status(400).json({ error: 'Text is required for speech synthesis.' })
         return
       }
 
-      const selectedVoice =
-        typeof voiceName === 'string' && voiceName.trim() ? voiceName.trim() : 'Orbit'
-      const cacheKey = `orbit-v4:${selectedVoice}:${language}:${cleanText}`
+      // Strictly enforce Orbit male voice across the entire app (zero female fallback ever)
+      const selectedVoice = 'Orbit'
+      const cacheKey = `orbit-only-v6:${selectedVoice}:${language}:${cleanText}`
       const cached = ttsCache.get(cacheKey)
       if (cached) {
         res.json(cached)
         return
       }
 
-      // 1. Primary: Official Gemini 3.8 Flash Lite TTS (`gemini-3.8-flash-lite-tts`) via v1beta ttsAi client
       const ttsStyle =
         language === 'ar'
-          ? 'Warm, clear, confident male Arabic announcer speaking clearly'
+          ? 'Deep, warm, clear adult male Arabic announcer speaking respectfully and clearly'
           : language === 'en'
-            ? 'Warm, clear, confident male English narrator speaking naturally'
-            : 'Warm, clear, confident male Malayalam narrator explaining app features naturally step by step'
+            ? 'Deep, warm, clear adult male English narrator speaking naturally'
+            : 'Deep, warm, clear adult male Malayalam narrator explaining app features naturally step by step'
       const candidateKeys = getGeminiApiKeys().filter((k) => {
         const blockedUntil = invalidGeminiTtsKeysUntil.get(k) || 0
         return Date.now() >= blockedUntil
       })
 
-      for (const apiKey of candidateKeys) {
-        try {
-          const ttsAi = getTtsAiClientForKey(apiKey)
-          const ttsResponse = await withTimeout(
-            ttsAi.models.generateContent({
-              model: 'gemini-3.8-flash-lite-tts',
-              contents: [
-                {
-                  role: 'user',
-                  parts: [
-                    {
-                      text: cleanText,
-                      speechMetadata: {
-                        style: ttsStyle,
+      const orbitModels = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'] as const
+
+      for (const modelName of orbitModels) {
+        for (const apiKey of candidateKeys) {
+          try {
+            const ttsAi = getTtsAiClientForKey(apiKey)
+            const ttsResponse = await withTimeout(
+              ttsAi.models.generateContent({
+                model: modelName,
+                contents: [
+                  {
+                    role: 'user',
+                    parts: [
+                      {
+                        text: cleanText,
+                        speechMetadata: {
+                          style: ttsStyle,
+                        },
                       },
+                    ],
+                  },
+                ],
+                config: {
+                  responseModalities: ['AUDIO'],
+                  speechConfig: {
+                    voiceConfig: {
+                      prebuiltVoiceConfig: { voiceName: selectedVoice },
                     },
-                  ],
-                },
-              ],
-              config: {
-                responseModalities: ['AUDIO'],
-                speechConfig: {
-                  voiceConfig: {
-                    prebuiltVoiceConfig: { voiceName: selectedVoice },
                   },
                 },
-              },
-            }),
-            18000,
-            'gemini-3.8-flash-lite-tts',
-          )
-
-          const inlineAudio =
-            ttsResponse.candidates?.[0]?.content?.parts?.[0]?.inlineData
-          if (inlineAudio?.data) {
-            const rawWavBuf = Buffer.from(inlineAudio.data, 'base64')
-            const converted = await convertWavToMp3(rawWavBuf)
-            const payload = {
-              audioBase64: converted.buffer.toString('base64'),
-              mimeType: converted.mimeType,
-              voiceUsed: selectedVoice,
-            }
-            if (ttsCache.size > 100) {
-              const firstKey = ttsCache.keys().next().value
-              if (firstKey) ttsCache.delete(firstKey)
-            }
-            ttsCache.set(cacheKey, payload)
-            res.json(payload)
-            return
-          }
-        } catch (err) {
-          const errMsg = err instanceof Error ? err.message : String(err)
-          if (/API_KEY_INVALID|API key not valid|PERMISSION_DENIED/i.test(errMsg)) {
-            invalidGeminiTtsKeysUntil.set(apiKey, Date.now() + 5 * 60 * 1000)
-          }
-          continue
-        }
-      }
-
-      // 2. Fallback: Native Malayalam speech synthesis transformed to Male baritone voice
-      try {
-        const rawSentences = cleanText
-          .split(/(?<=[.!?।])\s+|\n+/)
-          .map((s) => s.trim())
-          .filter(Boolean)
-
-        const chunks: string[] = []
-        for (const sentence of rawSentences) {
-          if (sentence.length <= 180) {
-            chunks.push(sentence)
-          } else {
-            const words = sentence.split(/\s+/)
-            let current = ''
-            for (const w of words) {
-              if ((current + ' ' + w).trim().length > 180) {
-                if (current) chunks.push(current.trim())
-                current = w
-              } else {
-                current = (current + ' ' + w).trim()
-              }
-            }
-            if (current) chunks.push(current.trim())
-          }
-        }
-
-        const tl = language === 'ml' ? 'ml' : language === 'ar' ? 'ar' : 'en'
-        const buffers = await Promise.all(
-          chunks.map(async (chunk) => {
-            const ttsUrl = `https://translate.googleapis.com/translate_tts?ie=UTF-8&tl=${tl}&client=gtx&q=${encodeURIComponent(chunk)}`
-            const ttsRes = await withTimeout(
-              fetch(ttsUrl, {
-                headers: {
-                  'User-Agent':
-                    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-                },
               }),
-              5000,
-              'native-tts',
+              28000,
+              modelName,
             )
-            if (!ttsRes.ok) {
-              throw new Error(`TTS upstream status ${ttsRes.status}`)
-            }
-            const arrBuf = await ttsRes.arrayBuffer()
-            return Buffer.from(arrBuf)
-          }),
-        )
 
-        if (buffers.length > 0) {
-          const combinedRaw = Buffer.concat(buffers)
-          const finalMp3 = await transformToMaleVoiceMp3(combinedRaw)
-          const payload = {
-            audioBase64: finalMp3.toString('base64'),
-            mimeType: 'audio/mpeg',
-            voiceUsed: 'fallback-raw',
+            const inlineAudio =
+              ttsResponse.candidates?.[0]?.content?.parts?.[0]?.inlineData
+            if (inlineAudio?.data) {
+              const rawWavBuf = Buffer.from(inlineAudio.data, 'base64')
+              const converted = await convertWavToMp3(rawWavBuf)
+              const payload = {
+                audioBase64: converted.buffer.toString('base64'),
+                mimeType: converted.mimeType,
+                voiceUsed: 'Orbit',
+              }
+              if (ttsCache.size > 100) {
+                const firstKey = ttsCache.keys().next().value
+                if (firstKey) ttsCache.delete(firstKey)
+              }
+              ttsCache.set(cacheKey, payload)
+              res.json(payload)
+              return
+            }
+          } catch (err) {
+            const errMsg = err instanceof Error ? err.message : String(err)
+            if (/API_KEY_INVALID|API key not valid|PERMISSION_DENIED/i.test(errMsg)) {
+              invalidGeminiTtsKeysUntil.set(apiKey, Date.now() + 5 * 60 * 1000)
+            }
+            continue
           }
-          if (ttsCache.size > 100) {
-            const firstKey = ttsCache.keys().next().value
-            if (firstKey) ttsCache.delete(firstKey)
-          }
-          ttsCache.set(cacheKey, payload)
-          res.json(payload)
-          return
         }
-      } catch {
-        // Ignore fallback error
       }
 
-      res.status(500).json({ error: 'Unable to synthesize speech audio.' })
+      // Never fall back to Google Translate female TTS — return 503 so client routes to production Orbit TTS
+      res.status(503).json({
+        error: 'Orbit voice is temporarily busy on this node. Retrying production Orbit TTS.',
+      })
     } catch (error) {
       const errMessage =
         error instanceof Error ? error.message : 'Failed to synthesize speech.'

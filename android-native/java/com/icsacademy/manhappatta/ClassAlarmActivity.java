@@ -1204,31 +1204,7 @@ public class ClassAlarmActivity extends AppCompatActivity {
     }
 
     private void speakActivityFallbackTts(final String phrase, final int token) {
-        try {
-            if (fallbackTts != null) {
-                fallbackTts.stop();
-                fallbackTts.shutdown();
-                fallbackTts = null;
-            }
-            fallbackTts = new TextToSpeech(this, status -> {
-                if (status == TextToSpeech.SUCCESS && !isFinishing() && !isDestroyed() && token == orbitSessionToken && fallbackTts != null) {
-                    try {
-                        fallbackTts.setLanguage(new Locale("ar"));
-                        fallbackTts.setSpeechRate(0.95f);
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                            AudioAttributes ttsAttrs = new AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_ALARM)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                                .build();
-                            fallbackTts.setAudioAttributes(ttsAttrs);
-                        }
-                        fallbackTts.speak(phrase, TextToSpeech.QUEUE_FLUSH, null, "ics_activity_orbit_fallback");
-                    } catch (Exception ignored) {
-                    }
-                }
-            });
-        } catch (Exception ignored) {
-        }
+        // Strictly Orbit male voice only — never fall back to device TextToSpeech (which defaults to female voice on Android).
     }
 
     private void stopLocalRingAndVibrateOnly() {

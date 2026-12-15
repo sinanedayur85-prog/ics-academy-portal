@@ -590,63 +590,63 @@ export async function fetchTtsSpeechAudio(payload: {
   const clean = payload.text.trim()
   if (!clean) return null
 
-  const voiceName = payload.voiceName ?? 'Orbit'
+  const voiceName = 'Orbit'
   const lang = payload.language ?? 'ml'
-  const cacheKey = `orbit-v5:${voiceName}:${lang}:${clean}`
+  const cacheKey = `orbit-only-v6:${voiceName}:${lang}:${clean}`
   const cached = clientTtsAudioCache.get(cacheKey)
   if (cached) return cached
 
   const urls = getCandidateApiUrls('/api/ai/tts')
-  let fallbackResult: { audioBase64: string; mimeType: string; voiceUsed?: string } | null = null
 
-  for (const url of urls) {
-    const controller = new AbortController()
-    const timeoutId = setTimeout(() => controller.abort(), 26000)
+  // Strictly require authentic Orbit male voice — NEVER return fallback-raw or female TTS
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) {
+      await sleepWithAbort(attempt === 1 ? 850 : 1800)
+    }
 
-    try {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          text: clean,
-          language: lang,
-          voiceName,
-        }),
-      })
-      clearTimeout(timeoutId)
+    for (const url of urls) {
+      const controller = new AbortController()
+      const timeoutId = setTimeout(() => controller.abort(), 36000)
 
-      const contentType = res.headers.get('content-type') || ''
-      if (res.ok && contentType.includes('application/json')) {
-        const data = (await res.json()) as {
-          audioBase64?: string
-          mimeType?: string
-          voiceUsed?: string
-        }
-        if (data?.audioBase64) {
-          const resolvedVoice = data.voiceUsed || 'fallback-raw'
-          const result = {
-            audioBase64: data.audioBase64,
-            mimeType: data.mimeType || 'audio/mpeg',
-            voiceUsed: resolvedVoice,
+      try {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            text: clean,
+            language: lang,
+            voiceName,
+          }),
+        })
+        clearTimeout(timeoutId)
+
+        const contentType = res.headers.get('content-type') || ''
+        if (res.ok && contentType.includes('application/json')) {
+          const data = (await res.json()) as {
+            audioBase64?: string
+            mimeType?: string
+            voiceUsed?: string
           }
-          if (resolvedVoice !== 'fallback-raw') {
+          const resolvedVoice = (data?.voiceUsed || '').trim()
+          if (
+            data?.audioBase64 &&
+            resolvedVoice &&
+            resolvedVoice.toLowerCase() === 'orbit'
+          ) {
+            const result = {
+              audioBase64: data.audioBase64,
+              mimeType: data.mimeType || 'audio/wav',
+              voiceUsed: 'Orbit',
+            }
             clientTtsAudioCache.set(cacheKey, result)
             return result
           }
-          if (!fallbackResult) {
-            fallbackResult = result
-          }
         }
+      } catch {
+        clearTimeout(timeoutId)
       }
-    } catch {
-      clearTimeout(timeoutId)
     }
-  }
-
-  if (fallbackResult) {
-    clientTtsAudioCache.set(cacheKey, fallbackResult)
-    return fallbackResult
   }
 
   return null

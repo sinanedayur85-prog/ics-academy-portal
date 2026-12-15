@@ -431,10 +431,14 @@ async function speakArabicOrbitVoice(
       language: 'ar',
       voiceName: 'Orbit',
     })
-    if (ttsData?.audioBase64) {
+    if (
+      ttsData?.audioBase64 &&
+      ttsData.voiceUsed &&
+      ttsData.voiceUsed.toLowerCase() === 'orbit'
+    ) {
       const bytes = base64ToUint8Array(ttsData.audioBase64)
       const blob = new Blob([bytes.buffer as ArrayBuffer], {
-        type: ttsData.mimeType || 'audio/mpeg',
+        type: ttsData.mimeType || 'audio/wav',
       })
       const blobUrl = URL.createObjectURL(blob)
       const audio = new Audio()
@@ -456,25 +460,7 @@ async function speakArabicOrbitVoice(
       return
     }
   } catch {
-    // Fall through to browser speechSynthesis
-  }
-
-  try {
-    if ('speechSynthesis' in window) {
-      window.speechSynthesis.cancel()
-      const utterance = new SpeechSynthesisUtterance(text)
-      utterance.lang = 'ar-SA'
-      utterance.rate = 0.95
-      const voices = window.speechSynthesis.getVoices()
-      const arVoice = voices.find((v) => v.lang.toLowerCase().startsWith('ar'))
-      if (arVoice) utterance.voice = arVoice
-      utterance.onend = () => onDone?.()
-      utterance.onerror = () => onDone?.()
-      window.speechSynthesis.speak(utterance)
-      return
-    }
-  } catch {
-    // Ignore speech synthesis fallback errors
+    // Strictly never fall back to device/browser female speechSynthesis
   }
   onDone?.()
 }

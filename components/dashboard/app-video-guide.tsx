@@ -1463,7 +1463,7 @@ export function AppVideoGuideModal({
         setProgressPercent(pct)
         const idx = Math.min(totalHotspots - 1, Math.floor(ratio * totalHotspots))
         setActiveHotspotIndex(idx)
-        if (isMuted && ratio >= 1) {
+        if (ratio >= 1 && !audioRef.current && !webAudioSourceRef.current) {
           handleChapterFinished()
         }
       }, 250)
@@ -1479,22 +1479,29 @@ export function AppVideoGuideModal({
         voiceName: 'Orbit',
       })
 
-      // Warm cache for next Malayalam chapter in background
-      const nextChapter = roleChapters[targetIdx + 1]
-      if (nextChapter) {
-        void fetchTtsSpeechAudio({
-          text: nextChapter.voiceScript,
-          language: 'ml',
-          voiceName: 'Orbit',
-        })
-      }
-
       if (sessionId !== playSessionRef.current) return
       setIsLoadingAudio(false)
 
-      if (ttsData?.audioBase64) {
+      const scheduleNextPrefetch = () => {
+        const nextChapter = roleChapters[targetIdx + 1]
+        if (!nextChapter) return
+        window.setTimeout(() => {
+          if (sessionId !== playSessionRef.current) return
+          void fetchTtsSpeechAudio({
+            text: nextChapter.voiceScript,
+            language: 'ml',
+            voiceName: 'Orbit',
+          })
+        }, 2800)
+      }
+
+      // Strictly enforce genuine Orbit male voice ONLY — never play fallback/female speechSynthesis
+      if (
+        ttsData?.audioBase64 &&
+        ttsData.voiceUsed &&
+        ttsData.voiceUsed.toLowerCase() === 'orbit'
+      ) {
         const bytes = base64ToUint8Array(ttsData.audioBase64)
-        const isRawFallback = ttsData.voiceUsed === 'fallback-raw'
 
         try {
           const AudioCtxClass =
@@ -1527,9 +1534,6 @@ export function AppVideoGuideModal({
 
               const source = sharedAudioCtx.createBufferSource()
               source.buffer = decodedBuffer
-              if (isRawFallback && source.detune) {
-                source.detune.value = -360
-              }
               source.connect(sharedAudioCtx.destination)
               webAudioSourceRef.current = source
 
@@ -1549,11 +1553,12 @@ export function AppVideoGuideModal({
 
               source.onended = handleChapterFinished
               source.start(0)
+              scheduleNextPrefetch()
               return
             }
           }
         } catch {
-          // Fall through to HTMLAudioElement
+          // Fall through to HTMLAudioElement for the same Orbit audio buffer
         }
 
         try {
@@ -1562,21 +1567,15 @@ export function AppVideoGuideModal({
             visualTimerRef.current = null
           }
 
-          const blob = new Blob([bytes], { type: ttsData.mimeType || 'audio/mpeg' })
+          const blob = new Blob([bytes], { type: ttsData.mimeType || 'audio/wav' })
           const blobUrl = URL.createObjectURL(blob)
           objectUrlRef.current = blobUrl
 
           const audio = sharedUnlockedAudioEl ?? new Audio()
           audio.setAttribute('playsinline', 'true')
           audio.volume = 1
+          audio.playbackRate = 1.0
           audio.src = blobUrl
-          if (isRawFallback) {
-            ;(audio as HTMLAudioElement & { preservesPitch?: boolean; webkitPreservesPitch?: boolean }).preservesPitch = false
-            ;(audio as HTMLAudioElement & { preservesPitch?: boolean; webkitPreservesPitch?: boolean }).webkitPreservesPitch = false
-            audio.playbackRate = 0.88
-          } else {
-            audio.playbackRate = 1.0
-          }
           audioRef.current = audio
           audio.ontimeupdate = () => {
             if (audio.duration && Number.isFinite(audio.duration)) {
@@ -1595,34 +1594,10 @@ export function AppVideoGuideModal({
           audio.onended = handleChapterFinished
           audio.onerror = handleChapterFinished
           await audio.play()
+          scheduleNextPrefetch()
           return
         } catch {
-          // Fall through to browser speechSynthesis
-        }
-      }
-
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        try {
-          window.speechSynthesis.cancel()
-          const utterance = new SpeechSynthesisUtterance(chapter.voiceScript)
-          utterance.lang = 'ml-IN'
-          utterance.pitch = 0.96
-          utterance.rate = 0.95
-          const voices = window.speechSynthesis.getVoices()
-          const mlVoice = voices.find((v) =>
-            v.lang.toLowerCase().startsWith('ml'),
-          )
-          if (mlVoice) {
-            utterance.voice = mlVoice
-          }
-          utterance.onend = handleChapterFinished
-          utterance.onerror = () => {
-            // Keep visual walkthrough running cleanly until completion
-          }
-          window.speechSynthesis.speak(utterance)
-          return
-        } catch {
-          // Visual timer continues smoothly
+          // Visual walkthrough continues silently with Malayalam captions — never use female browser speechSynthesis
         }
       }
     },

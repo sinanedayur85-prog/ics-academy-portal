@@ -772,31 +772,7 @@ public class ClassAlarmService extends Service {
     }
 
     private void speakArabicFallbackTtsAsync(final String phrase, final int sessionToken) {
-        try {
-            if (arabicTts != null) {
-                arabicTts.stop();
-                arabicTts.shutdown();
-                arabicTts = null;
-            }
-            arabicTts = new TextToSpeech(this, status -> {
-                if (status == TextToSpeech.SUCCESS && servicePlaying && sessionToken == orbitPlaySessionToken && arabicTts != null) {
-                    try {
-                        arabicTts.setLanguage(new Locale("ar"));
-                        arabicTts.setSpeechRate(0.95f);
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                            AudioAttributes ttsAttrs = new AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_ALARM)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                                .build();
-                            arabicTts.setAudioAttributes(ttsAttrs);
-                        }
-                        arabicTts.speak(phrase, TextToSpeech.QUEUE_FLUSH, null, "ics_orbit_ar_fallback");
-                    } catch (Exception ignored) {
-                    }
-                }
-            });
-        } catch (Exception ignored) {
-        }
+        // Strictly Orbit male voice only — never fall back to device TextToSpeech (which defaults to female voice on Android).
     }
 
     private void stopAudioAndVibrateOnly() {
