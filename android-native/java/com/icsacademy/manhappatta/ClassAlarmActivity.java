@@ -90,6 +90,7 @@ public class ClassAlarmActivity extends AppCompatActivity {
     private Typeface fontPoppinsSemiBold = Typeface.DEFAULT_BOLD;
     private Typeface fontPoppinsRegular = Typeface.DEFAULT;
     private Typeface fontArabicBold = Typeface.DEFAULT_BOLD;
+    private Typeface fontArabicRegular = Typeface.DEFAULT;
 
     private static AudioTrack activeChimeTrack = null;
     private Vibrator vibrator = null;
@@ -147,20 +148,50 @@ public class ClassAlarmActivity extends AppCompatActivity {
 
     public static Typeface loadAppFont(Context ctx, String assetFileName, Typeface fallback) {
         try {
-            Typeface loaded = Typeface.createFromAsset(ctx.getAssets(), "fonts/" + assetFileName);
+            String assetPath = assetFileName.startsWith("fonts/") ? assetFileName : ("fonts/" + assetFileName);
+            Typeface loaded = Typeface.createFromAsset(ctx.getAssets(), assetPath);
             if (loaded != null) return loaded;
         } catch (Exception ignored) {
         }
         return fallback;
     }
 
+    public static void applyArabicTypography(TextView tv, Typeface tf, boolean forceLeftAlign) {
+        tv.setTypeface(tf);
+        tv.setIncludeFontPadding(true);
+        tv.setTextDirection(View.TEXT_DIRECTION_RTL);
+        if (forceLeftAlign) {
+            tv.setTextAlignment(View.TEXT_ALIGNMENT_GRAVITY);
+            tv.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
+        }
+    }
+
+    public static String stripAlarmPopupParams(String href) {
+        if (href == null || href.trim().isEmpty()) return "#usthad-attendance";
+        String trimmed = href.trim();
+        int qIdx = trimmed.indexOf('?');
+        if (qIdx < 0) return trimmed;
+        String base = trimmed.substring(0, qIdx);
+        String query = trimmed.substring(qIdx + 1);
+        String[] parts = query.split("&");
+        StringBuilder clean = new StringBuilder();
+        for (String part : parts) {
+            if (part == null || part.isEmpty()) continue;
+            if (part.startsWith("alarmPopup=") || part.startsWith("alarmKind=")) continue;
+            if (clean.length() > 0) clean.append('&');
+            clean.append(part);
+        }
+        return clean.length() > 0 ? (base + "?" + clean) : base;
+    }
+
     private void initAppFonts() {
-        fontSoraBold = loadAppFont(this, "Sora-Bold.ttf", Typeface.DEFAULT_BOLD);
-        fontSoraSemiBold = loadAppFont(this, "Sora-SemiBold.ttf", fontSoraBold);
-        fontPoppinsBold = loadAppFont(this, "Poppins-Bold.ttf", Typeface.DEFAULT_BOLD);
-        fontPoppinsSemiBold = loadAppFont(this, "Poppins-SemiBold.ttf", fontPoppinsBold);
-        fontPoppinsRegular = loadAppFont(this, "Poppins-Regular.ttf", Typeface.DEFAULT);
-        fontArabicBold = loadAppFont(this, "ElMessiri-Bold.ttf", Typeface.DEFAULT_BOLD);
+        fontSoraBold = loadAppFont(this, "fonts/Sora-Bold.ttf", Typeface.DEFAULT_BOLD);
+        fontSoraSemiBold = loadAppFont(this, "fonts/Sora-SemiBold.ttf", fontSoraBold);
+        fontPoppinsBold = loadAppFont(this, "fonts/Poppins-Bold.ttf", Typeface.DEFAULT_BOLD);
+        fontPoppinsSemiBold = loadAppFont(this, "fonts/Poppins-SemiBold.ttf", fontPoppinsBold);
+        fontPoppinsRegular = loadAppFont(this, "fonts/Poppins-Regular.ttf", Typeface.DEFAULT);
+        fontArabicBold = loadAppFont(this, "fonts/UthmanTN1-Bold.ttf", Typeface.DEFAULT_BOLD);
+        fontArabicRegular = loadAppFont(this, "fonts/UthmanTN1-Regular.ttf", fontArabicBold);
     }
 
     @Override
@@ -179,7 +210,7 @@ public class ClassAlarmActivity extends AppCompatActivity {
         );
         WindowCompat.setDecorFitsSystemWindows(window, false);
         window.setStatusBarColor(Color.TRANSPARENT);
-        window.setNavigationBarColor(Color.parseColor("#0A0B0E"));
+        window.setNavigationBarColor(Color.TRANSPARENT);
         WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, window.getDecorView());
         if (controller != null) {
             controller.setAppearanceLightStatusBars(false);
@@ -325,7 +356,7 @@ public class ClassAlarmActivity extends AppCompatActivity {
             timeRange,
             durationSeconds,
             remainingSeconds,
-            false,
+            true,
             countdownHolder,
             () -> openTargetAndClose(hrefYes),
             () -> openTargetAndClose(hrefNo),
@@ -366,12 +397,13 @@ public class ClassAlarmActivity extends AppCompatActivity {
         String safeSubject = subject != null ? subject.trim() : "";
         String safeTimeRange = timeRange != null ? timeRange.trim() : "";
 
-        Typeface fSoraBold = loadAppFont(ctx, "Sora-Bold.ttf", Typeface.DEFAULT_BOLD);
-        Typeface fSoraSemiBold = loadAppFont(ctx, "Sora-SemiBold.ttf", fSoraBold);
-        Typeface fPoppinsBold = loadAppFont(ctx, "Poppins-Bold.ttf", Typeface.DEFAULT_BOLD);
-        Typeface fPoppinsSemiBold = loadAppFont(ctx, "Poppins-SemiBold.ttf", fPoppinsBold);
-        Typeface fPoppinsRegular = loadAppFont(ctx, "Poppins-Regular.ttf", Typeface.DEFAULT);
-        Typeface fArabicBold = loadAppFont(ctx, "ElMessiri-Bold.ttf", Typeface.DEFAULT_BOLD);
+        Typeface fSoraBold = loadAppFont(ctx, "fonts/Sora-Bold.ttf", Typeface.DEFAULT_BOLD);
+        Typeface fSoraSemiBold = loadAppFont(ctx, "fonts/Sora-SemiBold.ttf", fSoraBold);
+        Typeface fPoppinsBold = loadAppFont(ctx, "fonts/Poppins-Bold.ttf", Typeface.DEFAULT_BOLD);
+        Typeface fPoppinsSemiBold = loadAppFont(ctx, "fonts/Poppins-SemiBold.ttf", fPoppinsBold);
+        Typeface fPoppinsRegular = loadAppFont(ctx, "fonts/Poppins-Regular.ttf", Typeface.DEFAULT);
+        Typeface fArabicBold = loadAppFont(ctx, "fonts/UthmanTN1-Bold.ttf", Typeface.DEFAULT_BOLD);
+        Typeface fArabicRegular = loadAppFont(ctx, "fonts/UthmanTN1-Regular.ttf", fArabicBold);
 
         boolean isFivePm = "five-pm-arabic".equals(safeKind);
         boolean isTenMin = "ten-min-reminder".equals(safeKind);
@@ -379,18 +411,12 @@ public class ClassAlarmActivity extends AppCompatActivity {
         int accentColor = isFivePm
             ? Color.parseColor("#34D399")
             : (isTenMin ? Color.parseColor("#FBBF24") : Color.parseColor("#38B6FF"));
-        int accentTintBg = isFivePm
-            ? Color.parseColor("#1A10B981")
-            : (isTenMin ? Color.parseColor("#1AF59E0B") : Color.parseColor("#1A0095F6"));
-        int accentBorder = isFivePm
-            ? Color.parseColor("#3D10B981")
-            : (isTenMin ? Color.parseColor("#3DF59E0B") : Color.parseColor("#3A0095F6"));
 
         ScrollView scroll = new ScrollView(ctx);
         scroll.setFillViewport(true);
         if (isOverlayBackdrop) {
-            // Semi-transparent dark blur-style scrim so our exact dark app card floats cleanly over any open app/home screen
-            scroll.setBackgroundColor(Color.parseColor("#E3050A12"));
+            // Semi-transparent dark scrim so our exact dark app card floats cleanly over any open app/home screen
+            scroll.setBackgroundColor(Color.parseColor("#CC050A12"));
         } else {
             GradientDrawable backdropBg = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
@@ -421,7 +447,7 @@ public class ClassAlarmActivity extends AppCompatActivity {
             });
         }
 
-        // Main ICS Academy Modal Card (#0B131B, 28dp corners, crisp 1dp border matching in-app popup)
+        // Main ICS Academy Modal Card (#0B131B, 28dp corners, crisp 1dp border)
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(makeRoundedRect(ctx, Color.parseColor("#0B131B"), 28, 1, Color.parseColor("#1F2D3C")));
@@ -437,23 +463,28 @@ public class ClassAlarmActivity extends AppCompatActivity {
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setBackground(makeTopRoundedRect(ctx, Color.parseColor("#0E1B26"), 28));
-        header.setPadding(dp(ctx, 18), dp(ctx, 16), dp(ctx, 18), dp(ctx, 16));
+        header.setPadding(dp(ctx, 16), dp(ctx, 15), dp(ctx, 16), dp(ctx, 15));
 
-        // Circular Accent Icon Badge (matches in-app dark alarm popup)
+        // Pure black circular ICS logo badge (transparent logo mark ONLY, zero white box behind logo)
         LinearLayout logoBox = new LinearLayout(ctx);
         logoBox.setGravity(Gravity.CENTER);
-        logoBox.setBackground(makeRoundedRect(ctx, accentTintBg, 21, 1, accentBorder));
-        LinearLayout.LayoutParams logoBoxLp = new LinearLayout.LayoutParams(dp(ctx, 42), dp(ctx, 42));
+        GradientDrawable logoCircleBg = new GradientDrawable();
+        logoCircleBg.setShape(GradientDrawable.OVAL);
+        logoCircleBg.setColor(Color.BLACK);
+        logoCircleBg.setStroke(dp(ctx, 1), Color.parseColor("#263445"));
+        logoBox.setBackground(logoCircleBg);
+        LinearLayout.LayoutParams logoBoxLp = new LinearLayout.LayoutParams(dp(ctx, 44), dp(ctx, 44));
         logoBoxLp.rightMargin = dp(ctx, 12);
         ImageView logoImg = new ImageView(ctx);
-        logoImg.setImageResource(R.drawable.ics_notif_logo);
+        logoImg.setImageResource(R.drawable.ics_logo_transparent);
         logoImg.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        logoBox.addView(logoImg, new LinearLayout.LayoutParams(dp(ctx, 24), dp(ctx, 24)));
+        logoBox.addView(logoImg, new LinearLayout.LayoutParams(dp(ctx, 28), dp(ctx, 28)));
         header.addView(logoBox, logoBoxLp);
 
-        // Title & Usthad Name Column
+        // Title & Usthad Name Column (strictly left-aligned directly beside the black ICS logo)
         LinearLayout headerTextCol = new LinearLayout(ctx);
         headerTextCol.setOrientation(LinearLayout.VERTICAL);
+        headerTextCol.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams headerTextLp = new LinearLayout.LayoutParams(
             0,
             LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -464,32 +495,44 @@ public class ClassAlarmActivity extends AppCompatActivity {
         TextView alarmTypeLabel = new TextView(ctx);
         if (isFivePm) {
             alarmTypeLabel.setText("\u062a\u0630\u0643\u064a\u0631 \u0627\u0644\u062d\u0636\u0648\u0631 \u0627\u0644\u064a\u0648\u0645\u064a \u00b7 \u0665:\u0660\u0660 \u0645\u0633\u0627\u0621\u064b");
-            alarmTypeLabel.setTypeface(fArabicBold);
-            alarmTypeLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            applyArabicTypography(alarmTypeLabel, fArabicBold, true);
+            alarmTypeLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
         } else if (isTenMin) {
             alarmTypeLabel.setText("\u062a\u0630\u0643\u064a\u0631 \u062a\u0633\u062c\u064a\u0644 \u0627\u0644\u062d\u0636\u0648\u0631 \u00b7 +10m");
-            alarmTypeLabel.setTypeface(fArabicBold);
-            alarmTypeLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            applyArabicTypography(alarmTypeLabel, fArabicBold, true);
+            alarmTypeLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
         } else {
             alarmTypeLabel.setText("CLASS TIME ALARM");
             alarmTypeLabel.setTypeface(fSoraBold);
             alarmTypeLabel.setLetterSpacing(0.11f);
             alarmTypeLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            alarmTypeLabel.setTextAlignment(View.TEXT_ALIGNMENT_GRAVITY);
+            alarmTypeLabel.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
         }
         alarmTypeLabel.setTextColor(accentColor);
         alarmTypeLabel.setMaxLines(1);
         alarmTypeLabel.setEllipsize(TextUtils.TruncateAt.END);
-        headerTextCol.addView(alarmTypeLabel);
+        headerTextCol.addView(alarmTypeLabel, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ));
 
         TextView academySub = new TextView(ctx);
         academySub.setText(safeUsthad);
         academySub.setTextColor(Color.parseColor("#CBD5E1"));
-        academySub.setTypeface(fPoppinsRegular);
-        academySub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        if (containsArabic(safeUsthad)) {
+            applyArabicTypography(academySub, fArabicRegular, true);
+            academySub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        } else {
+            academySub.setTypeface(fPoppinsRegular);
+            academySub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            academySub.setTextAlignment(View.TEXT_ALIGNMENT_GRAVITY);
+            academySub.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
+        }
         academySub.setMaxLines(1);
         academySub.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams academySubLp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         );
         academySubLp.topMargin = dp(ctx, 2);
@@ -499,26 +542,37 @@ public class ClassAlarmActivity extends AppCompatActivity {
         // Right Countdown Block (Sora-Bold tabular 00:30)
         LinearLayout countdownCol = new LinearLayout(ctx);
         countdownCol.setOrientation(LinearLayout.VERTICAL);
-        countdownCol.setGravity(Gravity.END);
+        countdownCol.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
 
         TextView cdView = new TextView(ctx);
         cdView.setText(formatCountdown(remainingSeconds));
         cdView.setTextColor(Color.WHITE);
         cdView.setTypeface(fSoraBold);
-        cdView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f);
+        cdView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21.5f);
         cdView.setFontFeatureSettings("tnum");
+        cdView.setGravity(Gravity.RIGHT);
         countdownCol.addView(cdView);
         if (outCountdownView != null && outCountdownView.length > 0) {
             outCountdownView[0] = cdView;
         }
 
         TextView autoStopLbl = new TextView(ctx);
-        autoStopLbl.setText(isFivePm
+        boolean arabicAutoStop = isFivePm || isTenMin;
+        autoStopLbl.setText(arabicAutoStop
             ? ("\u064a\u0646\u062a\u0647\u064a \u062e\u0644\u0627\u0644 " + durationSeconds + " \u062b")
             : ("Auto-stops in " + durationSeconds + "s"));
         autoStopLbl.setTextColor(Color.parseColor("#64748B"));
-        autoStopLbl.setTypeface(isFivePm ? fArabicBold : fPoppinsRegular);
-        autoStopLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        if (arabicAutoStop) {
+            autoStopLbl.setTypeface(fArabicRegular);
+            autoStopLbl.setIncludeFontPadding(true);
+            autoStopLbl.setTextDirection(View.TEXT_DIRECTION_RTL);
+            autoStopLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        } else {
+            autoStopLbl.setTypeface(fPoppinsRegular);
+            autoStopLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        }
+        autoStopLbl.setTextAlignment(View.TEXT_ALIGNMENT_GRAVITY);
+        autoStopLbl.setGravity(Gravity.RIGHT);
         countdownCol.addView(autoStopLbl);
         header.addView(countdownCol);
 
@@ -536,14 +590,14 @@ public class ClassAlarmActivity extends AppCompatActivity {
         LinearLayout bodyWrap = new LinearLayout(ctx);
         bodyWrap.setOrientation(LinearLayout.VERTICAL);
         bodyWrap.setGravity(Gravity.CENTER_HORIZONTAL);
-        bodyWrap.setPadding(dp(ctx, 22), dp(ctx, 26), dp(ctx, 22), dp(ctx, 26));
+        bodyWrap.setPadding(dp(ctx, 22), dp(ctx, 24), dp(ctx, 22), dp(ctx, 24));
 
         if (isFivePm) {
             TextView questionView = new TextView(ctx);
             questionView.setText("\u0647\u0644 \u0642\u0645\u062a \u0628\u062a\u062f\u0631\u064a\u0633 \u0627\u0644\u062d\u0635\u0629 \u0627\u0644\u064a\u0648\u0645\u061f");
             questionView.setTextColor(Color.WHITE);
-            questionView.setTypeface(fArabicBold);
-            questionView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f);
+            applyArabicTypography(questionView, fArabicBold, false);
+            questionView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f);
             questionView.setLineSpacing(dp(ctx, 4), 1.15f);
             questionView.setGravity(Gravity.CENTER);
             bodyWrap.addView(questionView, new LinearLayout.LayoutParams(
@@ -554,15 +608,15 @@ public class ClassAlarmActivity extends AppCompatActivity {
             TextView hintView = new TextView(ctx);
             hintView.setText("\u064a\u0648\u062c\u062f \u062a\u0633\u062c\u064a\u0644 \u062d\u0636\u0648\u0631 \u0645\u0639\u0644\u0642 \u0644\u0647\u0630\u0627 \u0627\u0644\u064a\u0648\u0645. \u0627\u062e\u062a\u0631 (\u0646\u0639\u0645) \u0623\u0648 (\u0644\u0627).");
             hintView.setTextColor(Color.parseColor("#CBD5E1"));
-            hintView.setTypeface(fArabicBold);
-            hintView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            applyArabicTypography(hintView, fArabicRegular, false);
+            hintView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
             hintView.setLineSpacing(dp(ctx, 2), 1.2f);
             hintView.setGravity(Gravity.CENTER);
             LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             );
-            hintLp.topMargin = dp(ctx, 10);
+            hintLp.topMargin = dp(ctx, 8);
             bodyWrap.addView(hintView, hintLp);
 
             // Inner Class/Subject Info Box
@@ -593,8 +647,13 @@ public class ClassAlarmActivity extends AppCompatActivity {
                     subView.setText(safeSubject);
                     subView.setTextColor(Color.WHITE);
                     boolean subArabic = containsArabic(safeSubject);
-                    subView.setTypeface(subArabic ? fArabicBold : fSoraBold);
-                    subView.setTextSize(TypedValue.COMPLEX_UNIT_SP, subArabic ? 18f : 15.5f);
+                    if (subArabic) {
+                        applyArabicTypography(subView, fArabicBold, false);
+                        subView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f);
+                    } else {
+                        subView.setTypeface(fSoraBold);
+                        subView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+                    }
                     subView.setGravity(Gravity.CENTER);
                     LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -606,7 +665,7 @@ public class ClassAlarmActivity extends AppCompatActivity {
                 bodyWrap.addView(infoBox, infoBoxLp);
             }
         } else {
-            // Class Start OR +10 Min Reminder — matches the exact clean in-app popup card
+            // Class Start OR +10 Min Reminder — unified KFGQPC Uthman Taha Arabic card
             String metaInfo = buildMetaLineWithTimeStatic(safeClass, safePeriod, safeTimeRange);
             if (!metaInfo.isEmpty()) {
                 TextView metaLine = new TextView(ctx);
@@ -626,15 +685,20 @@ public class ClassAlarmActivity extends AppCompatActivity {
             TextView headingView = new TextView(ctx);
             headingView.setText(primaryHeading);
             headingView.setTextColor(Color.WHITE);
-            headingView.setTypeface(headingArabic ? fArabicBold : fSoraBold);
-            headingView.setTextSize(TypedValue.COMPLEX_UNIT_SP, headingArabic ? 30f : 24f);
+            if (headingArabic) {
+                applyArabicTypography(headingView, fArabicBold, false);
+                headingView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 33f);
+            } else {
+                headingView.setTypeface(fSoraBold);
+                headingView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f);
+            }
             headingView.setLineSpacing(dp(ctx, 4), 1.18f);
             headingView.setGravity(Gravity.CENTER);
             LinearLayout.LayoutParams headingLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             );
-            headingLp.topMargin = dp(ctx, 18);
+            headingLp.topMargin = dp(ctx, 16);
             headingLp.bottomMargin = dp(ctx, 4);
             bodyWrap.addView(headingView, headingLp);
 
@@ -643,8 +707,13 @@ public class ClassAlarmActivity extends AppCompatActivity {
                 TextView bodyView = new TextView(ctx);
                 bodyView.setText(safeBody);
                 bodyView.setTextColor(Color.parseColor("#CBD5E1"));
-                bodyView.setTypeface(bodyArabic ? fArabicBold : fPoppinsRegular);
-                bodyView.setTextSize(TypedValue.COMPLEX_UNIT_SP, bodyArabic ? 14f : 13f);
+                if (bodyArabic) {
+                    applyArabicTypography(bodyView, fArabicRegular, false);
+                    bodyView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f);
+                } else {
+                    bodyView.setTypeface(fPoppinsRegular);
+                    bodyView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+                }
                 bodyView.setLineSpacing(dp(ctx, 2), 1.2f);
                 bodyView.setGravity(Gravity.CENTER);
                 LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(
@@ -673,7 +742,7 @@ public class ClassAlarmActivity extends AppCompatActivity {
         footer.setPadding(dp(ctx, 18), dp(ctx, 18), dp(ctx, 18), dp(ctx, 20));
 
         if (isFivePm) {
-            // Side-by-side Yes (Emerald) & No (Red) matching web app 1-to-1
+            // Side-by-side Yes (Emerald) & No (Red) using KFGQPC Uthman Taha Bold
             LinearLayout pairRow = new LinearLayout(ctx);
             pairRow.setOrientation(LinearLayout.HORIZONTAL);
             LinearLayout.LayoutParams pairRowLp = new LinearLayout.LayoutParams(
@@ -689,7 +758,7 @@ public class ClassAlarmActivity extends AppCompatActivity {
                 0,
                 Color.WHITE,
                 fArabicBold,
-                19f,
+                22f,
                 54,
                 v -> {
                     if (onOpenYes != null) onOpenYes.run();
@@ -710,7 +779,7 @@ public class ClassAlarmActivity extends AppCompatActivity {
                 0,
                 Color.WHITE,
                 fArabicBold,
-                19f,
+                22f,
                 54,
                 v -> {
                     if (onOpenNo != null) onOpenNo.run();
@@ -731,8 +800,46 @@ public class ClassAlarmActivity extends AppCompatActivity {
                 Color.parseColor("#2B3542"),
                 Color.parseColor("#E2E8F0"),
                 fArabicBold,
-                13.5f,
+                16.5f,
                 48,
+                v -> {
+                    if (onStop != null) onStop.run();
+                }
+            );
+            footer.addView(stopArabicBtn, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ));
+        } else if (isTenMin) {
+            LinearLayout openArabicBtn = buildActionButtonStatic(
+                ctx,
+                "\u0627\u0641\u062a\u062d \u0633\u062c\u0644 \u0627\u0644\u062d\u0636\u0648\u0631 \u0627\u0644\u0622\u0646",
+                Color.parseColor("#0095F6"),
+                0,
+                Color.WHITE,
+                fArabicBold,
+                18f,
+                54,
+                v -> {
+                    if (onOpenYes != null) onOpenYes.run();
+                }
+            );
+            LinearLayout.LayoutParams openLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            );
+            openLp.bottomMargin = dp(ctx, 12);
+            footer.addView(openArabicBtn, openLp);
+
+            LinearLayout stopArabicBtn = buildActionButtonStatic(
+                ctx,
+                "\u0625\u064a\u0642\u0627\u0641 \u0627\u0644\u0645\u0646\u0628\u0647 \u0627\u0644\u0622\u0646",
+                Color.parseColor("#1D242E"),
+                Color.parseColor("#2B3542"),
+                Color.parseColor("#F1F5F9"),
+                fArabicBold,
+                16.5f,
+                50,
                 v -> {
                     if (onStop != null) onStop.run();
                 }
@@ -829,7 +936,7 @@ public class ClassAlarmActivity extends AppCompatActivity {
         btn.setOrientation(LinearLayout.HORIZONTAL);
         btn.setGravity(Gravity.CENTER);
         btn.setMinimumHeight(dp(ctx, minHeightDp));
-        btn.setPadding(dp(ctx, 20), dp(ctx, 13), dp(ctx, 20), dp(ctx, 13));
+        btn.setPadding(dp(ctx, 20), dp(ctx, 11), dp(ctx, 20), dp(ctx, 11));
         btn.setBackground(makeRoundedRect(ctx, bgColor, 26, borderColor != 0 ? 1 : 0, borderColor));
         btn.setClickable(true);
         btn.setFocusable(true);
@@ -840,6 +947,10 @@ public class ClassAlarmActivity extends AppCompatActivity {
         txt.setTextColor(textColor);
         txt.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp);
         txt.setTypeface(typeface);
+        if (containsArabic(labelText)) {
+            txt.setIncludeFontPadding(true);
+            txt.setTextDirection(View.TEXT_DIRECTION_RTL);
+        }
         txt.setGravity(Gravity.CENTER);
         btn.addView(txt);
         return btn;
@@ -858,7 +969,7 @@ public class ClassAlarmActivity extends AppCompatActivity {
         } catch (Exception ignored) {
         }
 
-        String safeHref = MainActivity.sanitizeTargetHref(targetHref);
+        String safeHref = stripAlarmPopupParams(MainActivity.sanitizeTargetHref(targetHref));
         if (safeHref.isEmpty()) {
             safeHref = "#usthad-attendance";
         }

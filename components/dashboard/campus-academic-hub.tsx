@@ -2020,7 +2020,6 @@ export function StudentAcademicHub({
 
                     {isClassLeader ? (() => {
                       const hasBeenSaved = Number(row.updatedAtMs || 0) > 0
-                      const isJamiaOfficial = row.answers?.jamiaImported === 'true'
                       const isEditing = !hasBeenSaved || Boolean(editingSyllabusIds[row.id])
                       const isDirty = isSyllabusDraftChanged(
                         {
@@ -2042,11 +2041,6 @@ export function StudentAcademicHub({
                                 <CheckCircle2 className="size-3" aria-hidden="true" />
                                 Saved
                               </span>
-                              {isJamiaOfficial && (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-[#0095F6]/12 px-2.5 py-0.5 font-semibold text-[#0077CC] dark:text-[#38BDF8]">
-                                  Jamia Plan
-                                </span>
-                              )}
                               <span>
                                 Updated by {row.actorName} ({row.dateString || selectedMonth})
                               </span>
@@ -2073,14 +2067,6 @@ export function StudentAcademicHub({
 
                       return (
                         <div className="mt-4 space-y-3 border-t border-border/40 pt-3.5">
-                          {isJamiaOfficial && (
-                            <div className="flex items-center justify-between rounded-xl bg-[#0095F6]/10 px-3 py-2 text-[11px] font-medium text-[#0077CC] dark:text-[#38BDF8]">
-                              <span>
-                                Jamia Official Plan pre-filled by Principal. Update{' '}
-                                <strong>Remaining Pages</strong> below and save.
-                              </span>
-                            </div>
-                          )}
 
                           <div className="grid gap-3 sm:grid-cols-2">
                             <div className="space-y-1">
@@ -4102,11 +4088,6 @@ export function UsthadAcademicHub({
                                 {isMyOwnSubject && (
                                   <span className="rounded-full bg-[#0095F6]/15 px-2 py-0.5 text-[10px] font-bold text-[#0077CC] dark:text-[#38BDF8]">
                                     My Subject
-                                  </span>
-                                )}
-                                {row.answers?.jamiaImported === 'true' && (
-                                  <span className="rounded-full bg-emerald-500/12 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
-                                    Jamia
                                   </span>
                                 )}
                               </div>

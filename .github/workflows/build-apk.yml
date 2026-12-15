@@ -279,8 +279,16 @@ jobs:
             const drawableNodpiDir = path.join(resDir, 'drawable-nodpi');
             fs.mkdirSync(drawableNodpiDir, { recursive: true });
             fs.writeFileSync(path.join(drawableNodpiDir, 'ics_notif_logo.png'), notifLargeLogoBuf);
+            if (fs.existsSync('public/images/ics-mark-transparent.png')) {
+              fs.copyFileSync(
+                'public/images/ics-mark-transparent.png',
+                path.join(drawableNodpiDir, 'ics_logo_transparent.png')
+              );
+            } else {
+              fs.writeFileSync(path.join(drawableNodpiDir, 'ics_logo_transparent.png'), fgIconBuf);
+            }
 
-            // Bundle app TTF fonts (Sora, Poppins, El Messiri) into Android assets/fonts so native closed-app ClassAlarmActivity matches app typography
+            // Bundle app TTF fonts (Sora, Poppins, KFGQPC Uthman Taha Naskh) into Android assets/fonts so ALL native popups match app typography
             const androidFontsDir = 'android/app/src/main/assets/fonts';
             fs.mkdirSync(androidFontsDir, { recursive: true });
             const appFontsToBundle = [
@@ -290,7 +298,8 @@ jobs:
               'Poppins-Regular.ttf',
               'Poppins-SemiBold.ttf',
               'Poppins-Bold.ttf',
-              'ElMessiri-Bold.ttf',
+              'UthmanTN1-Regular.ttf',
+              'UthmanTN1-Bold.ttf',
             ];
             for (const fontFile of appFontsToBundle) {
               const srcFont = path.join('public', 'fonts', fontFile);
@@ -413,6 +422,15 @@ jobs:
                   <item name="android:background">@drawable/launch_splash</item>
                   <item name="android:windowBackground">@drawable/launch_splash</item>
               </style>
+              <style name="AppTheme.AlarmOverlay" parent="AppTheme.NoActionBar">
+                  <item name="android:windowIsTranslucent">true</item>
+                  <item name="android:windowBackground">@android:color/transparent</item>
+                  <item name="android:colorBackgroundCacheHint">@null</item>
+                  <item name="android:backgroundDimEnabled">true</item>
+                  <item name="android:backgroundDimAmount">0.72</item>
+                  <item name="android:statusBarColor">@android:color/transparent</item>
+                  <item name="android:navigationBarColor">@android:color/transparent</item>
+              </style>
           </resources>`;
             fs.writeFileSync(stylesPath, stylesXml, 'utf8');
 
@@ -473,7 +491,7 @@ jobs:
             if (!manifest.includes('CampusBackgroundNotificationService')) {
               manifest = manifest.replace(
                 '</application>',
-                '    <activity\n            android:name=".IncomingCallActivity"\n            android:exported="false"\n            android:launchMode="singleTop"\n            android:excludeFromRecents="true"\n            android:showWhenLocked="true"\n            android:turnScreenOn="true"\n            android:screenOrientation="portrait"\n            android:theme="@style/AppTheme.NoActionBar" />\n        <receiver\n            android:name=".CampusCallActionReceiver"\n            android:exported="false" />\n        <activity\n            android:name=".ClassAlarmActivity"\n            android:exported="false"\n            android:launchMode="singleInstance"\n            android:taskAffinity=""\n            android:excludeFromRecents="true"\n            android:showWhenLocked="true"\n            android:showOnLockScreen="true"\n            android:turnScreenOn="true"\n            android:screenOrientation="portrait"\n            android:theme="@style/AppTheme.NoActionBar" />\n        <service\n            android:name=".ClassAlarmService"\n            android:exported="false"\n            android:foregroundServiceType="mediaPlayback" />\n        <receiver\n            android:name=".CampusAlarmActionReceiver"\n            android:exported="false" />\n        <receiver\n            android:name=".ClassAlarmReceiver"\n            android:exported="false" />\n        <service\n            android:name=".CampusFirebaseMessagingService"\n            android:exported="false">\n            <intent-filter>\n                <action android:name="com.google.firebase.MESSAGING_EVENT" />\n            </intent-filter>\n        </service>\n        <meta-data\n            android:name="com.google.firebase.messaging.default_notification_channel_id"\n            android:value="ics_academy_updates" />\n        <meta-data\n            android:name="com.google.firebase.messaging.default_notification_icon"\n            android:resource="@drawable/ic_stat_ics" />\n        <meta-data\n            android:name="com.google.firebase.messaging.default_notification_color"\n            android:resource="@color/ics_notification_accent" />\n        <service\n            android:name=".CampusBackgroundNotificationService"\n            android:permission="android.permission.BIND_JOB_SERVICE"\n            android:exported="false" />\n        <receiver\n            android:name=".CampusBootReceiver"\n            android:exported="true">\n            <intent-filter>\n                <action android:name="android.intent.action.BOOT_COMPLETED" />\n                <action android:name="android.intent.action.TIME_SET" />\n                <action android:name="android.intent.action.TIMEZONE_CHANGED" />\n                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />\n            </intent-filter>\n        </receiver>\n    </application>'
+                '    <activity\n            android:name=".IncomingCallActivity"\n            android:exported="false"\n            android:launchMode="singleTop"\n            android:excludeFromRecents="true"\n            android:showWhenLocked="true"\n            android:turnScreenOn="true"\n            android:screenOrientation="portrait"\n            android:theme="@style/AppTheme.NoActionBar" />\n        <receiver\n            android:name=".CampusCallActionReceiver"\n            android:exported="false" />\n        <activity\n            android:name=".ClassAlarmActivity"\n            android:exported="false"\n            android:launchMode="singleInstance"\n            android:taskAffinity=""\n            android:excludeFromRecents="true"\n            android:showWhenLocked="true"\n            android:showOnLockScreen="true"\n            android:turnScreenOn="true"\n            android:theme="@style/AppTheme.AlarmOverlay" />\n        <service\n            android:name=".ClassAlarmService"\n            android:exported="false"\n            android:foregroundServiceType="mediaPlayback" />\n        <receiver\n            android:name=".CampusAlarmActionReceiver"\n            android:exported="false" />\n        <receiver\n            android:name=".ClassAlarmReceiver"\n            android:exported="false" />\n        <service\n            android:name=".CampusFirebaseMessagingService"\n            android:exported="false">\n            <intent-filter>\n                <action android:name="com.google.firebase.MESSAGING_EVENT" />\n            </intent-filter>\n        </service>\n        <meta-data\n            android:name="com.google.firebase.messaging.default_notification_channel_id"\n            android:value="ics_academy_updates" />\n        <meta-data\n            android:name="com.google.firebase.messaging.default_notification_icon"\n            android:resource="@drawable/ic_stat_ics" />\n        <meta-data\n            android:name="com.google.firebase.messaging.default_notification_color"\n            android:resource="@color/ics_notification_accent" />\n        <service\n            android:name=".CampusBackgroundNotificationService"\n            android:permission="android.permission.BIND_JOB_SERVICE"\n            android:exported="false" />\n        <receiver\n            android:name=".CampusBootReceiver"\n            android:exported="true">\n            <intent-filter>\n                <action android:name="android.intent.action.BOOT_COMPLETED" />\n                <action android:name="android.intent.action.TIME_SET" />\n                <action android:name="android.intent.action.TIMEZONE_CHANGED" />\n                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />\n            </intent-filter>\n        </receiver>\n    </application>'
               );
             }
             fs.writeFileSync(manifestPath, manifest, 'utf8');
@@ -587,9 +605,20 @@ jobs:
             const apkListing = execSync("unzip -l ICS-Academy-Manhappatta.apk").toString("utf8");
             const hasWhiteStatIcon = apkListing.includes("ic_stat_ics.xml");
             const hasColorNotifLogo = apkListing.includes("ics_notif_logo.png");
-            console.log("APK FCM & Icon Verification:", { hasProj, hasAppId, hasWhiteStatIcon, hasColorNotifLogo });
-            if (!hasProj || !hasAppId || !hasWhiteStatIcon || !hasColorNotifLogo) {
-              console.error("ERROR: Firebase FCM config or notification icons missing from APK!");
+            const hasTransparentPopupLogo = apkListing.includes("ics_logo_transparent.png");
+            const hasUthmanRegular = apkListing.includes("assets/fonts/UthmanTN1-Regular.ttf");
+            const hasUthmanBold = apkListing.includes("assets/fonts/UthmanTN1-Bold.ttf");
+            console.log("APK FCM, Icon & Font Verification:", {
+              hasProj,
+              hasAppId,
+              hasWhiteStatIcon,
+              hasColorNotifLogo,
+              hasTransparentPopupLogo,
+              hasUthmanRegular,
+              hasUthmanBold,
+            });
+            if (!hasProj || !hasAppId || !hasWhiteStatIcon || !hasColorNotifLogo || !hasTransparentPopupLogo || !hasUthmanRegular || !hasUthmanBold) {
+              console.error("ERROR: Firebase FCM config, notification icons, or Uthman Taha Arabic fonts missing from APK!");
               process.exit(1);
             }
           '

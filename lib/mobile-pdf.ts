@@ -55,6 +55,9 @@ export interface ICSNativeBridgeInterface {
   scheduleUsthadAlarms?: (scheduleJson: string) => void;
   stopActiveAlarm?: () => void;
   previewNativeAlarmPopup?: (alarmJson: string) => void;
+  getNativeDeliveredNotificationIdsJson?: () => string;
+  getNativeFiredAlarmTagsJson?: () => string;
+  markNativeNotificationSeen?: (notifId: string) => void;
 }
 
 declare global {
@@ -163,6 +166,57 @@ export function previewNativeAndroidAlarmPopup(payload: {
     // Fall back to web preview on older APKs
   }
   return false;
+}
+
+export function getNativeAndroidDeliveredNotificationIds(): Set<string> {
+  const result = new Set<string>();
+  if (typeof window === 'undefined') return result;
+  try {
+    if (typeof window.ICSNativeBridge?.getNativeDeliveredNotificationIdsJson === 'function') {
+      const raw = window.ICSNativeBridge.getNativeDeliveredNotificationIdsJson();
+      const parsed = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (typeof item === 'string' && item.trim()) {
+            result.add(item.trim());
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore on older APKs
+  }
+  return result;
+}
+
+export function getNativeAndroidFiredAlarmTags(): Set<string> {
+  const result = new Set<string>();
+  if (typeof window === 'undefined') return result;
+  try {
+    if (typeof window.ICSNativeBridge?.getNativeFiredAlarmTagsJson === 'function') {
+      const raw = window.ICSNativeBridge.getNativeFiredAlarmTagsJson();
+      const parsed = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (typeof item === 'string' && item.trim()) {
+            result.add(item.trim());
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore on older APKs
+  }
+  return result;
+}
+
+export function markNativeAndroidNotificationSeen(notifId: string): void {
+  if (typeof window === 'undefined' || !notifId || !notifId.trim()) return;
+  try {
+    window.ICSNativeBridge?.markNativeNotificationSeen?.(notifId.trim());
+  } catch {
+    // Ignore on older APKs
+  }
 }
 
 export interface AndroidAlarmPermissionStatus {

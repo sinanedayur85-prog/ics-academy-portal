@@ -26,7 +26,9 @@ import {
   clearGroupedPhoneNotifications,
   consumePendingNotificationHref,
   dispatchNotificationNavigation,
+  getNativeAndroidDeliveredNotificationIds,
   isAndroidNativeApp,
+  markNativeAndroidNotificationSeen,
   openAndroidFullScreenCallSettings,
   syncNativeAndroidNotificationIdentity,
   triggerSystemNotification,
@@ -255,6 +257,11 @@ export function CampusNotificationBar({
       const toastKey = `${LAST_TOASTED_NOTIF_ID_KEY}_${owner.actorId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60)}`
       const lastToasted = window.sessionStorage.getItem(toastKey)
       if (lastToasted === notif.id) return
+      if (isAndroidNativeApp()) {
+        const nativeDelivered = getNativeAndroidDeliveredNotificationIds()
+        if (nativeDelivered.has(notif.id)) return
+        markNativeAndroidNotificationSeen(notif.id)
+      }
       window.sessionStorage.setItem(toastKey, notif.id)
 
       // Skip phone notification if user currently has that exact chat open in foreground

@@ -149,9 +149,9 @@ public class ClassAlarmReceiver extends BroadcastReceiver {
                         finalBody = finalClassLabel + " — " + finalSubject;
                         if (!firstClass.isEmpty()) {
                             finalHrefYes = "#usthad-attendance?class=" + encodeUrlParam(firstClass)
-                                + "&period=" + firstPeriodIdx + "&action=mark&alarmPopup=1&alarmKind=five-pm-arabic";
+                                + "&period=" + firstPeriodIdx + "&action=mark";
                             finalHrefNo = "#usthad-attendance?class=" + encodeUrlParam(firstClass)
-                                + "&period=" + firstPeriodIdx + "&action=not_held&alarmPopup=1&alarmKind=five-pm-arabic";
+                                + "&period=" + firstPeriodIdx + "&action=not_held";
                         }
                     }
                 } else if (targetPeriodKeys != null && !targetPeriodKeys.trim().isEmpty()) {

@@ -7,7 +7,6 @@ import {
   getGenAiClient,
   getTtsAiClient,
 } from '../api/_shared-runtime.js'
-import { parseJamiaSyllabusDocument } from '../api/_jamia-syllabus-parser.js'
 import {
   deriveTurathSearchPlan,
   formatTurathSourcesForSystemPrompt,
@@ -2039,40 +2038,6 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
       const errMessage =
         error instanceof Error ? error.message : 'Failed to synthesize speech.'
       res.status(500).json({ error: errMessage })
-    }
-  })
-
-  app.post('/api/ai/parse-jamia-syllabus', async (req: express.Request, res: express.Response) => {
-    try {
-      const {
-        fileBase64 = '',
-        mimeType = '',
-        className = '',
-        semester = 2,
-        startYear = new Date().getFullYear(),
-      } = (req.body ?? {}) as {
-        fileBase64?: string
-        mimeType?: string
-        className?: string
-        semester?: number
-        startYear?: number
-      }
-
-      const result = await parseJamiaSyllabusDocument({
-        fileBase64,
-        mimeType,
-        className,
-        semester,
-        startYear,
-      })
-
-      res.status(200).json(result)
-    } catch (error) {
-      const errObj = error as { statusCode?: number; message?: string }
-      const status = Number(errObj?.statusCode) || 500
-      res.status(status).json({
-        error: errObj?.message || 'Unable to parse Jamia syllabus document.',
-      })
     }
   })
 }

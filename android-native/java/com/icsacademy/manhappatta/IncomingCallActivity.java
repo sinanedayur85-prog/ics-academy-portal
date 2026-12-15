@@ -59,6 +59,11 @@ public class IncomingCallActivity extends AppCompatActivity {
     private Ringtone ringtone;
     private Vibrator vibrator;
     private boolean receiverRegistered = false;
+    private Typeface fontSoraBold = Typeface.DEFAULT_BOLD;
+    private Typeface fontPoppinsSemiBold = Typeface.DEFAULT_BOLD;
+    private Typeface fontPoppinsRegular = Typeface.DEFAULT;
+    private Typeface fontArabicBold = Typeface.DEFAULT_BOLD;
+    private Typeface fontArabicRegular = Typeface.DEFAULT;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable autoTimeoutRunnable = () -> {
         stopRingAndVibrate();
@@ -100,6 +105,32 @@ public class IncomingCallActivity extends AppCompatActivity {
         return sb.length() > 0 ? sb.toString() : "IC";
     }
 
+    private boolean containsArabic(String value) {
+        if (value == null || value.isEmpty()) return false;
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if (ch >= 0x0600 && ch <= 0x06FF) return true;
+        }
+        return false;
+    }
+
+    private Typeface loadAppFont(String assetPath, Typeface fallback) {
+        try {
+            Typeface loaded = Typeface.createFromAsset(getAssets(), assetPath);
+            if (loaded != null) return loaded;
+        } catch (Exception ignored) {
+        }
+        return fallback;
+    }
+
+    private void initAppFonts() {
+        fontSoraBold = loadAppFont("fonts/Sora-Bold.ttf", Typeface.DEFAULT_BOLD);
+        fontPoppinsSemiBold = loadAppFont("fonts/Poppins-SemiBold.ttf", Typeface.DEFAULT_BOLD);
+        fontPoppinsRegular = loadAppFont("fonts/Poppins-Regular.ttf", Typeface.DEFAULT);
+        fontArabicBold = loadAppFont("fonts/UthmanTN1-Bold.ttf", Typeface.DEFAULT_BOLD);
+        fontArabicRegular = loadAppFont("fonts/UthmanTN1-Regular.ttf", fontArabicBold);
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -118,6 +149,7 @@ public class IncomingCallActivity extends AppCompatActivity {
         window.setStatusBarColor(Color.TRANSPARENT);
         window.setNavigationBarColor(Color.parseColor("#040A08"));
 
+        initAppFonts();
         readCallExtras(getIntent());
         setContentView(buildPhoneCallLayout());
 
@@ -181,20 +213,39 @@ public class IncomingCallActivity extends AppCompatActivity {
         root.setBackground(bg);
         root.setPadding(dp(28), dp(68), dp(28), dp(54));
 
-        // Top Header Badge
-        TextView badge = new TextView(this);
-        badge.setText("video".equals(callType) ? "ICS ACADEMY  •  INCOMING VIDEO CALL" : "ICS ACADEMY  •  INCOMING VOICE CALL");
-        badge.setTextColor(Color.parseColor("#6EE7B7"));
-        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        badge.setTypeface(Typeface.DEFAULT_BOLD);
-        badge.setLetterSpacing(0.12f);
-        badge.setPadding(dp(16), dp(8), dp(16), dp(8));
+        // Top Header Badge with pure black circular transparent ICS logo mark
+        LinearLayout badgeRow = new LinearLayout(this);
+        badgeRow.setOrientation(LinearLayout.HORIZONTAL);
+        badgeRow.setGravity(Gravity.CENTER_VERTICAL);
+        badgeRow.setPadding(dp(8), dp(6), dp(14), dp(6));
         GradientDrawable badgeBg = new GradientDrawable();
         badgeBg.setColor(Color.parseColor("#2210B981"));
         badgeBg.setCornerRadius(dp(999));
         badgeBg.setStroke(dp(1), Color.parseColor("#4434D399"));
-        badge.setBackground(badgeBg);
-        root.addView(badge);
+        badgeRow.setBackground(badgeBg);
+
+        LinearLayout logoCircle = new LinearLayout(this);
+        logoCircle.setGravity(Gravity.CENTER);
+        GradientDrawable blackCircle = new GradientDrawable();
+        blackCircle.setShape(GradientDrawable.OVAL);
+        blackCircle.setColor(Color.BLACK);
+        logoCircle.setBackground(blackCircle);
+        LinearLayout.LayoutParams logoCircleLp = new LinearLayout.LayoutParams(dp(26), dp(26));
+        logoCircleLp.rightMargin = dp(8);
+        ImageView logoImg = new ImageView(this);
+        logoImg.setImageResource(R.drawable.ics_logo_transparent);
+        logoImg.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        logoCircle.addView(logoImg, new LinearLayout.LayoutParams(dp(18), dp(18)));
+        badgeRow.addView(logoCircle, logoCircleLp);
+
+        TextView badge = new TextView(this);
+        badge.setText("video".equals(callType) ? "ICS ACADEMY  •  INCOMING VIDEO CALL" : "ICS ACADEMY  •  INCOMING VOICE CALL");
+        badge.setTextColor(Color.parseColor("#6EE7B7"));
+        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        badge.setTypeface(fontSoraBold);
+        badge.setLetterSpacing(0.10f);
+        badgeRow.addView(badge);
+        root.addView(badgeRow);
 
         // Spacer
         View topSpacer = new View(this);
@@ -270,12 +321,19 @@ public class IncomingCallActivity extends AppCompatActivity {
 
         root.addView(avatarFrame, avatarFrameLp);
 
-        // Caller Name
+        // Caller Name (uses KFGQPC Uthman Taha Naskh automatically for Arabic names)
         TextView nameView = new TextView(this);
         nameView.setText(callerName);
         nameView.setTextColor(Color.WHITE);
-        nameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28);
-        nameView.setTypeface(Typeface.DEFAULT_BOLD);
+        if (containsArabic(callerName)) {
+            nameView.setTypeface(fontArabicBold);
+            nameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 32);
+            nameView.setIncludeFontPadding(true);
+            nameView.setTextDirection(View.TEXT_DIRECTION_RTL);
+        } else {
+            nameView.setTypeface(fontSoraBold);
+            nameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28);
+        }
         nameView.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
@@ -289,7 +347,15 @@ public class IncomingCallActivity extends AppCompatActivity {
             TextView subView = new TextView(this);
             subView.setText(callerSubtitle);
             subView.setTextColor(Color.parseColor("#A7F3D0"));
-            subView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+            if (containsArabic(callerSubtitle)) {
+                subView.setTypeface(fontArabicRegular);
+                subView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+                subView.setIncludeFontPadding(true);
+                subView.setTextDirection(View.TEXT_DIRECTION_RTL);
+            } else {
+                subView.setTypeface(fontPoppinsRegular);
+                subView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+            }
             subView.setGravity(Gravity.CENTER);
             LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -303,6 +369,7 @@ public class IncomingCallActivity extends AppCompatActivity {
         TextView ringingLabel = new TextView(this);
         ringingLabel.setText("Ringing...");
         ringingLabel.setTextColor(Color.parseColor("#94A3B8"));
+        ringingLabel.setTypeface(fontPoppinsSemiBold);
         ringingLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         ringingLabel.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams ringTextLp = new LinearLayout.LayoutParams(

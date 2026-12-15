@@ -38,6 +38,11 @@ import {
   isPeriodAttendanceRecorded,
   normalizeClassName,
 } from '@/components/dashboard/period-attendance-helpers'
+import {
+  getNativeAndroidDeliveredNotificationIds,
+  isAndroidNativeApp,
+  markNativeAndroidNotificationSeen,
+} from '@/lib/mobile-pdf'
 
 export {
   buildRecordedPeriodAlarmKey,
@@ -6030,16 +6035,46 @@ if (typeof window !== 'undefined') {
 
 const DELIVERED_NOTIF_IDS_BY_ACTOR_PREFIX = 'ics_delivered_notifs_v3_'
 
+let lastAndroidForegroundResumeMs = Date.now()
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      lastAndroidForegroundResumeMs = Date.now()
+    }
+  })
+}
+
+function shouldSuppressAsClosedAppNotificationOnAndroid(createdAtMs?: number): boolean {
+  if (!isAndroidNativeApp()) return false
+  if (!createdAtMs || createdAtMs <= 0) return false
+  // Any notification created before the app became visible was already handled by native Android
+  // FCM / BackgroundNotificationService while closed or backgrounded — never re-pop it on app open.
+  return createdAtMs < lastAndroidForegroundResumeMs - 1500
+}
+
 function loadDeliveredNotifIdsForActor(actorId: string): Set<string> {
-  if (typeof window === 'undefined' || !actorId) return new Set()
+  const merged = new Set<string>()
+  if (typeof window === 'undefined' || !actorId) return merged
   try {
     const raw = window.localStorage.getItem(`${DELIVERED_NOTIF_IDS_BY_ACTOR_PREFIX}${actorId}`)
-    if (!raw) return new Set()
-    const parsed = JSON.parse(raw) as string[]
-    return new Set(Array.isArray(parsed) ? parsed : [])
+    if (raw) {
+      const parsed = JSON.parse(raw) as string[]
+      if (Array.isArray(parsed)) {
+        for (const id of parsed) {
+          if (typeof id === 'string' && id.trim()) merged.add(id.trim())
+        }
+      }
+    }
   } catch {
-    return new Set()
+    // Ignore storage read errors
   }
+  if (isAndroidNativeApp()) {
+    const nativeSeen = getNativeAndroidDeliveredNotificationIds()
+    for (const id of nativeSeen) {
+      merged.add(id)
+    }
+  }
+  return merged
 }
 
 function saveDeliveredNotifIdsForActor(actorId: string, ids: Set<string>): void {
@@ -6375,7 +6410,10 @@ export async function pullCampusStateFromServer(): Promise<void> {
 
       for (const n of combined) {
         if (deliveredSet.has(n.id)) continue
-        if (nowMs - (n.createdAtMs || 0) > maxAgeMs) {
+        if (
+          nowMs - (n.createdAtMs || 0) > maxAgeMs ||
+          shouldSuppressAsClosedAppNotificationOnAndroid(n.createdAtMs)
+        ) {
           deliveredSet.add(n.id)
           setModified = true
           continue
@@ -6399,6 +6437,7 @@ export async function pullCampusStateFromServer(): Promise<void> {
             detail: notifToFire,
           }),
         )
+        markNativeAndroidNotificationSeen(notifToFire.id)
       }
     }
   } catch {
@@ -7791,7 +7830,10 @@ export function subscribeRealtimeCampusNotificationsAndDelivery(
 
             for (const n of incomingNotifs.sort((a, b) => a.createdAtMs - b.createdAtMs)) {
               if (deliveredSet.has(n.id)) continue
-              if (nowMs - (n.createdAtMs || 0) > maxAgeMs) {
+              if (
+                nowMs - (n.createdAtMs || 0) > maxAgeMs ||
+                shouldSuppressAsClosedAppNotificationOnAndroid(n.createdAtMs)
+              ) {
                 deliveredSet.add(n.id)
                 modified = true
                 continue
@@ -7814,6 +7856,7 @@ export function subscribeRealtimeCampusNotificationsAndDelivery(
                   detail: newestRelevant,
                 }),
               )
+              markNativeAndroidNotificationSeen(newestRelevant.id)
             }
           }
         } catch {

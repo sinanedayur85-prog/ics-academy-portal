@@ -230,7 +230,7 @@ public class ClassAlarmService extends Service {
     private void openTargetFromOverlay(String targetHref, int notifyId) {
         stopPlaybackAndFinish(false);
         try {
-            String safeHref = MainActivity.sanitizeTargetHref(targetHref);
+            String safeHref = ClassAlarmActivity.stripAlarmPopupParams(MainActivity.sanitizeTargetHref(targetHref));
             if (safeHref.isEmpty()) {
                 safeHref = "#usthad-attendance";
             }

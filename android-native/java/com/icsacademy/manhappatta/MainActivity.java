@@ -9,6 +9,7 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -58,7 +59,10 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Set;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
@@ -944,6 +948,50 @@ public class MainActivity extends BridgeActivity {
                 } catch (Exception ignored) {
                 }
             });
+        }
+
+        @JavascriptInterface
+        public String getNativeDeliveredNotificationIdsJson() {
+            JSONArray arr = new JSONArray();
+            try {
+                SharedPreferences prefs = MainActivity.this.getSharedPreferences("ics_notif_prefs", Context.MODE_PRIVATE);
+                Set<String> seen;
+                synchronized (CampusFirebaseMessagingService.class) {
+                    seen = new HashSet<String>(prefs.getStringSet("seenNotifIds", new HashSet<String>()));
+                }
+                for (String id : seen) {
+                    if (id != null && !id.trim().isEmpty()) {
+                        arr.put(id.trim());
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            return arr.toString();
+        }
+
+        @JavascriptInterface
+        public String getNativeFiredAlarmTagsJson() {
+            return ClassAlarmScheduler.getFiredAlarmTagsJson(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void markNativeNotificationSeen(final String notifId) {
+            if (notifId == null || notifId.trim().isEmpty()) return;
+            final String cleanId = notifId.trim();
+            try {
+                SharedPreferences prefs = MainActivity.this.getSharedPreferences("ics_notif_prefs", Context.MODE_PRIVATE);
+                synchronized (CampusFirebaseMessagingService.class) {
+                    Set<String> seen = new HashSet<String>(prefs.getStringSet("seenNotifIds", new HashSet<String>()));
+                    if (seen.contains(cleanId)) return;
+                    seen.add(cleanId);
+                    if (seen.size() > 160) {
+                        ArrayList<String> list = new ArrayList<String>(seen);
+                        seen = new HashSet<String>(list.subList(list.size() - 120, list.size()));
+                    }
+                    prefs.edit().putStringSet("seenNotifIds", seen).apply();
+                }
+            } catch (Exception ignored) {
+            }
         }
 
         @JavascriptInterface

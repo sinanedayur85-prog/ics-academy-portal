@@ -1368,8 +1368,10 @@ public class CampusFirebaseMessagingService extends FirebaseMessagingService {
         String hrefYes = MainActivity.sanitizeTargetHref(data.get("hrefYes"));
         if (hrefYes.isEmpty()) hrefYes = MainActivity.sanitizeTargetHref(data.get("href"));
         if (hrefYes.isEmpty()) hrefYes = "#usthad-attendance";
+        hrefYes = stripAlarmPopupQueryParams(hrefYes);
         String hrefNo = MainActivity.sanitizeTargetHref(data.get("hrefNo"));
         if (hrefNo.isEmpty()) hrefNo = hrefYes;
+        hrefNo = stripAlarmPopupQueryParams(hrefNo);
 
         int durationSec = 30;
         try {
@@ -1451,6 +1453,24 @@ public class CampusFirebaseMessagingService extends FirebaseMessagingService {
         manager.notify(alarmNotifyId, built);
 
         launchFullScreenAlarmPopupWithFallback(ctx, fullScreenIntent, alarmNotifyId);
+    }
+
+    private static String stripAlarmPopupQueryParams(String href) {
+        if (href == null || href.trim().isEmpty()) return "#usthad-attendance";
+        String clean = href.trim();
+        int qIdx = clean.indexOf('?');
+        if (qIdx < 0) return clean;
+        String base = clean.substring(0, qIdx);
+        String query = clean.substring(qIdx + 1);
+        String[] parts = query.split("&");
+        StringBuilder rebuilt = new StringBuilder();
+        for (String part : parts) {
+            if (part == null || part.isEmpty()) continue;
+            if (part.startsWith("alarmPopup=") || part.startsWith("alarmKind=")) continue;
+            if (rebuilt.length() > 0) rebuilt.append('&');
+            rebuilt.append(part);
+        }
+        return rebuilt.length() > 0 ? (base + "?" + rebuilt.toString()) : base;
     }
 
     @Override
@@ -1585,15 +1605,18 @@ public class CampusFirebaseMessagingService extends FirebaseMessagingService {
                 body = "";
             }
 
-            // Deduplicate dual Direct-Token + Topic FCM delivery so the phone never rings twice for the same notificationId
-            if (notifId != null && !notifId.trim().isEmpty()) {
-                String cleanNotifId = notifId.trim();
+            // Deduplicate dual Direct-Token + Topic FCM delivery AND share delivered IDs with WebView so opening the app never re-fires them
+            String cleanNotifId = notifId != null ? notifId.trim() : "";
+            String chatAliasId = ("chat".equals(type) && !resolvedMsgId.isEmpty()) ? ("notif_chat_" + resolvedMsgId) : "";
+            if (!cleanNotifId.isEmpty() || !chatAliasId.isEmpty()) {
                 synchronized (CampusFirebaseMessagingService.class) {
                     Set<String> seen = new HashSet<String>(prefs.getStringSet("seenNotifIds", new HashSet<String>()));
-                    if (seen.contains(cleanNotifId)) {
+                    if ((!cleanNotifId.isEmpty() && seen.contains(cleanNotifId))
+                        || (!chatAliasId.isEmpty() && seen.contains(chatAliasId))) {
                         return;
                     }
-                    seen.add(cleanNotifId);
+                    if (!cleanNotifId.isEmpty()) seen.add(cleanNotifId);
+                    if (!chatAliasId.isEmpty()) seen.add(chatAliasId);
                     if (seen.size() > 160) {
                         ArrayList<String> list = new ArrayList<String>(seen);
                         seen = new HashSet<String>(list.subList(list.size() - 120, list.size()));

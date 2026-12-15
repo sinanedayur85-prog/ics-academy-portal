@@ -367,6 +367,69 @@ export async function runFivePmAlarmSuppressionTests(): Promise<number> {
         assert.deepEqual(clean.recordedTodayKeys, ['BS_3__1'])
       },
     },
+    {
+      name: 'enforces Uthman Taha Arabic font, pure black transparent ICS logo, and unified Android alarms without re-firing',
+      fn: () => {
+        const alarmActivityJava = fs.readFileSync(
+          path.resolve('android-native/java/com/icsacademy/manhappatta/ClassAlarmActivity.java'),
+          'utf8',
+        )
+        const incomingCallJava = fs.readFileSync(
+          path.resolve('android-native/java/com/icsacademy/manhappatta/IncomingCallActivity.java'),
+          'utf8',
+        )
+        const schedulerJava = fs.readFileSync(
+          path.resolve('android-native/java/com/icsacademy/manhappatta/ClassAlarmScheduler.java'),
+          'utf8',
+        )
+        const receiverJava = fs.readFileSync(
+          path.resolve('android-native/java/com/icsacademy/manhappatta/ClassAlarmReceiver.java'),
+          'utf8',
+        )
+        const mainActivityJava = fs.readFileSync(
+          path.resolve('android-native/java/com/icsacademy/manhappatta/MainActivity.java'),
+          'utf8',
+        )
+        const workflowYml = fs.readFileSync(
+          path.resolve('.github/workflows/build-apk.yml'),
+          'utf8',
+        )
+        const alarmTsx = fs.readFileSync(
+          path.resolve('components/usthad-class-alarm.tsx'),
+          'utf8',
+        )
+
+        // All native popups use KFGQPC Uthman Taha Naskh (never ElMessiri) and transparent ICS logo on black circle
+        assert.ok(alarmActivityJava.includes('fonts/UthmanTN1-Bold.ttf'))
+        assert.ok(alarmActivityJava.includes('fonts/UthmanTN1-Regular.ttf'))
+        assert.ok(!alarmActivityJava.includes('ElMessiri'))
+        assert.ok(alarmActivityJava.includes('R.drawable.ics_logo_transparent'))
+        assert.ok(alarmActivityJava.includes('Color.BLACK'))
+
+        assert.ok(incomingCallJava.includes('fonts/UthmanTN1-Bold.ttf'))
+        assert.ok(incomingCallJava.includes('fonts/UthmanTN1-Regular.ttf'))
+        assert.ok(incomingCallJava.includes('R.drawable.ics_logo_transparent'))
+        assert.ok(incomingCallJava.includes('Color.BLACK'))
+
+        // APK build workflow bundles Uthman Taha fonts, transparent logo drawable, and translucent overlay theme
+        assert.ok(workflowYml.includes('UthmanTN1-Regular.ttf'))
+        assert.ok(workflowYml.includes('UthmanTN1-Bold.ttf'))
+        assert.ok(workflowYml.includes('ics_logo_transparent.png'))
+        assert.ok(workflowYml.includes('AppTheme.AlarmOverlay'))
+
+        // Native alarm hrefs must NEVER include alarmPopup=1 so opening from an alarm never re-opens a duplicate popup
+        assert.ok(!schedulerJava.includes('alarmPopup=1'))
+        assert.ok(!receiverJava.includes('alarmPopup=1'))
+
+        // MainActivity bridge exposes shared native deduplication store to WebView
+        assert.ok(mainActivityJava.includes('getNativeDeliveredNotificationIdsJson'))
+        assert.ok(mainActivityJava.includes('markNativeNotificationSeen'))
+
+        // WebView alarm evaluator yields to native Android AlarmManager + ClassAlarmActivity
+        assert.ok(alarmTsx.includes('if (hasNativeAndroidScheduler) return'))
+        assert.ok(alarmTsx.includes('if (onAndroidApk && !isManualPreview)'))
+      },
+    },
   ])
 }
 

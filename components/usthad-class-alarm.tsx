@@ -1300,8 +1300,12 @@ export function UsthadClassAlarmManager() {
       const isManualPreview = resolvedAlarm.slotKey.startsWith('preview-')
       const onAndroidApk = isAndroidNativeApp()
 
-      // On Android APK, real scheduled/push alarms use the phone's single default alarm sound
-      // via native ClassAlarmActivity — never layer the in-app WebAudio bell or a second notification on top.
+      // On Android APK, native ClassAlarmActivity is the single unified alarm UI for both closed
+      // and open app states — never render a duplicate WebView alarm modal or WebAudio bell.
+      if (onAndroidApk && !isManualPreview) {
+        return
+      }
+
       const playWebBell = !onAndroidApk || isManualPreview
 
       setSelectedClassIndex(0)
@@ -1389,6 +1393,10 @@ export function UsthadClassAlarmManager() {
       slot: UsthadEffectivePeriodSlot
       settings: UsthadAlarmSettings
     }) => {
+      // On Android APK, native ClassAlarmActivity already handles +10m reminders for both closed & open app states.
+      if (isAndroidNativeApp() && !params.slotKey.startsWith('preview-')) {
+        return
+      }
       const arabicMessage = buildArabicTenMinAttendancePhrase(params.slot)
       setTenMinNotice({
         slotKey: params.slotKey,
@@ -1675,6 +1683,22 @@ export function UsthadClassAlarmManager() {
         teacher: targetUsthad.shortName || targetUsthad.name,
         isSubstituteSlot: false,
       }
+      const launchedNative = previewNativeAndroidAlarmPopup({
+        alarmKind: 'ten-min-reminder',
+        title: `تذكير الحضور • ${sampleSlot.className} (${sampleSlot.periodLabel})`,
+        body: `هل سجّلت حضور الطلاب؟ • ${sampleSlot.subject} (${sampleSlot.time})`,
+        usthadName: targetUsthad.name,
+        classLabel: sampleSlot.className,
+        periodLabel: sampleSlot.periodLabel,
+        subject: sampleSlot.subject,
+        timeRange: sampleSlot.time,
+        durationSeconds: 15,
+        ringtone: settings.ringtone,
+        soundEnabled: settings.soundEnabled,
+        vibrationEnabled: settings.vibrationEnabled,
+      })
+      if (launchedNative) return
+
       triggerTenMinOrbitReminder({
         slotKey: `preview-tenmin-${Date.now()}`,
         usthadId: canonicalId,
@@ -1798,6 +1822,15 @@ export function UsthadClassAlarmManager() {
   // 3) 5:00 PM Daily Arabic Pending-Attendance Check (نعم / لا) with 30s Alarm
   useEffect(() => {
     const evaluateNow = () => {
+      // On Android APK, native AlarmManager + ClassAlarmActivity is the single unified alarm system
+      // for both closed and open app states (Class Start, +10m Reminder, and 5:00 PM Arabic Check).
+      // Skipping the WebView evaluator prevents duplicate in-app popups and re-firing on app open.
+      const hasNativeAndroidScheduler =
+        isAndroidNativeApp() &&
+        typeof window !== 'undefined' &&
+        typeof window.ICSNativeBridge?.scheduleUsthadAlarms === 'function'
+      if (hasNativeAndroidScheduler) return
+
       const eligible = resolveEligibleUsthadForCurrentDevice()
       if (!eligible) return
 
@@ -1825,11 +1858,6 @@ export function UsthadClassAlarmManager() {
       const firedSet = loadFiredKeysForDate(dateKey)
       const customNotices = loadCustomNotices()
       const submissions = loadPeriodAttendanceSubmissions()
-
-      const hasNativeAndroidScheduler =
-        isAndroidNativeApp() &&
-        typeof window !== 'undefined' &&
-        typeof window.ICSNativeBridge?.scheduleUsthadAlarms === 'function'
 
       // 1) Exact Class Start Alarm (STRICTLY skip if attendance already recorded by Usthad or Class Leader)
       if (!activeAlarmRef.current && settings.classAlarmEnabled) {
@@ -2100,6 +2128,8 @@ export function UsthadClassAlarmManager() {
       } catch {
         // Ignore history errors
       }
+      // On Android APK, never re-open a WebView alarm when returning from a closed-app alarm/notification.
+      if (isAndroidNativeApp()) return
       triggerPushAlarmPopup({
         alarmKind,
         href: hash,
@@ -2117,9 +2147,9 @@ export function UsthadClassAlarmManager() {
         durationSeconds?: number
         notificationId?: string
       }>).detail
-      // On Android APK, native ClassAlarmActivity already shows the full-screen alarm & plays the
-      // single default phone alarm tone — ignore duplicate foreground push bells for class-start/5PM.
-      if (isAndroidNativeApp() && detail?.alarmKind !== 'ten-min-reminder') {
+      // On Android APK, native ClassAlarmActivity already shows the unified popup & plays the
+      // alarm tone for all alarm kinds (class-start, ten-min-reminder, five-pm-arabic).
+      if (isAndroidNativeApp()) {
         return
       }
       if (detail && (detail.alarmKind || detail.href || detail.subject)) {
@@ -2132,6 +2162,7 @@ export function UsthadClassAlarmManager() {
     const onNotificationNavigate = (ev: Event) => {
       const detail = (ev as CustomEvent<ParsedNotificationTarget>).detail
       if (!detail || !detail.alarmPopup) return
+      if (isAndroidNativeApp()) return
       triggerPushAlarmPopup({
         alarmKind: detail.alarmKind || 'class-start',
         href: detail.href,

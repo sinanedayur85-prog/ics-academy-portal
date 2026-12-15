@@ -62,6 +62,25 @@ public class ClassAlarmScheduler {
         return false;
     }
 
+    public static synchronized String getFiredAlarmTagsJson(Context context) {
+        JSONArray arr = new JSONArray();
+        if (context == null) return arr.toString();
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            String raw = prefs.getString(KEY_FIRED_TAGS, "");
+            if (raw != null && !raw.isEmpty()) {
+                String[] parts = raw.split("\n");
+                for (String p : parts) {
+                    if (p != null && !p.trim().isEmpty()) {
+                        arr.put(p.trim());
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return arr.toString();
+    }
+
     public static boolean isAlarmKindEnabledInPrefs(Context context, String alarmKind) {
         if (context == null) return false;
         try {
@@ -693,7 +712,7 @@ public class ClassAlarmScheduler {
                         String notifId = (offset == 0 ? "class_alarm_" : "tenmin_alarm_")
                             + actorId + "_" + dateKey + "_" + startMin;
                         String hrefYes = "#usthad-attendance?class=" + encodeUrl(primaryClass)
-                            + "&period=" + periodIndex + "&action=mark&alarmPopup=1&alarmKind=" + alarmKind;
+                            + "&period=" + periodIndex + "&action=mark";
                         String hrefNo = "#usthad-attendance?class=" + encodeUrl(primaryClass)
                             + "&period=" + periodIndex + "&action=not_held";
 
@@ -778,9 +797,9 @@ public class ClassAlarmScheduler {
                     String subject = firstClass.optString("subject", "Daily Attendance Check");
                     String notifId = "fivepm_alarm_" + actorId + "_" + dateKey;
                     String hrefYes = "#usthad-attendance?class=" + encodeUrl(primaryClass)
-                        + "&period=" + periodIndex + "&action=mark&alarmPopup=1&alarmKind=five-pm-arabic";
+                        + "&period=" + periodIndex + "&action=mark";
                     String hrefNo = "#usthad-attendance?class=" + encodeUrl(primaryClass)
-                        + "&period=" + periodIndex + "&action=not_held&alarmPopup=1&alarmKind=five-pm-arabic";
+                        + "&period=" + periodIndex + "&action=not_held";
 
                     int reqCode = nextReqCode++;
                     scheduleSingleExactAlarm(
