@@ -502,7 +502,17 @@ function splitIntoDirectionalSubRuns(
       visualRtlPieces.reverse()
       out.push(...visualRtlPieces)
     } else if (lineHasMalayalam) {
-      pushWithSoraAsciiDigits(out, part, 'malayalam')
+      // Split embedded Latin words and ASCII-only symbols (&, $, @, ~, •) out of Malayalam
+      // so English terms render crisply in Poppins and never show missing-glyph boxes in Malayalam-only fonts.
+      const mlParts = part.split(/([A-Za-z\u00C0-\u024F][A-Za-z\u00C0-\u024F0-9._/\\'@+&~$-]*|[&@$~•·]+)/g)
+      for (const mp of mlParts) {
+        if (!mp) continue
+        if (/^[A-Za-z\u00C0-\u024F&@$~•·]/.test(mp)) {
+          pushWithSoraAsciiDigits(out, mp, 'latin')
+        } else {
+          pushWithSoraAsciiDigits(out, mp, 'malayalam')
+        }
+      }
     } else {
       pushWithSoraAsciiDigits(out, part, 'latin')
     }

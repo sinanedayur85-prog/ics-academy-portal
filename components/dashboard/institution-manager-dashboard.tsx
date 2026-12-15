@@ -11,6 +11,7 @@ import {
   Crown,
   Download,
   Eye,
+  FileText,
   GraduationCap,
   KeyRound,
   LogOut,
@@ -89,6 +90,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ThemeSelect } from '@/components/ui/theme-select'
+import { downloadBlobOnDevice } from '@/lib/mobile-pdf'
 import { cn } from '@/lib/utils'
 
 const ARABIC_CHAR_REGEX = /[\u0600-\u06FF]/
@@ -442,6 +444,21 @@ export function InstitutionManagerDashboard() {
     }
   }
 
+  async function handleDownloadManagerBriefingPdf() {
+    if (pdfBusy !== null) return
+    setPdfBusy('briefing')
+    try {
+      const res = await fetch('/ICS-Academy-Manager-Briefing.pdf', { cache: 'no-cache' })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const blob = await res.blob()
+      await downloadBlobOnDevice(blob, 'ICS-Academy-Manager-Briefing.pdf', 'application/pdf')
+    } catch {
+      setGovToast('Could not download Manager Briefing PDF. Please try again.')
+    } finally {
+      setPdfBusy(null)
+    }
+  }
+
   function handleSignOut() {
     window.dispatchEvent(new CustomEvent('ics-logout'))
   }
@@ -581,6 +598,16 @@ export function InstitutionManagerDashboard() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <Button
+                type="button"
+                size="sm"
+                disabled={pdfBusy !== null}
+                onClick={() => void handleDownloadManagerBriefingPdf()}
+                className="h-10 rounded-full bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-700"
+              >
+                <FileText className="mr-1.5 size-3.5" aria-hidden="true" />
+                {pdfBusy === 'briefing' ? 'Downloading...' : 'App Briefing PDF'}
+              </Button>
               <Button
                 type="button"
                 size="sm"
