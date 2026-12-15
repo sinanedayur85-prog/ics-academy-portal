@@ -29,6 +29,7 @@ import {
 import { ACADEMY_CLASSES } from '@/components/dashboard/data'
 import { ThemeSelect } from '@/components/ui/theme-select'
 import { cn } from '@/lib/utils'
+import { BACK_PRIORITY, useBackHandler } from '@/lib/app-back-navigation'
 import {
   formatMessengerDisplayName,
   formatReceiptTimestamp,
@@ -670,6 +671,16 @@ export function PhotoLightboxModal({
     }
   }, [lightboxImage, showMoreMenu, applyZoom, onClose])
 
+  // Close full-screen photo lightbox (or reset zoom first) on Back press
+  useBackHandler(BACK_PRIORITY.LIGHTBOX, Boolean(lightboxImage), () => {
+    if (transformRef.current.scale > 1.08) {
+      applyZoom(1)
+      return true
+    }
+    onClose()
+    return true
+  })
+
   // Native non-passive wheel listener for smooth desktop zoom
   useEffect(() => {
     const stage = stageRef.current
@@ -1029,6 +1040,7 @@ export function PhotoLightboxModal({
       {/* FULL-SCREEN INTERACTIVE PINCH-ZOOM & PAN STAGE */}
       <div
         ref={stageRef}
+        data-allow-photo-zoom="true"
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
@@ -1417,6 +1429,26 @@ export function ProfilePhotoViewerModal({
   viewer: ProfilePhotoViewerState | null
   onClose: () => void
 }) {
+  const [zoom, setZoom] = useState(1)
+  const [pan, setPan] = useState({ x: 0, y: 0 })
+  const lastTapRef = useRef(0)
+  const dragRef = useRef<{ x: number; y: number; px: number; py: number } | null>(null)
+
+  useEffect(() => {
+    setZoom(1)
+    setPan({ x: 0, y: 0 })
+  }, [viewer?.url])
+
+  useBackHandler(BACK_PRIORITY.LIGHTBOX, Boolean(viewer), () => {
+    if (zoom > 1) {
+      setZoom(1)
+      setPan({ x: 0, y: 0 })
+      return true
+    }
+    onClose()
+    return true
+  })
+
   if (!viewer || typeof document === 'undefined') return null
 
   return createPortal(
@@ -1454,13 +1486,56 @@ export function ProfilePhotoViewerModal({
       </div>
 
       <div className="flex min-h-0 flex-1 items-center justify-center px-4 pb-8 pt-2">
-        <img
-          src={viewer.url}
-          alt={`${viewer.name} profile photo`}
-          referrerPolicy="no-referrer"
-          onClick={(e) => e.stopPropagation()}
-          className="max-h-[78svh] w-auto max-w-[92vw] rounded-2xl object-contain shadow-[0_24px_80px_rgba(0,0,0,0.8)] ring-1 ring-white/15 animate-in zoom-in-95 duration-200"
-        />
+        <div
+          data-allow-photo-zoom="true"
+          onPointerDown={(e) => {
+            if (zoom <= 1) return
+            e.currentTarget.setPointerCapture(e.pointerId)
+            dragRef.current = { x: e.clientX, y: e.clientY, px: pan.x, py: pan.y }
+          }}
+          onPointerMove={(e) => {
+            if (!dragRef.current || zoom <= 1) return
+            setPan({
+              x: Math.max(-220, Math.min(220, dragRef.current.px + (e.clientX - dragRef.current.x))),
+              y: Math.max(-220, Math.min(220, dragRef.current.py + (e.clientY - dragRef.current.y))),
+            })
+          }}
+          onPointerUp={() => {
+            dragRef.current = null
+          }}
+          onPointerCancel={() => {
+            dragRef.current = null
+          }}
+          onClick={(e) => {
+            e.stopPropagation()
+            const now = Date.now()
+            if (now - lastTapRef.current < 320) {
+              lastTapRef.current = 0
+              if (zoom > 1) {
+                setZoom(1)
+                setPan({ x: 0, y: 0 })
+              } else {
+                setZoom(2.4)
+                setPan({ x: 0, y: 0 })
+              }
+            } else {
+              lastTapRef.current = now
+            }
+          }}
+          className="flex max-h-full max-w-full items-center justify-center overflow-hidden rounded-2xl"
+        >
+          <img
+            src={viewer.url}
+            alt={`${viewer.name} profile photo`}
+            referrerPolicy="no-referrer"
+            draggable={false}
+            style={{
+              transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+              transition: dragRef.current ? 'none' : 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
+            }}
+            className="max-h-[78svh] w-auto max-w-[92vw] select-none rounded-2xl object-contain shadow-[0_24px_80px_rgba(0,0,0,0.8)] ring-1 ring-white/15 animate-in zoom-in-95 duration-200"
+          />
+        </div>
       </div>
     </div>,
     document.body,

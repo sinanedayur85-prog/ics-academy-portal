@@ -496,6 +496,17 @@ pre {
   }
 }
 
+html,
+body {
+  touch-action: manipulation;
+  -webkit-text-size-adjust: 100%;
+}
+
+[data-allow-photo-zoom='true'],
+[data-allow-crop-zoom='true'] {
+  touch-action: none;
+}
+
 @media print {
   @page {
     size: A4 portrait;

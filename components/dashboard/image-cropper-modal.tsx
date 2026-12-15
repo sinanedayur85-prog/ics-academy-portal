@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, Loader2, RotateCw, X, ZoomIn, ZoomOut } from 'lucide-react'
+import { BACK_PRIORITY, useBackHandler } from '@/lib/app-back-navigation'
 
 export interface ImageCropperModalProps {
   open: boolean
@@ -41,6 +42,13 @@ export function ImageCropperModal({
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map())
   const dragStartRef = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null)
   const pinchStartRef = useRef<{ dist: number; zoom: number } | null>(null)
+
+  useBackHandler(BACK_PRIORITY.LIGHTBOX + 5, open, () => {
+    if (!isExporting) {
+      onCancel()
+    }
+    return true
+  })
 
   useEffect(() => {
     setMounted(true)
@@ -277,6 +285,7 @@ export function ImageCropperModal({
       role="dialog"
       aria-modal="true"
       aria-label={title}
+      data-allow-crop-zoom="true"
       className="fixed inset-0 z-[150] flex flex-col bg-black/96 text-white backdrop-blur-md animate-in fade-in-0 duration-150"
       style={{
         paddingTop: 'var(--safe-top, 0px)',

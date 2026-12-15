@@ -79,6 +79,8 @@ export interface ChatMessage {
   readAtMap?: Record<string, number>
   starredBy?: string[]
   isForwarded?: boolean
+  isEdited?: boolean
+  editedAtMs?: number
   isDeleted?: boolean
   deletedBy?: string
   deletedById?: string

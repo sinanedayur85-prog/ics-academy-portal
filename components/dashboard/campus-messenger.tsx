@@ -121,6 +121,7 @@ import {
   saveChatLocalReadMap,
 } from '@/components/dashboard/use-nav-badges'
 import { cn } from '@/lib/utils'
+import { BACK_PRIORITY, useBackHandler } from '@/lib/app-back-navigation'
 import {
   type CampusMessengerProps,
   type ChatCallMeta,
@@ -379,6 +380,12 @@ export function CampusMessenger({
   )
 
   useEffect(() => {
+    if (mobileShowChatPane) {
+      setSearchQuery('')
+    }
+  }, [mobileShowChatPane])
+
+  useEffect(() => {
     if (typeof window === 'undefined') return
     const handleResize = () => setIsDesktopViewport(window.innerWidth >= 1024)
     window.addEventListener('resize', handleResize)
@@ -470,8 +477,11 @@ export function CampusMessenger({
   // Composer & WhatsApp Multi-Selection / Info / Forward / Starred State
   const [inputText, setInputText] = useState('')
   const [replyingTo, setReplyingTo] = useState<ChatReplyRef | null>(null)
+  const [editingMessage, setEditingMessage] = useState<ChatMessage | null>(null)
   const [selectedMessageIds, setSelectedMessageIds] = useState<string[]>([])
   const [showSelectionMoreMenu, setShowSelectionMoreMenu] = useState(false)
+  const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const photoCaptionTextareaRef = useRef<HTMLTextAreaElement | null>(null)
   const [infoMessageId, setInfoMessageId] = useState<string | null>(null)
   const [forwardMessageIds, setForwardMessageIds] = useState<string[]>([])
   const [forwardTargetRoomIds, setForwardTargetRoomIds] = useState<string[]>([])
@@ -1604,6 +1614,8 @@ export function CampusMessenger({
                     readAtMap: mergedReadAtMap,
                     starredBy: mergedStarredBy,
                     isForwarded: mergedIsForwarded,
+                    isEdited: Boolean(sm.isEdited || existing?.isEdited),
+                    editedAtMs: sm.editedAtMs ?? existing?.editedAtMs,
                     reactions: mergedReactions,
                     deletedFor: mergedDeletedFor,
                   }
@@ -1613,6 +1625,9 @@ export function CampusMessenger({
 
               if (
                 !existing ||
+                existing.text !== mergedMsg.text ||
+                Boolean(existing.isEdited) !== Boolean(mergedMsg.isEdited) ||
+                existing.editedAtMs !== mergedMsg.editedAtMs ||
                 existing.isDeleted !== mergedMsg.isDeleted ||
                 existing.deletedById !== mergedMsg.deletedById ||
                 (!existing.mediaUrl && Boolean(mergedMsg.mediaUrl)) ||
@@ -2257,6 +2272,8 @@ export function CampusMessenger({
               readAtMap: sanitizeTimestampMap(raw.readAtMap),
               starredBy: starredIds,
               isForwarded: raw.isForwarded === true,
+              isEdited: raw.isEdited === true,
+              editedAtMs: typeof raw.editedAtMs === 'number' ? raw.editedAtMs : undefined,
               isDeleted: raw.isDeleted === true,
               deletedBy: typeof raw.deletedBy === 'string' ? raw.deletedBy : undefined,
               deletedById: typeof raw.deletedById === 'string' ? raw.deletedById : undefined,
@@ -3055,8 +3072,99 @@ export function CampusMessenger({
     ],
   )
 
+  const resizeAutoTextarea = useCallback((el: HTMLTextAreaElement | null) => {
+    if (!el) return
+    el.style.height = 'auto'
+    const computedLineHeight = Number.parseFloat(window.getComputedStyle(el).lineHeight)
+    const lineHeight = Number.isFinite(computedLineHeight) && computedLineHeight > 0 ? computedLineHeight : 21
+    const maxHeight = Math.round(lineHeight * 10 + 16)
+    const nextHeight = Math.min(el.scrollHeight, maxHeight)
+    el.style.height = `${Math.max(36, nextHeight)}px`
+    el.style.overflowY = el.scrollHeight > maxHeight ? 'auto' : 'hidden'
+  }, [])
+
+  useEffect(() => {
+    resizeAutoTextarea(composerTextareaRef.current)
+    resizeAutoTextarea(photoCaptionTextareaRef.current)
+  }, [inputText, pendingAttachment, editingMessage, mobileShowChatPane, resizeAutoTextarea])
+
+  const canEditChatMessage = useCallback(
+    (msg: ChatMessage | null | undefined): boolean => {
+      if (!msg || msg.isDeleted) return false
+      if (msg.senderId !== actor.id) return false
+      return msg.mediaType === 'none' || msg.mediaType === 'image' || msg.mediaType === 'pdf'
+    },
+    [actor.id],
+  )
+
+  const handleStartEditMessage = useCallback((msg: ChatMessage) => {
+    if (!canEditChatMessage(msg)) return
+    setEditingMessage(msg)
+    setReplyingTo(null)
+    setPendingAttachment(null)
+    setShowPhotoQualitySheet(false)
+    setSelectedMessageIds([])
+    setShowSelectionMoreMenu(false)
+    setShowAttachMenu(false)
+    setInputText(msg.text || '')
+    window.setTimeout(() => {
+      const ta = composerTextareaRef.current
+      if (ta) {
+        ta.focus()
+        const len = ta.value.length
+        ta.setSelectionRange(len, len)
+      }
+    }, 40)
+  }, [canEditChatMessage])
+
+  const handleCancelEditMessage = useCallback(() => {
+    setEditingMessage(null)
+    setInputText('')
+  }, [])
+
+  const handleSaveEditedMessage = useCallback(() => {
+    if (!editingMessage) return
+    const trimmed = inputText.trim()
+    // Pure text messages cannot be empty; image/pdf captions can be edited freely
+    if (editingMessage.mediaType === 'none' && !trimmed) return
+    const nowMs = Date.now()
+    const targetRoomId = editingMessage.roomId || activeRoom.roomId
+    const targetId = editingMessage.id
+
+    setMessagesByRoom((prev) => {
+      const list = prev[targetRoomId] ?? []
+      return {
+        ...prev,
+        [targetRoomId]: list.map((m) =>
+          m.id === targetId
+            ? {
+                ...m,
+                text: trimmed,
+                isEdited: true,
+                editedAtMs: nowMs,
+              }
+            : m,
+        ),
+      }
+    })
+
+    void rtdbUpdate(rtdbRef(rtdb, `campusChatMessages/${sanitizeRtdbKey(targetId)}`), {
+      text: trimmed,
+      isEdited: true,
+      editedAtMs: nowMs,
+    }).catch(() => {})
+
+    setEditingMessage(null)
+    setInputText('')
+    showToast('Message edited')
+  }, [editingMessage, inputText, activeRoom.roomId, showToast])
+
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault()
+    if (editingMessage) {
+      handleSaveEditedMessage()
+      return
+    }
     if (pendingAttachment) {
       dispatchMessage({
         text: inputText,
@@ -3071,6 +3179,32 @@ export function CampusMessenger({
     }
     if (!inputText.trim()) return
     dispatchMessage({ text: inputText, mediaType: 'none' })
+  }
+
+  const handleComposerKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key !== 'Enter' || e.shiftKey) return
+    const isCoarseTouch =
+      typeof window !== 'undefined' &&
+      (window.matchMedia('(pointer: coarse)').matches ||
+        (navigator.maxTouchPoints > 0 && window.innerWidth < 1024))
+    // On mobile/touch keyboards, Enter inserts a new line naturally like WhatsApp; on desktop Enter sends
+    if (isCoarseTouch) return
+    e.preventDefault()
+    if (editingMessage) {
+      handleSaveEditedMessage()
+    } else if (pendingAttachment) {
+      dispatchMessage({
+        text: inputText,
+        mediaType: pendingAttachment.mediaType,
+        mediaUrl: pendingAttachment.mediaUrl,
+        mediaName: pendingAttachment.mediaName,
+        mediaSizeLabel: pendingAttachment.mediaSizeLabel,
+        imageQuality: pendingAttachment.imageQuality,
+        imageDimensions: pendingAttachment.imageDimensions,
+      })
+    } else if (inputText.trim()) {
+      dispatchMessage({ text: inputText, mediaType: 'none' })
+    }
   }
 
   // Voice Note Recording Handlers
@@ -3922,6 +4056,128 @@ export function CampusMessenger({
         : `Deleted ${messageIds.length} messages for everyone`,
     )
   }
+
+  // Centralized Back Navigation inside Messenger:
+  // 1. Lightbox / Full-Screen Photo Preview / Status Viewer -> closes overlay first
+  // 2. Open Messenger modals / selection mode / attach menu / edit mode -> closes first
+  // 3. Active Chat conversation -> returns to Messenger Chat List
+  useBackHandler(BACK_PRIORITY.LIGHTBOX, isTabShown, () => {
+    if (showPhotoQualitySheet) {
+      setShowPhotoQualitySheet(false)
+      return true
+    }
+    if (pendingAttachment && pendingAttachment.mediaType === 'image') {
+      setPendingAttachment(null)
+      setShowPhotoQualitySheet(false)
+      return true
+    }
+    if (statusViewerActorId) {
+      setStatusViewerActorId(null)
+      return true
+    }
+    if (showStatusCreator) {
+      setShowStatusCreator(false)
+      return true
+    }
+    return false
+  })
+
+  useBackHandler(BACK_PRIORITY.MODAL, isTabShown, () => {
+    if (deleteModalMessages.length > 0) {
+      setDeleteModalMessages([])
+      return true
+    }
+    if (forwardMessageIds.length > 0) {
+      setForwardMessageIds([])
+      setForwardTargetRoomIds([])
+      return true
+    }
+    if (infoMessageId) {
+      setInfoMessageId(null)
+      return true
+    }
+    if (showClearChatConfirm) {
+      setShowClearChatConfirm(false)
+      return true
+    }
+    if (showAddToListModal) {
+      setShowAddToListModal(false)
+      return true
+    }
+    if (showLocationModal) {
+      setShowLocationModal(false)
+      return true
+    }
+    if (showContactModal) {
+      setShowContactModal(false)
+      return true
+    }
+    if (showPollModal) {
+      setShowPollModal(false)
+      return true
+    }
+    if (showGroupInfoModal) {
+      setShowGroupInfoModal(false)
+      return true
+    }
+    if (profileSheetTarget) {
+      setProfileSheetTarget(null)
+      return true
+    }
+    if (showStarredModal) {
+      setShowStarredModal(false)
+      return true
+    }
+    if (showSettingsModal) {
+      setShowSettingsModal(false)
+      return true
+    }
+    if (showNewChatModal) {
+      setShowNewChatModal(false)
+      setNewChatSearchQuery('')
+      return true
+    }
+    if (showChatMoreMenu) {
+      setShowChatMoreMenu(false)
+      return true
+    }
+    if (showSelectionMoreMenu) {
+      setShowSelectionMoreMenu(false)
+      return true
+    }
+    if (showAttachMenu) {
+      setShowAttachMenu(false)
+      return true
+    }
+    if (selectedMessageIds.length > 0) {
+      setSelectedMessageIds([])
+      return true
+    }
+    if (editingMessage) {
+      handleCancelEditMessage()
+      return true
+    }
+    if (isRecordingVoice) {
+      cancelVoiceRecording()
+      return true
+    }
+    if (searchQuery.trim().length > 0 && !mobileShowChatPane) {
+      setSearchQuery('')
+      return true
+    }
+    return false
+  })
+
+  useBackHandler(BACK_PRIORITY.CHAT_PANE, isTabShown && mobileShowChatPane, () => {
+    setShowAttachMenu(false)
+    setSelectedMessageIds([])
+    setShowSelectionMoreMenu(false)
+    setShowChatMoreMenu(false)
+    if (editingMessage) handleCancelEditMessage()
+    if (isRecordingVoice) cancelVoiceRecording()
+    setMobileShowChatPane(false)
+    return true
+  })
 
   const handleDeleteForMe = (messageIds: string[]) => {
     if (messageIds.length === 0) return
@@ -5061,6 +5317,7 @@ export function CampusMessenger({
                       key={sRoom.roomId}
                       type="button"
                       onClick={() => {
+                        setSearchQuery('')
                         setSelectedRoomId(sRoom.roomId)
                         setMobileShowChatPane(true)
                       }}
@@ -5248,6 +5505,7 @@ export function CampusMessenger({
                         <button
                           type="button"
                           onClick={() => {
+                            setSearchQuery('')
                             if (matchingRoom) {
                               setSelectedRoomId(matchingRoom.roomId)
                               setMobileShowChatPane(true)
@@ -5359,6 +5617,8 @@ export function CampusMessenger({
                   setSelectedMessageIds([])
                   setShowSelectionMoreMenu(false)
                   setInfoMessageId(null)
+                  setEditingMessage(null)
+                  setSearchQuery('')
                   if (isRecordingVoice) cancelVoiceRecording()
                   setSelectedRoomId(room.roomId)
                   setMobileShowChatPane(true)
@@ -6027,6 +6287,18 @@ export function CampusMessenger({
                       </button>
                     )}
 
+                    {singleSelectedMessage && canEditChatMessage(singleSelectedMessage) && (
+                      <button
+                        type="button"
+                        onClick={() => handleStartEditMessage(singleSelectedMessage)}
+                        title="Edit message"
+                        aria-label="Edit message"
+                        className="flex size-9 items-center justify-center rounded-full transition-colors hover:bg-zinc-100 dark:hover:bg-white/10"
+                      >
+                        <Pencil className="size-4.5" aria-hidden="true" />
+                      </button>
+                    )}
+
                     {canShowInfoAction && singleSelectedMessage && (
                       <button
                         type="button"
@@ -6088,6 +6360,17 @@ export function CampusMessenger({
 
                         {showSelectionMoreMenu && (
                           <div className="absolute right-0 top-11 z-40 w-48 overflow-hidden rounded-2xl bg-white py-1.5 text-xs text-foreground shadow-2xl dark:bg-[#0B1014] dark:text-[#F5F7FA]">
+                            {singleSelectedMessage && canEditChatMessage(singleSelectedMessage) && (
+                              <button
+                                type="button"
+                                onClick={() => handleStartEditMessage(singleSelectedMessage)}
+                                className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left font-medium transition-colors hover:bg-zinc-100 dark:hover:bg-white/10"
+                              >
+                                <Pencil className="size-4 text-muted-foreground" aria-hidden="true" />
+                                <span>Edit</span>
+                              </button>
+                            )}
+
                             <button
                               type="button"
                               onClick={() => void handleCopyMessages(nonDeletedSelectedMessages)}
@@ -7182,9 +7465,14 @@ export function CampusMessenger({
                             </div>
                           )}
 
-                          {/* Media Attachment: Borderless Instagram-Curved Photo */}
+                          {/* Media Attachment: Borderless Photo or Unified WhatsApp-Style Image + Caption Box */}
                           {msg.mediaType === 'image' && msg.mediaUrl && (
-                            <div className="relative overflow-hidden rounded-[20px]">
+                            <div
+                              className={cn(
+                                'relative overflow-hidden',
+                                msg.text ? 'p-1.5 pb-0' : 'rounded-[20px]',
+                              )}
+                            >
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -7207,13 +7495,16 @@ export function CampusMessenger({
                                     dimensions: msg.imageDimensions,
                                   })
                                 }}
-                                className="block w-full text-left"
+                                className="block w-full overflow-hidden text-left"
                               >
                                 <img
                                   src={msg.mediaUrl}
                                   alt={msg.mediaName || 'Shared attachment'}
                                   referrerPolicy="no-referrer"
-                                  className="block max-h-80 w-full rounded-[20px] object-cover"
+                                  className={cn(
+                                    'block max-h-80 w-full object-cover',
+                                    msg.text ? 'rounded-[15px]' : 'rounded-[20px]',
+                                  )}
                                 />
                               </button>
                               {isHdPhoto && (
@@ -7587,8 +7878,8 @@ export function CampusMessenger({
                         </div>
                       </div>
 
-                      {/* Clean Below-Group IST Timestamp, Star/Pin & Read Ticks */}
-                      {showBelowGroupMeta && (
+                      {/* Clean Below-Group IST Timestamp, Edited Label, Star/Pin & Read Ticks */}
+                      {(showBelowGroupMeta || Boolean(msg.isEdited)) && (
                         <div
                           className={cn(
                             'mt-1 flex items-center gap-1.5 text-[10px] text-muted-foreground/80 dark:text-zinc-500',
@@ -7603,6 +7894,9 @@ export function CampusMessenger({
                           )}
                           {isPinned && (
                             <Pin className="size-2.5 opacity-80" aria-label="Pinned message" />
+                          )}
+                          {msg.isEdited && (
+                            <span className="italic opacity-80">Edited</span>
                           )}
                           <span className="font-poppins tabular-nums">
                             {formatChatTime(msg.createdAtMs)}
@@ -7698,10 +7992,36 @@ export function CampusMessenger({
                 <div ref={messagesEndRef} />
               </div>
 
-              {/* Reply Preview Banner or Pending Media Preview (Preserves HD / Standard Toggle) */}
-              {(replyingTo || pendingAttachment) && (
-                <div className="flex items-center justify-between gap-2 bg-card/95 px-3.5 py-2 dark:bg-black">
-                  {replyingTo ? (
+              {/* Edit Message Banner OR Reply Preview Banner OR Pending Media Preview */}
+              {(editingMessage || replyingTo || pendingAttachment) && (
+                <div className="flex items-center justify-between gap-2 border-t border-border/40 bg-card/95 px-3.5 py-2 dark:border-white/[0.08] dark:bg-black">
+                  {editingMessage ? (
+                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                      {editingMessage.mediaType === 'image' && editingMessage.mediaUrl ? (
+                        <img
+                          src={editingMessage.mediaUrl}
+                          alt={editingMessage.mediaName || 'Photo'}
+                          referrerPolicy="no-referrer"
+                          className="size-9 shrink-0 rounded-lg object-cover"
+                        />
+                      ) : (
+                        <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-violet-500/15 text-violet-600 dark:text-violet-400">
+                          <Pencil className="size-4" aria-hidden="true" />
+                        </span>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[11px] font-bold text-violet-600 dark:text-violet-400">
+                          Editing message
+                        </p>
+                        <p className="truncate text-xs text-muted-foreground">
+                          {editingMessage.text ||
+                            (editingMessage.mediaType === 'image'
+                              ? 'Add or edit photo caption'
+                              : editingMessage.mediaName || 'Message')}
+                        </p>
+                      </div>
+                    </div>
+                  ) : replyingTo ? (
                     <div className="min-w-0 flex-1">
                       <p className="text-[11px] font-bold text-[#0077CC] dark:text-[#0095F6]">
                         Replying to {formatMessengerDisplayName(replyingTo.senderName)}
@@ -7712,7 +8032,7 @@ export function CampusMessenger({
                     </div>
                   ) : null}
 
-                  {pendingAttachment ? (
+                  {!editingMessage && pendingAttachment ? (
                     <div className="flex min-w-0 flex-1 items-center justify-between gap-2.5">
                       <div className="flex min-w-0 items-center gap-2.5">
                         {pendingAttachment.mediaType === 'image' ? (
@@ -7778,10 +8098,14 @@ export function CampusMessenger({
                   <button
                     type="button"
                     onClick={() => {
+                      if (editingMessage) {
+                        handleCancelEditMessage()
+                        return
+                      }
                       setReplyingTo(null)
                       setPendingAttachment(null)
                     }}
-                    aria-label="Clear preview"
+                    aria-label={editingMessage ? 'Cancel editing' : 'Clear preview'}
                     className="rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
                   >
                     <X className="size-4" aria-hidden="true" />
@@ -7957,28 +8281,31 @@ export function CampusMessenger({
                       </button>
                     </div>
                   ) : (
-                    /* Instagram DM Pill Composer: Camera (Left) · Message... · Mic · Gallery · Saved · Plus (Right) */
+                    /* WhatsApp-Style Auto-Growing Composer (Expands 1 -> 10 lines upward, then scrolls vertically) */
                     <form
                       onSubmit={handleFormSubmit}
-                      className="flex min-w-0 w-full items-center gap-1 rounded-full bg-[#efefef] p-1.5 transition-colors dark:bg-[#262626]"
+                      className="flex min-w-0 w-full items-end gap-1 rounded-[24px] bg-[#efefef] p-1.5 transition-colors dark:bg-[#262626]"
                     >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowAttachMenu(false)
-                          setSelectedMessageIds([])
-                          setShowSelectionMoreMenu(false)
-                          cameraInputRef.current?.click()
-                        }}
-                        title="Open Camera"
-                        aria-label="Take a photo with camera"
-                        className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[#4f46e5] text-white shadow-xs transition-transform active:scale-95 hover:opacity-95"
-                      >
-                        <Camera className="size-[18px]" aria-hidden="true" />
-                      </button>
+                      {!editingMessage && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowAttachMenu(false)
+                            setSelectedMessageIds([])
+                            setShowSelectionMoreMenu(false)
+                            cameraInputRef.current?.click()
+                          }}
+                          title="Open Camera"
+                          aria-label="Take a photo with camera"
+                          className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[#4f46e5] text-white shadow-xs transition-transform active:scale-95 hover:opacity-95"
+                        >
+                          <Camera className="size-[18px]" aria-hidden="true" />
+                        </button>
+                      )}
 
-                      <input
-                        type="text"
+                      <textarea
+                        ref={composerTextareaRef}
+                        rows={1}
                         value={inputText}
                         onFocus={() => {
                           setShowAttachMenu(false)
@@ -7990,16 +8317,31 @@ export function CampusMessenger({
                           setSelectedMessageIds([])
                           setShowSelectionMoreMenu(false)
                         }}
+                        onKeyDown={handleComposerKeyDown}
                         onChange={(e) => handleInputChange(e.target.value)}
                         placeholder={
-                          pendingAttachment
-                            ? 'Add a caption...'
-                            : 'Message...'
+                          editingMessage
+                            ? editingMessage.mediaType === 'image'
+                              ? 'Edit photo caption...'
+                              : 'Edit message...'
+                            : pendingAttachment
+                              ? 'Add a caption...'
+                              : 'Message...'
                         }
-                        className="h-9 min-w-0 flex-1 bg-transparent px-2 text-[14px] text-zinc-950 placeholder:text-zinc-500 focus:outline-none dark:text-white dark:placeholder:text-zinc-400"
+                        className="min-h-[36px] max-h-[226px] min-w-0 flex-1 resize-none bg-transparent px-2 py-[7.5px] text-[14px] leading-[21px] text-zinc-950 placeholder:text-zinc-500 focus:outline-none dark:text-white dark:placeholder:text-zinc-400"
                       />
 
-                      {inputText.trim().length > 0 || pendingAttachment ? (
+                      {editingMessage ? (
+                        <button
+                          type="submit"
+                          disabled={editingMessage.mediaType === 'none' && !inputText.trim()}
+                          aria-label="Save edited message"
+                          className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-full bg-gradient-to-r from-[#7c3aed] via-[#4f46e5] to-[#0095F6] px-4 text-xs font-bold text-white shadow-xs transition-opacity hover:opacity-95 disabled:opacity-45"
+                        >
+                          <Check className="size-4 stroke-[2.5]" aria-hidden="true" />
+                          <span>Save</span>
+                        </button>
+                      ) : inputText.trim().length > 0 || pendingAttachment ? (
                         <button
                           type="submit"
                           onClick={() => {
@@ -8098,6 +8440,7 @@ export function CampusMessenger({
         onSearchChange={setNewChatSearchQuery}
         onBatchFilterChange={setStudentBatchFilter}
         onSelectDirectRoom={(roomId) => {
+          setSearchQuery('')
           setSelectedRoomId(roomId)
           setMobileShowChatPane(true)
           setShowNewChatModal(false)
@@ -8213,6 +8556,7 @@ export function CampusMessenger({
         onClose={() => setShowStarredModal(false)}
         onUnstar={(msg, roomId) => handleToggleStarMessages([msg], roomId)}
         onJumpToMessage={(roomId, messageId) => {
+          setSearchQuery('')
           setShowStarredModal(false)
           setSelectedRoomId(roomId)
           setMobileShowChatPane(true)
@@ -8419,13 +8763,15 @@ export function CampusMessenger({
             onClick={(e) => e.stopPropagation()}
             className="mx-auto flex w-full max-w-2xl flex-col gap-2.5 px-4 pb-3 pt-2"
           >
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
+            <div className="flex items-end gap-2">
+              <textarea
+                ref={photoCaptionTextareaRef}
+                rows={1}
                 value={inputText}
+                onKeyDown={handleComposerKeyDown}
                 onChange={(e) => setInputText(e.target.value)}
                 placeholder="Add a caption..."
-                className="h-11 flex-1 rounded-full border-0 bg-[#141A1F] px-4 text-xs text-white placeholder:text-zinc-400 focus:outline-none sm:text-sm"
+                className="min-h-[44px] max-h-[226px] flex-1 resize-none rounded-[22px] border-0 bg-[#141A1F] px-4 py-2.5 text-[14px] leading-[21px] text-white placeholder:text-zinc-400 focus:outline-none"
               />
               <button
                 type="submit"

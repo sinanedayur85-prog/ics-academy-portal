@@ -58,6 +58,7 @@ import { ConfirmActionDialog } from '@/components/ui/confirm-action-dialog'
 import { DeleteActionMenu } from '@/components/ui/delete-action-menu'
 import { MonthYearSelect } from '@/components/ui/month-year-select'
 import { ThemeSelect } from '@/components/ui/theme-select'
+import { BACK_PRIORITY, useBackHandler } from '@/lib/app-back-navigation'
 import { CalendarDatePicker, ClockTimePicker } from '@/components/ui/calendar-time-pickers'
 import { AppUpdateButton } from '@/components/app-update-manager'
 import { BrandLogoMark, BrandWordmark } from '@/components/brand-wordmark'
@@ -555,6 +556,38 @@ export function UsthadDashboard() {
     'library' | 'digital-library' | 'timetable' | 'exam-results'
   >('library')
   const [timetablePdfBusy, setTimetablePdfBusy] = useState<string | null>(null)
+
+  useBackHandler(BACK_PRIORITY.MODAL, confirmResetMonthOpen, () => {
+    setConfirmResetMonthOpen(false)
+    return true
+  })
+
+  useBackHandler(BACK_PRIORITY.SUB_VIEW, true, () => {
+    if (expandedPeriodKey) {
+      setExpandedPeriodKey(null)
+      return true
+    }
+    if (mobileTab === 'roster' && mobileRosterSubTab !== 'students') {
+      setMobileRosterSubTab('students')
+      return true
+    }
+    if (mobileTab === 'attendance' && attendanceSubTab !== 'periods') {
+      setAttendanceSubTab('periods')
+      return true
+    }
+    if (mobileTab === 'library' && librarySubTab !== 'library') {
+      setLibrarySubTab('library')
+      return true
+    }
+    return false
+  })
+
+  useBackHandler(BACK_PRIORITY.TAB_HOME, mobileTab !== 'roster', () => {
+    setMobileTab('roster')
+    setMobileRosterSubTab('students')
+    setActiveSidebarHref('#class-roster')
+    return true
+  })
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (u) => setFirebaseUser(u))

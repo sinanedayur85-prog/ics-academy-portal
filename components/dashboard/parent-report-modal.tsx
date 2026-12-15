@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { BACK_PRIORITY, useBackHandler } from '@/lib/app-back-navigation'
 import { jsPDF } from 'jspdf'
 import {
   CalendarCheck,
@@ -193,6 +194,11 @@ export function ParentReportModal({
   const [leaveEntries, setLeaveEntries] = useState<SavedLeaveEntry[]>([])
   const [downloading, setDownloading] = useState(false)
   const [downloadedToast, setDownloadedToast] = useState<string | null>(null)
+
+  useBackHandler(BACK_PRIORITY.MODAL, true, () => {
+    onClose()
+    return true
+  })
 
   useEffect(() => {
     setMounted(true)

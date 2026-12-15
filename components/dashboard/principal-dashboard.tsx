@@ -245,6 +245,7 @@ import {
   storage,
 } from '@/src/lib/firebase'
 import { cn } from '@/lib/utils'
+import { BACK_PRIORITY, useBackHandler } from '@/lib/app-back-navigation'
 import {
   LOCAL_UPLOADS_STORAGE_KEY,
   formatNowParts,
@@ -299,6 +300,23 @@ export function PrincipalDashboard() {
     else if (tab === 'leave') markSectionSeen('leave')
     else if (tab === 'chat') markSectionSeen('chat')
   }
+
+  useBackHandler(BACK_PRIORITY.SUB_VIEW, true, () => {
+    if (activeTab === 'people' && peopleSubTab !== 'usthads') {
+      setPeopleSubTab('usthads')
+      return true
+    }
+    if (activeTab === 'library' && librarySubTab !== 'library') {
+      setLibrarySubTab('library')
+      return true
+    }
+    return false
+  })
+
+  useBackHandler(BACK_PRIORITY.TAB_HOME, activeTab !== 'monitor', () => {
+    selectExecutiveTab('monitor')
+    return true
+  })
 
   // Deep-link already-logged-in Principal directly to the exact tab/section when tapping a notification
   useEffect(() => {

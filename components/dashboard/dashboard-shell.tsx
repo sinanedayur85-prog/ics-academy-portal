@@ -54,6 +54,7 @@ import {
   type NavBadgeSection,
 } from '@/components/dashboard/use-nav-badges'
 import { parseNotificationHref, type ParsedNotificationTarget } from '@/lib/mobile-pdf'
+import { BACK_PRIORITY, useBackHandler } from '@/lib/app-back-navigation'
 import { lazyWithRetry } from '@/lib/lazy-retry'
 import { cn } from '@/lib/utils'
 
@@ -142,6 +143,25 @@ export function DashboardShell({ isClassLeader = false }: DashboardShellProps) {
   const [mobileResourceSubTab, setMobileResourceSubTab] =
     useState<MobileResourceSubTab>('digital-library')
   const mobileScrollRef = useRef<HTMLDivElement | null>(null)
+
+  useBackHandler(BACK_PRIORITY.SUB_VIEW, true, () => {
+    if (mobileTab === 'attendance' && mobileAttendanceSubTab !== 'personal') {
+      setMobileAttendanceSubTab('personal')
+      return true
+    }
+    if (mobileTab === 'library' && mobileResourceSubTab !== 'digital-library') {
+      setMobileResourceSubTab('digital-library')
+      return true
+    }
+    return false
+  })
+
+  useBackHandler(BACK_PRIORITY.TAB_HOME, mobileTab !== 'home', () => {
+    setMobileTab('home')
+    setActiveSidebarHref('#notices')
+    mobileScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
+    return true
+  })
 
   useEffect(() => {
     ensureLiveCampusFirestoreSync()

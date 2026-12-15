@@ -29,6 +29,7 @@ import { BrandLogoMark, BrandWordmark } from '@/components/brand-wordmark'
 import { CampusNotificationBar, CampusNotificationBell } from '@/components/campus-notifications'
 import { InstitutionManagerSwitcher } from '@/components/dashboard/student-switcher'
 import { CalendarDatePicker } from '@/components/ui/calendar-time-pickers'
+import { BACK_PRIORITY, useBackHandler } from '@/lib/app-back-navigation'
 import {
   ACADEMY_PRINCIPAL,
   ALL_ACADEMY_CLASS_NAMES,
@@ -134,6 +135,17 @@ export function InstitutionManagerDashboard() {
   const [pendingResetKey, setPendingResetKey] = useState<string | null>(null)
   const [passwordResetToast, setPasswordResetToast] = useState<string | null>(null)
   const scrollAreaRef = useRef<HTMLDivElement>(null)
+
+  useBackHandler(BACK_PRIORITY.MODAL, Boolean(pendingResetKey), () => {
+    setPendingResetKey(null)
+    return true
+  })
+
+  useBackHandler(BACK_PRIORITY.TAB_HOME, activeTab !== 'governance', () => {
+    setActiveTab('governance')
+    scrollAreaRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
+    return true
+  })
 
   // Governance selection state (the ONLY editable controls for the Manager)
   const [selectedPrincipalId, setSelectedPrincipalId] = useState<string>(() =>

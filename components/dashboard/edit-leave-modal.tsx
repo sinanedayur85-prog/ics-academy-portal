@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
+import { BACK_PRIORITY, useBackHandler } from '@/lib/app-back-navigation'
 import { Check, Pencil, X } from 'lucide-react'
 import {
   LEAVE_OTHER_OPTION,
@@ -175,6 +176,11 @@ export function EditLeaveRecordModal({
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+
+  useBackHandler(BACK_PRIORITY.MODAL, open, () => {
+    if (!saving) onClose()
+    return true
+  })
 
   useEffect(() => {
     if (!open) return

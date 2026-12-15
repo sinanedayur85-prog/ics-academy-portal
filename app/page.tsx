@@ -2,6 +2,7 @@
 
 import { Suspense, useEffect, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
+import { AppBackGuard } from '@/components/app-back-guard'
 import { AppUpdateBanner } from '@/components/app-update-manager'
 import { CampusMarqueeRibbon } from '@/components/campus-motion'
 import { CampusNotificationBar } from '@/components/campus-notifications'
@@ -246,6 +247,7 @@ export default function Page() {
   if (isLoggedIn) {
     return (
       <>
+        <AppBackGuard />
         <SplashIntro
           key={splashRunId}
           ready={portalReady}
@@ -280,6 +282,7 @@ export default function Page() {
 
   return (
     <>
+      <AppBackGuard />
       <SplashIntro
         key={splashRunId}
         ready={portalReady}

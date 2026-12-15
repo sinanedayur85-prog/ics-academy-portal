@@ -9,6 +9,7 @@ import {
   saveProfilePhotoToFirestore,
   type ProfilePhotoActorRole,
 } from '@/components/dashboard/profile-photo-store'
+import { BACK_PRIORITY, useBackHandler } from '@/lib/app-back-navigation'
 
 export type ProfilePhotoModalProps = {
   actorId: string
@@ -46,7 +47,22 @@ export function ProfilePhotoModal({
   const [isSaving, setIsSaving] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [savedToast, setSavedToast] = useState(false)
+  const [photoZoom, setPhotoZoom] = useState(1)
+  const [photoPan, setPhotoPan] = useState({ x: 0, y: 0 })
+  const lastTapRef = useRef(0)
+  const panStartRef = useRef<{ x: number; y: number; px: number; py: number } | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+
+  useBackHandler(BACK_PRIORITY.LIGHTBOX, open && !rawCropSourceUrl, () => {
+    if (isSaving) return true
+    if (photoZoom > 1) {
+      setPhotoZoom(1)
+      setPhotoPan({ x: 0, y: 0 })
+      return true
+    }
+    onClose()
+    return true
+  })
 
   useEffect(() => {
     setMounted(true)
@@ -62,6 +78,8 @@ export function ProfilePhotoModal({
       setErrorMessage(null)
       setSavedToast(false)
       setIsSaving(false)
+      setPhotoZoom(1)
+      setPhotoPan({ x: 0, y: 0 })
       return
     }
 
@@ -215,11 +233,60 @@ export function ProfilePhotoModal({
             <p className="text-sm font-medium">Preparing photo…</p>
           </div>
         ) : hasPhoto ? (
-          <div className="relative flex max-h-full max-w-full flex-col items-center justify-center">
+          <div
+            data-allow-photo-zoom="true"
+            onPointerDown={(e) => {
+              if (photoZoom <= 1) return
+              e.currentTarget.setPointerCapture(e.pointerId)
+              panStartRef.current = {
+                x: e.clientX,
+                y: e.clientY,
+                px: photoPan.x,
+                py: photoPan.y,
+              }
+            }}
+            onPointerMove={(e) => {
+              if (!panStartRef.current || photoZoom <= 1) return
+              const dx = e.clientX - panStartRef.current.x
+              const dy = e.clientY - panStartRef.current.y
+              setPhotoPan({
+                x: Math.max(-220, Math.min(220, panStartRef.current.px + dx)),
+                y: Math.max(-220, Math.min(220, panStartRef.current.py + dy)),
+              })
+            }}
+            onPointerUp={() => {
+              panStartRef.current = null
+            }}
+            onPointerCancel={() => {
+              panStartRef.current = null
+            }}
+            onClick={(e) => {
+              e.stopPropagation()
+              const now = Date.now()
+              if (now - lastTapRef.current < 320) {
+                lastTapRef.current = 0
+                if (photoZoom > 1) {
+                  setPhotoZoom(1)
+                  setPhotoPan({ x: 0, y: 0 })
+                } else {
+                  setPhotoZoom(2.3)
+                  setPhotoPan({ x: 0, y: 0 })
+                }
+              } else {
+                lastTapRef.current = now
+              }
+            }}
+            className="relative flex max-h-full max-w-full flex-col items-center justify-center overflow-hidden rounded-2xl"
+          >
             <img
               src={activePhotoUrl}
               alt={`${name} profile photo`}
-              className="max-h-[68svh] w-auto max-w-[92vw] rounded-2xl object-contain shadow-[0_24px_80px_rgba(0,0,0,0.75)] ring-1 ring-white/15 animate-in zoom-in-95 duration-200"
+              draggable={false}
+              style={{
+                transform: `translate3d(${photoPan.x}px, ${photoPan.y}px, 0) scale(${photoZoom})`,
+                transition: panStartRef.current ? 'none' : 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
+              }}
+              className="max-h-[68svh] w-auto max-w-[92vw] select-none rounded-2xl object-contain shadow-[0_24px_80px_rgba(0,0,0,0.75)] ring-1 ring-white/15 animate-in zoom-in-95 duration-200"
             />
             {pendingPreviewUrl ? (
               <span className="mt-3 rounded-full bg-violet-500/20 px-3 py-1 text-xs font-semibold text-violet-300 ring-1 ring-violet-400/35">

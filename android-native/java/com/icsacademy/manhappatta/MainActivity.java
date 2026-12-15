@@ -38,6 +38,7 @@ import android.webkit.PermissionRequest;
 import android.webkit.WebView;
 import android.widget.Toast;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
@@ -281,6 +282,29 @@ public class MainActivity extends BridgeActivity {
         CampusFirebaseMessagingService.syncCurrentTokenToServer(this);
         CampusBackgroundNotificationService.schedulePeriodic(this);
         ClassAlarmScheduler.rescheduleFromPrefs(this);
+
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (bridge != null && bridge.getWebView() != null) {
+                    final WebView webView = bridge.getWebView();
+                    webView.post(() -> webView.evaluateJavascript(
+                        "(function(){try{if(typeof window.__icsHandleNativeBack==='function'){return window.__icsHandleNativeBack()?'handled':'exit';}}catch(e){}return 'fallback';})()",
+                        result -> {
+                            if (result != null && result.contains("fallback")) {
+                                if (webView.canGoBack()) {
+                                    webView.goBack();
+                                } else {
+                                    moveTaskToBack(true);
+                                }
+                            }
+                        }
+                    ));
+                } else {
+                    moveTaskToBack(true);
+                }
+            }
+        });
 
         Window window = getWindow();
         window.getDecorView().setBackgroundColor(Color.parseColor("#0A0B0E"));
@@ -1017,6 +1041,18 @@ public class MainActivity extends BridgeActivity {
                     Toast.makeText(MainActivity.this, "ICS Academy updated!", Toast.LENGTH_SHORT).show();
                 } catch (Exception e) {
                     Toast.makeText(MainActivity.this, "Update error: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void exitApp() {
+            runOnUiThread(() -> {
+                try {
+                    moveTaskToBack(true);
+                    finish();
+                } catch (Exception ignored) {
+                    finish();
                 }
             });
         }

@@ -41,6 +41,7 @@ import {
   StudentProfilePhotoModal,
 } from '@/components/dashboard/student-profile-photo-modal'
 import { cn } from '@/lib/utils'
+import { BACK_PRIORITY, useBackHandler } from '@/lib/app-back-navigation'
 
 function initials(name: string) {
   const cleanedParts = name
@@ -133,6 +134,11 @@ export function StudentSwitcher({ student }: StudentSwitcherProps) {
   const [, setConfigVersion] = useState(0)
   const containerRef = useRef<HTMLDivElement>(null)
   const popoverId = useId()
+
+  useBackHandler(BACK_PRIORITY.MODAL, open && !guideOpen && !photoModalOpen, () => {
+    setOpen(false)
+    return true
+  })
 
   useEffect(() => {
     const syncConfig = () => setConfigVersion((v) => v + 1)
@@ -460,6 +466,11 @@ export function UsthadSwitcher({ usthad }: { usthad: ClassUsthad }) {
   const [, setConfigVersion] = useState(0)
   const containerRef = useRef<HTMLDivElement>(null)
   const popoverId = useId()
+
+  useBackHandler(BACK_PRIORITY.MODAL, open && !guideOpen && !photoModalOpen, () => {
+    setOpen(false)
+    return true
+  })
 
   useEffect(() => {
     const syncConfig = () => setConfigVersion((v) => v + 1)
@@ -864,6 +875,11 @@ export function PrincipalSwitcher({ principal }: { principal: PrincipalProfile }
   const containerRef = useRef<HTMLDivElement>(null)
   const popoverId = useId()
 
+  useBackHandler(BACK_PRIORITY.MODAL, open && !guideOpen && !photoModalOpen, () => {
+    setOpen(false)
+    return true
+  })
+
   useEffect(() => {
     const syncConfig = () => setConfigVersion((v) => v + 1)
     window.addEventListener('ics-academy-config-updated', syncConfig)
@@ -1250,6 +1266,11 @@ export function InstitutionManagerSwitcher({ onSignOut }: { onSignOut: () => voi
   const [, setConfigVersion] = useState(0)
   const containerRef = useRef<HTMLDivElement>(null)
   const popoverId = useId()
+
+  useBackHandler(BACK_PRIORITY.MODAL, open && !guideOpen && !photoModalOpen, () => {
+    setOpen(false)
+    return true
+  })
 
   useEffect(() => {
     const syncConfig = () => setConfigVersion((v) => v + 1)

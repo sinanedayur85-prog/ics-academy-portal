@@ -36,6 +36,7 @@ import {
   X,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { BACK_PRIORITY, useBackHandler } from '@/lib/app-back-navigation'
 import {
   downloadOrbitOfflineVoicePack,
   fetchTtsSpeechAudio,
@@ -1712,6 +1713,12 @@ export function AppVideoGuideModal({
       stopAllAudioAndTimers()
     }
   }, [initialRole, refreshOfflineSavedStatus, startChapterNarration, stopAllAudioAndTimers])
+
+  useBackHandler(BACK_PRIORITY.LIGHTBOX, true, () => {
+    stopAllAudioAndTimers()
+    onClose()
+    return true
+  })
 
   if (!mounted || typeof document === 'undefined') return null
 
