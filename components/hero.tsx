@@ -16,11 +16,11 @@ const HERO_SLIDES = [
     alt: 'Aerial view of the ICS Academy Manhappatta campus set among green hills',
   },
   {
-    src: '/campus-2.jpg',
+    src: '/campus-1.jpg',
     alt: 'ICS Academy Manhappatta main academic buildings and hillside grounds',
   },
   {
-    src: '/campus-3.jpg',
+    src: '/campus-1.jpg',
     alt: 'Panoramic view of the ICS Academy Manhappatta digital campus',
   },
 ]
@@ -73,7 +73,7 @@ export function Hero() {
           const isActive = index === activeIndex
           return (
             <div
-              key={slide.src}
+              key={`${slide.src}-${index}`}
               className={cn(
                 'absolute inset-0 transition-opacity duration-1000 ease-in-out',
                 isActive ? 'opacity-100' : 'opacity-0',
