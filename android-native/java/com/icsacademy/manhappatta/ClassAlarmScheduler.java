@@ -205,6 +205,8 @@ public class ClassAlarmScheduler {
                 );
                 if (!anyEnabled) {
                     dismissActiveAlarmUi(context);
+                } else if (settings == null || settings.optBoolean("tenMinOrbitVoiceEnabled", true)) {
+                    ClassAlarmService.prefetchOrbitVoiceForScheduleAsync(context, root.optJSONArray("slots"));
                 }
             } catch (Exception ignored) {
             }
@@ -247,21 +249,33 @@ public class ClassAlarmScheduler {
                 ? "five-pm-arabic"
                 : ("ten-min-reminder".equals(alarmKind) ? "ten-min-reminder" : "class-start");
             boolean isFivePm = "five-pm-arabic".equals(resolvedKind);
-            int reqCode = isFivePm ? 71998 : 71999;
+            boolean isTenMin = "ten-min-reminder".equals(resolvedKind);
+            int reqCode = isFivePm ? 71998 : (isTenMin ? 71997 : 71999);
 
+            if (isTenMin) {
+                ClassAlarmService.prefetchOrbitVoiceForScheduleAsync(context, null);
+            }
+
+            String testSubject = "\u0641\u062a\u062d \u0627\u0644\u0645\u0639\u064a\u0646";
             Intent intent = new Intent(context, ClassAlarmReceiver.class);
             intent.setAction("com.icsacademy.manhappatta.ACTION_LOCAL_CLASS_ALARM_TEST_" + reqCode);
             intent.putExtra("notificationId", "closed_app_test_" + resolvedKind + "_" + triggerAtMs);
             intent.putExtra("alarmKind", resolvedKind);
             intent.putExtra("title", isFivePm
                 ? "\u0647\u0644 \u0623\u062e\u0630\u062a \u0627\u0644\u062f\u0631\u0633 \u0627\u0644\u064a\u0648\u0645\u061f"
-                : "Class Time Test \u2022 ICS Academy");
+                : (isTenMin
+                    ? "\u062a\u0630\u0643\u064a\u0631 \u062a\u0633\u062c\u064a\u0644 \u0627\u0644\u062d\u0636\u0648\u0631 \u00b7 Orbit"
+                    : "Class Time Test \u2022 ICS Academy"));
             intent.putExtra("body", isFivePm
-                ? "BS 3 \u2014 \u0641\u062a\u062d \u0627\u0644\u0645\u0639\u064a\u0646"
-                : "Closed-app alarm test succeeded!");
+                ? ("BS 3 \u2014 " + testSubject)
+                : (isTenMin
+                    ? ClassAlarmService.buildArabicTenMinOrbitPhrase(testSubject, "BS 3")
+                    : "Closed-app alarm test succeeded!"));
             intent.putExtra("classLabel", "BS 3");
-            intent.putExtra("periodLabel", isFivePm ? "Period 9 (5:00 PM Test)" : "Period 9 (Test)");
-            intent.putExtra("subject", "\u0641\u062a\u062d \u0627\u0644\u0645\u0639\u064a\u0646");
+            intent.putExtra("periodLabel", isFivePm
+                ? "Period 9 (5:00 PM Test)"
+                : (isTenMin ? "Period 9 (+10m Orbit Test)" : "Period 9 (Test)"));
+            intent.putExtra("subject", testSubject);
             intent.putExtra("timeRange", isFivePm ? "5:00 PM Daily Check" : "2:30 pm \u2013 3:15 pm");
             intent.putExtra("hrefYes", "#usthad-attendance");
             intent.putExtra("hrefNo", "#usthad-attendance");
@@ -718,16 +732,16 @@ public class ClassAlarmScheduler {
 
                         String title = offset == 0
                             ? ("Class Time \u2022 " + classLabel + " (" + periodLabel + ")")
-                            : ("\u062a\u0630\u0643\u064a\u0631 \u0627\u0644\u062d\u0636\u0648\u0631 \u2022 " + classLabel + " (" + periodLabel + ")");
+                            : ("\u062a\u0630\u0643\u064a\u0631 \u062a\u0633\u062c\u064a\u0644 \u0627\u0644\u062d\u0636\u0648\u0631 \u2022 " + classLabel + " (" + periodLabel + ")");
                         String body = offset == 0
                             ? (subject + " \u2022 " + timeRange).trim()
-                            : ("\u0647\u0644 \u0633\u062c\u0651\u0644\u062a \u062d\u0636\u0648\u0631 \u0627\u0644\u0637\u0644\u0627\u0628\u061f \u2022 " + subject + " (" + timeRange + ")");
+                            : ClassAlarmService.buildArabicTenMinOrbitPhrase(subject, classLabel);
 
                         int reqCode = nextReqCode++;
                         scheduleSingleExactAlarm(
                             context, am, reqCode, triggerMs, alarmKind, notifId,
                             title, body, classLabel, periodLabel, subject, timeRange,
-                            hrefYes, hrefNo, offset == 0 ? durationSec : 15,
+                            hrefYes, hrefNo, offset == 0 ? durationSec : 20,
                             dateKey, targetKeysSb.toString(), ""
                         );
                         scheduledCodes.add(reqCode);

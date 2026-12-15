@@ -737,7 +737,9 @@ export function UsthadAlarmSettingsButton({
     )
   }
 
-  const handleScheduleClosedAppTest = (kind: 'class-start' | 'five-pm-arabic' = 'class-start') => {
+  const handleScheduleClosedAppTest = (
+    kind: 'class-start' | 'five-pm-arabic' | 'ten-min-reminder' = 'class-start',
+  ) => {
     const ok = scheduleNativeClosedAppTestAlarm(
       10,
       settings.ringtone,
@@ -748,11 +750,13 @@ export function UsthadAlarmSettingsButton({
     if (ok) {
       showFeedback(
         kind === 'five-pm-arabic'
-          ? '5:00 PM test scheduled! Close the app now — popup appears in 10s'
-          : 'Class alarm test scheduled! Close the app now — popup appears in 10s',
+          ? '5:00 PM test scheduled! Close or stay in app — popup appears in 10s'
+          : kind === 'ten-min-reminder'
+            ? '+10m Orbit Arabic test scheduled! Popup & Orbit voice play in 10s'
+            : 'Class alarm test scheduled! Close or stay in app — popup appears in 10s',
       )
     } else {
-      showFeedback('Install the latest APK to use 10s closed-app alarm test')
+      showFeedback('Install the latest APK to use 10s alarm test')
     }
   }
 
@@ -1198,22 +1202,30 @@ export function UsthadAlarmSettingsButton({
                     </button>
                   </div>
                   {onAndroidApk && (
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-3 gap-2">
                       <button
                         type="button"
                         onClick={() => handleScheduleClosedAppTest('class-start')}
-                        className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[#0095F6] px-2.5 text-[11px] font-bold text-white shadow-sm hover:bg-[#0082D6] active:scale-[0.98]"
+                        className="flex min-h-[42px] items-center justify-center gap-1 rounded-xl bg-[#0095F6] px-2 text-[11px] font-bold text-white shadow-sm hover:bg-[#0082D6] active:scale-[0.98]"
                       >
                         <AlarmClock className="size-3.5 shrink-0" aria-hidden="true" />
-                        Test Class (10s)
+                        Class (10s)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleScheduleClosedAppTest('ten-min-reminder')}
+                        className="flex min-h-[42px] items-center justify-center gap-1 rounded-xl bg-amber-600 px-2 text-[11px] font-bold text-white shadow-sm hover:bg-amber-500 active:scale-[0.98]"
+                      >
+                        <Volume2 className="size-3.5 shrink-0" aria-hidden="true" />
+                        Orbit (10s)
                       </button>
                       <button
                         type="button"
                         onClick={() => handleScheduleClosedAppTest('five-pm-arabic')}
-                        className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-2.5 text-[11px] font-bold text-white shadow-sm hover:bg-emerald-500 active:scale-[0.98]"
+                        className="flex min-h-[42px] items-center justify-center gap-1 rounded-xl bg-emerald-600 px-2 text-[11px] font-bold text-white shadow-sm hover:bg-emerald-500 active:scale-[0.98]"
                       >
                         <AlarmClock className="size-3.5 shrink-0" aria-hidden="true" />
-                        Test 5 PM (10s)
+                        5 PM (10s)
                       </button>
                     </div>
                   )}
@@ -1229,7 +1241,6 @@ export function UsthadAlarmSettingsButton({
 
 export function UsthadClassAlarmManager() {
   const [activeAlarm, setActiveAlarm] = useState<ActiveClassAlarm | null>(null)
-  const [tenMinNotice, setTenMinNotice] = useState<ActiveTenMinArabicNotice | null>(null)
   const [selectedClassIndex, setSelectedClassIndex] = useState(0)
   const [remainingSeconds, setRemainingSeconds] = useState(DEFAULT_ALARM_DURATION_SECONDS)
   const [scheduleVersion, setScheduleVersion] = useState(0)
@@ -1289,7 +1300,6 @@ export function UsthadClassAlarmManager() {
 
   const dismissTenMinNotice = useCallback(() => {
     stopVoiceAudio()
-    setTenMinNotice(null)
   }, [stopVoiceAudio])
 
   const startRingingAlarm = useCallback(
@@ -1398,17 +1408,6 @@ export function UsthadClassAlarmManager() {
         return
       }
       const arabicMessage = buildArabicTenMinAttendancePhrase(params.slot)
-      setTenMinNotice({
-        slotKey: params.slotKey,
-        usthadId: params.usthadId,
-        usthadStaffId: params.usthadStaffId,
-        usthadName: params.usthadName,
-        roleHint: params.roleHint,
-        slot: params.slot,
-        arabicMessage,
-        isSpeaking: true,
-      })
-
       const href = `#usthad-attendance?class=${encodeURIComponent(params.slot.className)}&period=${params.slot.periodIndex}&action=mark`
       triggerSystemNotification('تذكير تسجيل الحضور', arabicMessage, href)
 
@@ -1423,15 +1422,7 @@ export function UsthadClassAlarmManager() {
       }
 
       if (params.settings.soundEnabled) {
-        void speakArabicOrbitVoice(arabicMessage, activeVoiceAudioRef, () => {
-          setTenMinNotice((prev) =>
-            prev && prev.slotKey === params.slotKey ? { ...prev, isSpeaking: false } : prev,
-          )
-        })
-      } else {
-        setTenMinNotice((prev) =>
-          prev && prev.slotKey === params.slotKey ? { ...prev, isSpeaking: false } : prev,
-        )
+        void speakArabicOrbitVoice(arabicMessage, activeVoiceAudioRef)
       }
     },
     [],
@@ -1486,14 +1477,6 @@ export function UsthadClassAlarmManager() {
           dismissAlarm()
         }
       }
-      setTenMinNotice((prev) => {
-        if (!prev || prev.slotKey.startsWith('preview-')) return prev
-        if (isPeriodAttendanceRecorded(subs, todayKey, prev.slot.className, prev.slot.periodIndex)) {
-          stopVoiceAudio()
-          return null
-        }
-        return prev
-      })
     }
     window.addEventListener('ics-academy-config-updated', bump)
     window.addEventListener('ics-period-attendance-updated', onPeriodAttendanceUpdated)
@@ -1685,14 +1668,14 @@ export function UsthadClassAlarmManager() {
       }
       const launchedNative = previewNativeAndroidAlarmPopup({
         alarmKind: 'ten-min-reminder',
-        title: `تذكير الحضور • ${sampleSlot.className} (${sampleSlot.periodLabel})`,
-        body: `هل سجّلت حضور الطلاب؟ • ${sampleSlot.subject} (${sampleSlot.time})`,
+        title: `تذكير تسجيل الحضور • ${sampleSlot.className} (${sampleSlot.periodLabel})`,
+        body: buildArabicTenMinAttendancePhrase(sampleSlot),
         usthadName: targetUsthad.name,
         classLabel: sampleSlot.className,
         periodLabel: sampleSlot.periodLabel,
         subject: sampleSlot.subject,
         timeRange: sampleSlot.time,
-        durationSeconds: 15,
+        durationSeconds: 20,
         ringtone: settings.ringtone,
         soundEnabled: settings.soundEnabled,
         vibrationEnabled: settings.vibrationEnabled,
@@ -2222,85 +2205,14 @@ export function UsthadClassAlarmManager() {
     [dismissAlarm, selectedClassIndex],
   )
 
-  const handleOpenTenMinAttendance = useCallback(() => {
-    if (!tenMinNotice) return
-    const target = tenMinNotice
-    dismissTenMinNotice()
-    navigateToUsthadPeriodAttendance({
-      slot: target.slot,
-      timeRange: target.slot.time,
-      usthadId: target.usthadId,
-      usthadStaffId: target.usthadStaffId,
-      roleHint: target.roleHint,
-      action: 'mark',
-    })
-  }, [dismissTenMinNotice, tenMinNotice])
-
-  if (typeof document === 'undefined') {
+  // Keep alarms, Orbit voice, and notifications strictly outside the app UI (system/native layer only) —
+  // never render a separate top notification banner inside the app screen.
+  if (typeof document === 'undefined' || isAndroidNativeApp()) {
     return null
   }
 
   return createPortal(
     <>
-      {/* 10-Minute After-Class-Start Arabic Orbit Voice Attendance Reminder Banner */}
-      {tenMinNotice && !activeAlarm && (
-        <div
-          role="dialog"
-          aria-live="assertive"
-          className="fixed inset-x-3 top-4 z-[195] mx-auto max-w-md sm:inset-x-auto sm:right-5 sm:top-5 sm:w-[400px]"
-        >
-          <div
-            dir="rtl"
-            className="overflow-hidden rounded-[24px] border border-[#0095F6]/40 bg-[#0B131B]/95 text-white shadow-2xl backdrop-blur-md"
-          >
-            <div className="flex items-start justify-between gap-2.5 border-b border-white/10 bg-[#0E1B26] px-4 py-3">
-              <div className="flex min-w-0 items-center gap-2.5">
-                <span className="relative flex size-9 shrink-0 items-center justify-center rounded-2xl bg-[#0095F6]/20 text-[#38B6FF]">
-                  {tenMinNotice.isSpeaking && (
-                    <span className="absolute inset-0 animate-ping rounded-2xl bg-[#0095F6]/30" />
-                  )}
-                  <Volume2 className="relative size-4" aria-hidden="true" />
-                </span>
-                <div className="min-w-0">
-                  <p className="font-arabic text-[12px] font-bold text-[#38B6FF]">
-                    تذكير تسجيل الحضور · Orbit
-                  </p>
-                  <p dir="ltr" className="truncate font-mono text-[11px] text-slate-300">
-                    {tenMinNotice.slot.className} · {tenMinNotice.slot.periodLabel}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={dismissTenMinNotice}
-                aria-label="إغلاق"
-                className="flex size-7 shrink-0 items-center justify-center rounded-full bg-white/10 text-slate-300 hover:bg-white/20"
-              >
-                <X className="size-3.5" aria-hidden="true" />
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleOpenTenMinAttendance}
-              className="block w-full px-4 py-4 text-right transition-colors hover:bg-white/[0.04] active:bg-white/[0.08]"
-            >
-              <p className="font-arabic text-base font-bold leading-relaxed text-white">
-                {tenMinNotice.arabicMessage}
-              </p>
-              <div className="mt-3 flex items-center justify-between gap-2 rounded-xl bg-[#0095F6] px-3.5 py-2.5 text-xs font-bold text-white">
-                <span className="flex items-center gap-1.5 font-arabic">
-                  <ClipboardCheck className="size-4 shrink-0" aria-hidden="true" />
-                  افتح سجل الحضور الآن
-                </span>
-                <span dir="ltr" className="font-mono text-[11px] opacity-90">
-                  {tenMinNotice.slot.className}
-                </span>
-              </div>
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* Full-Screen Class-Start Alarm OR 5:00 PM Arabic Check (نعم / لا) */}
       {activeAlarm && (() => {

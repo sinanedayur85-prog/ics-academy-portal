@@ -425,9 +425,22 @@ export async function runFivePmAlarmSuppressionTests(): Promise<number> {
         assert.ok(mainActivityJava.includes('getNativeDeliveredNotificationIdsJson'))
         assert.ok(mainActivityJava.includes('markNativeNotificationSeen'))
 
-        // WebView alarm evaluator yields to native Android AlarmManager + ClassAlarmActivity
+        // WebView alarm evaluator yields to native Android AlarmManager + ClassAlarmActivity & never shows in-app top Orbit banner
         assert.ok(alarmTsx.includes('if (hasNativeAndroidScheduler) return'))
         assert.ok(alarmTsx.includes('if (onAndroidApk && !isManualPreview)'))
+        assert.ok(!alarmTsx.includes('tenMinNotice'))
+
+        // Native Android +10m reminder fetches/caches & plays the real Gemini Orbit Arabic voice (not just chime/system TTS)
+        const alarmServiceJava = fs.readFileSync(
+          path.resolve('android-native/java/com/icsacademy/manhappatta/ClassAlarmService.java'),
+          'utf8',
+        )
+        assert.ok(alarmServiceJava.includes('/api/ai/tts'))
+        assert.ok(alarmServiceJava.includes('"Orbit"'))
+        assert.ok(alarmServiceJava.includes('fetchOrLoadCachedOrbitVoiceFile'))
+        assert.ok(alarmServiceJava.includes('prefetchOrbitVoiceForScheduleAsync'))
+        assert.ok(alarmActivityJava.includes('fetchOrLoadCachedOrbitVoiceFile'))
+        assert.ok(schedulerJava.includes('prefetchOrbitVoiceForScheduleAsync'))
       },
     },
   ])

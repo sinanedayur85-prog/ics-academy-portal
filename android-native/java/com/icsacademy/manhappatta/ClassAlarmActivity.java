@@ -13,12 +13,14 @@ import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioTrack;
+import android.media.MediaPlayer;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.speech.tts.TextToSpeech;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -37,6 +39,7 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 
+import java.io.File;
 import java.util.Locale;
 
 public class ClassAlarmActivity extends AppCompatActivity {
@@ -93,6 +96,9 @@ public class ClassAlarmActivity extends AppCompatActivity {
     private Typeface fontArabicRegular = Typeface.DEFAULT;
 
     private static AudioTrack activeChimeTrack = null;
+    private MediaPlayer orbitMediaPlayer = null;
+    private TextToSpeech fallbackTts = null;
+    private int orbitSessionToken = 0;
     private Vibrator vibrator = null;
     private TextView countdownView = null;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -1062,33 +1068,40 @@ public class ClassAlarmActivity extends AppCompatActivity {
         if (!isPreviewMode && ClassAlarmService.isPlayingForNotifyId(notifyId)) {
             return;
         }
+        boolean isTenMin = "ten-min-reminder".equals(alarmKind);
         if (soundEnabled) {
-            synchronized (ClassAlarmActivity.class) {
-                try {
-                    int sampleRate = 44100;
-                    short[] pcm = synthesizeAppChimePcm(ringtoneStyle, sampleRate);
-                    int bufferBytes = pcm.length * 2;
-                    AudioAttributes attrs = new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ALARM)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build();
-                    AudioFormat format = new AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(sampleRate)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build();
-                    AudioTrack track = new AudioTrack(
-                        attrs,
-                        format,
-                        bufferBytes,
-                        AudioTrack.MODE_STATIC,
-                        AudioManager.AUDIO_SESSION_ID_GENERATE
-                    );
-                    track.write(pcm, 0, pcm.length);
-                    track.setLoopPoints(0, pcm.length, -1);
-                    activeChimeTrack = track;
-                    track.play();
-                } catch (Exception ignored) {
+            if (isTenMin) {
+                // +10m Reminder speaks ONLY the real Gemini Orbit Arabic voice (never the looping chime bell)
+                String orbitPhrase = ClassAlarmService.buildArabicTenMinOrbitPhrase(subject, classLabel);
+                playActivityOrbitVoiceAsync(orbitPhrase);
+            } else {
+                synchronized (ClassAlarmActivity.class) {
+                    try {
+                        int sampleRate = 44100;
+                        short[] pcm = synthesizeAppChimePcm(ringtoneStyle, sampleRate);
+                        int bufferBytes = pcm.length * 2;
+                        AudioAttributes attrs = new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ALARM)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build();
+                        AudioFormat format = new AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sampleRate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build();
+                        AudioTrack track = new AudioTrack(
+                            attrs,
+                            format,
+                            bufferBytes,
+                            AudioTrack.MODE_STATIC,
+                            AudioManager.AUDIO_SESSION_ID_GENERATE
+                        );
+                        track.write(pcm, 0, pcm.length);
+                        track.setLoopPoints(0, pcm.length, -1);
+                        activeChimeTrack = track;
+                        track.play();
+                    } catch (Exception ignored) {
+                    }
                 }
             }
         }
@@ -1097,11 +1110,14 @@ public class ClassAlarmActivity extends AppCompatActivity {
             try {
                 vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
                 if (vibrator != null && vibrator.hasVibrator()) {
-                    long[] pattern = new long[]{0L, 450L, 200L, 450L, 650L};
+                    long[] pattern = isTenMin
+                        ? new long[]{0L, 260L, 140L, 260L}
+                        : new long[]{0L, 450L, 200L, 450L, 650L};
+                    int repeatIdx = isTenMin ? -1 : 0;
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        vibrator.vibrate(VibrationEffect.createWaveform(pattern, 0));
+                        vibrator.vibrate(VibrationEffect.createWaveform(pattern, repeatIdx));
                     } else {
-                        vibrator.vibrate(pattern, 0);
+                        vibrator.vibrate(pattern, repeatIdx);
                     }
                 }
             } catch (Exception ignored) {
@@ -1109,7 +1125,120 @@ public class ClassAlarmActivity extends AppCompatActivity {
         }
     }
 
+    private void playActivityOrbitVoiceAsync(final String phrase) {
+        final int token = ++orbitSessionToken;
+        final Context appCtx = getApplicationContext() != null ? getApplicationContext() : this;
+        new Thread(() -> {
+            File audioFile = ClassAlarmService.fetchOrLoadCachedOrbitVoiceFile(appCtx, phrase);
+            handler.post(() -> {
+                if (isFinishing() || isDestroyed() || token != orbitSessionToken) return;
+                if (audioFile != null && audioFile.exists() && audioFile.length() > 1000L) {
+                    playActivityOrbitFile(audioFile, token, 0);
+                } else {
+                    speakActivityFallbackTts(phrase, token);
+                }
+            });
+        }, "ics-activity-orbit").start();
+    }
+
+    private void playActivityOrbitFile(final File audioFile, final int token, final int playCount) {
+        if (isFinishing() || isDestroyed() || token != orbitSessionToken) return;
+        releaseActivityOrbitMediaPlayer();
+        try {
+            MediaPlayer mp = new MediaPlayer();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                mp.setAudioAttributes(
+                    new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                );
+            } else {
+                @SuppressWarnings("deprecation")
+                int streamAlarm = AudioManager.STREAM_ALARM;
+                mp.setAudioStreamType(streamAlarm);
+            }
+            mp.setDataSource(audioFile.getAbsolutePath());
+            mp.setVolume(1.0f, 1.0f);
+            mp.setOnCompletionListener(player -> {
+                releaseActivityOrbitMediaPlayer();
+                if (!isFinishing() && !isDestroyed() && token == orbitSessionToken && playCount < 1) {
+                    handler.postDelayed(
+                        () -> playActivityOrbitFile(audioFile, token, playCount + 1),
+                        1600L
+                    );
+                }
+            });
+            mp.setOnErrorListener((player, what, extra) -> {
+                releaseActivityOrbitMediaPlayer();
+                return true;
+            });
+            mp.prepare();
+            orbitMediaPlayer = mp;
+            mp.start();
+        } catch (Exception ignored) {
+            releaseActivityOrbitMediaPlayer();
+        }
+    }
+
+    private void releaseActivityOrbitMediaPlayer() {
+        try {
+            if (orbitMediaPlayer != null) {
+                try {
+                    if (orbitMediaPlayer.isPlaying()) {
+                        orbitMediaPlayer.stop();
+                    }
+                } catch (Exception ignored) {
+                }
+                try {
+                    orbitMediaPlayer.release();
+                } catch (Exception ignored) {
+                }
+                orbitMediaPlayer = null;
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void speakActivityFallbackTts(final String phrase, final int token) {
+        try {
+            if (fallbackTts != null) {
+                fallbackTts.stop();
+                fallbackTts.shutdown();
+                fallbackTts = null;
+            }
+            fallbackTts = new TextToSpeech(this, status -> {
+                if (status == TextToSpeech.SUCCESS && !isFinishing() && !isDestroyed() && token == orbitSessionToken && fallbackTts != null) {
+                    try {
+                        fallbackTts.setLanguage(new Locale("ar"));
+                        fallbackTts.setSpeechRate(0.95f);
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                            AudioAttributes ttsAttrs = new AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_ALARM)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build();
+                            fallbackTts.setAudioAttributes(ttsAttrs);
+                        }
+                        fallbackTts.speak(phrase, TextToSpeech.QUEUE_FLUSH, null, "ics_activity_orbit_fallback");
+                    } catch (Exception ignored) {
+                    }
+                }
+            });
+        } catch (Exception ignored) {
+        }
+    }
+
     private void stopLocalRingAndVibrateOnly() {
+        orbitSessionToken++;
+        releaseActivityOrbitMediaPlayer();
+        try {
+            if (fallbackTts != null) {
+                fallbackTts.stop();
+                fallbackTts.shutdown();
+                fallbackTts = null;
+            }
+        } catch (Exception ignored) {
+        }
         synchronized (ClassAlarmActivity.class) {
             try {
                 if (activeChimeTrack != null) {

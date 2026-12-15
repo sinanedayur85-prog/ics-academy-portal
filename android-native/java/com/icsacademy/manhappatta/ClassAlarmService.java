@@ -12,6 +12,7 @@ import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioTrack;
+import android.media.MediaPlayer;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -21,27 +22,49 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.provider.Settings;
 import android.speech.tts.TextToSpeech;
+import android.util.Base64;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.TextView;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
 
 public class ClassAlarmService extends Service {
     public static final String ACTION_START_ALARM = "com.icsacademy.manhappatta.ACTION_START_ALARM_SERVICE";
     public static final String ACTION_STOP_ALARM = "com.icsacademy.manhappatta.ACTION_STOP_ALARM_SERVICE";
+    private static final String ORBIT_TTS_ENDPOINT = "https://icsacademymanhappatta.vercel.app/api/ai/tts";
+    private static final String ORBIT_TTS_ORIGIN = "https://icsacademymanhappatta.vercel.app";
+    private static final String ORBIT_CACHE_DIR = "orbit_tts_cache";
 
     private static volatile boolean servicePlaying = false;
     private static volatile int activeNotifyId = 0;
 
     private AudioTrack chimeTrack = null;
+    private MediaPlayer orbitMediaPlayer = null;
     private Vibrator vibrator = null;
     private PowerManager.WakeLock cpuWakeLock = null;
     private TextToSpeech arabicTts = null;
     private View overlayView = null;
     private TextView overlayCountdownView = null;
     private int overlayRemainingSec = 30;
+    private int orbitPlaySessionToken = 0;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable autoStopRunnable = new Runnable() {
         @Override
@@ -353,7 +376,7 @@ public class ClassAlarmService extends Service {
         }
 
         acquireWakeLocks(durationSec);
-        startBackgroundAudioAndVibrate(alarmKind, ringtone, soundEnabled, vibrationEnabled);
+        startBackgroundAudioAndVibrate(alarmKind, ringtone, soundEnabled, vibrationEnabled, subject, classLabel);
 
         if (!overlayShown) {
             CampusFirebaseMessagingService.launchFullScreenAlarmPopupWithFallback(this, fullScreenIntent, notifyId);
@@ -426,38 +449,203 @@ public class ClassAlarmService extends Service {
         }
     }
 
-    private void startBackgroundAudioAndVibrate(String alarmKind, String ringtoneStyle, boolean soundEnabled, boolean vibrationEnabled) {
-        stopAudioAndVibrateOnly();
-        if (soundEnabled) {
-            try {
-                int sampleRate = 44100;
-                short[] pcm = ClassAlarmActivity.synthesizeAppChimePcm(ringtoneStyle, sampleRate);
-                int bufferBytes = pcm.length * 2;
-                AudioAttributes attrs = new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build();
-                AudioFormat format = new AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(sampleRate)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .build();
-                AudioTrack track = new AudioTrack(
-                    attrs,
-                    format,
-                    bufferBytes,
-                    AudioTrack.MODE_STATIC,
-                    AudioManager.AUDIO_SESSION_ID_GENERATE
-                );
-                track.write(pcm, 0, pcm.length);
-                track.setLoopPoints(0, pcm.length, -1);
-                chimeTrack = track;
-                track.play();
-            } catch (Exception ignored) {
+    public static String buildArabicTenMinOrbitPhrase(String subject, String classLabel) {
+        String cleanSubject = subject != null ? subject.trim() : "";
+        String cleanClass = classLabel != null ? classLabel.trim() : "";
+        String label = !cleanSubject.isEmpty()
+            ? cleanSubject
+            : (!cleanClass.isEmpty()
+                ? ("\u0627\u0644\u0635\u0641 " + cleanClass)
+                : "\u0647\u0630\u0647 \u0627\u0644\u062d\u0635\u0629");
+        return "\u064a\u0627 \u0645\u062f\u0631\u0633\u060c \u064a\u0631\u062c\u0649 \u062a\u0633\u062c\u064a\u0644 \u062d\u0636\u0648\u0631 \u0637\u0644\u0627\u0628 \u0641\u0635\u0644 " + label + " \u0627\u0644\u064a\u0648\u0645.";
+    }
+
+    private static String sha256Hex(String input) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] digest = md.digest(input.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                sb.append(String.format(Locale.US, "%02x", b & 0xff));
+            }
+            return sb.toString().substring(0, 24);
+        } catch (Exception ignored) {
+            return String.valueOf(Math.abs(input.hashCode()));
+        }
+    }
+
+    private static void pruneOrbitCacheDir(File cacheDir) {
+        try {
+            File[] files = cacheDir.listFiles();
+            if (files == null || files.length <= 40) return;
+            Arrays.sort(files, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
+            int toDelete = files.length - 32;
+            for (int i = 0; i < toDelete; i++) {
+                try {
+                    files[i].delete();
+                } catch (Exception ignored) {
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    public static File fetchOrLoadCachedOrbitVoiceFile(Context ctx, String phrase) {
+        if (ctx == null || phrase == null || phrase.trim().isEmpty()) return null;
+        String cleanPhrase = phrase.trim();
+        try {
+            File cacheDir = new File(ctx.getFilesDir(), ORBIT_CACHE_DIR);
+            if (!cacheDir.exists()) {
+                cacheDir.mkdirs();
+            }
+            String key = "orbit_v4_" + sha256Hex(cleanPhrase);
+            File wavFile = new File(cacheDir, key + ".wav");
+            if (wavFile.exists() && wavFile.length() > 1000L) {
+                wavFile.setLastModified(System.currentTimeMillis());
+                return wavFile;
+            }
+            File mp3File = new File(cacheDir, key + ".mp3");
+            if (mp3File.exists() && mp3File.length() > 1000L) {
+                mp3File.setLastModified(System.currentTimeMillis());
+                return mp3File;
             }
 
-            if ("ten-min-reminder".equals(alarmKind)) {
-                speakArabicOrbitVoiceAsync();
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL(ORBIT_TTS_ENDPOINT);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("POST");
+                conn.setConnectTimeout(4500);
+                conn.setReadTimeout(7500);
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+                conn.setRequestProperty("Accept", "application/json");
+                conn.setRequestProperty("Origin", ORBIT_TTS_ORIGIN);
+
+                JSONObject bodyObj = new JSONObject();
+                bodyObj.put("text", cleanPhrase);
+                bodyObj.put("language", "ar");
+                bodyObj.put("voiceName", "Orbit");
+                byte[] payloadBytes = bodyObj.toString().getBytes(StandardCharsets.UTF_8);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(payloadBytes);
+                }
+
+                int code = conn.getResponseCode();
+                if (code >= 200 && code < 300) {
+                    StringBuilder sb = new StringBuilder();
+                    try (InputStream is = conn.getInputStream();
+                         BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+                        String line;
+                        while ((line = br.readLine()) != null) {
+                            sb.append(line);
+                        }
+                    }
+                    JSONObject res = new JSONObject(sb.toString());
+                    String audioB64 = res.optString("audioBase64", "").trim();
+                    String mimeType = res.optString("mimeType", "audio/wav").toLowerCase(Locale.US);
+                    if (!audioB64.isEmpty()) {
+                        byte[] audioBytes = Base64.decode(audioB64, Base64.DEFAULT);
+                        if (audioBytes != null && audioBytes.length > 1000) {
+                            File target = mimeType.contains("mpeg") || mimeType.contains("mp3") ? mp3File : wavFile;
+                            File tmp = new File(cacheDir, target.getName() + ".tmp");
+                            try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                                fos.write(audioBytes);
+                            }
+                            if (tmp.renameTo(target) || target.exists()) {
+                                pruneOrbitCacheDir(cacheDir);
+                                return target;
+                            }
+                        }
+                    }
+                }
+            } finally {
+                if (conn != null) {
+                    try {
+                        conn.disconnect();
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    public static void prefetchOrbitVoiceForScheduleAsync(Context ctx, JSONArray slots) {
+        if (ctx == null) return;
+        final Context appCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+        final Set<String> phrases = new HashSet<>();
+        if (slots != null) {
+            for (int i = 0; i < slots.length() && phrases.size() < 12; i++) {
+                JSONObject slot = slots.optJSONObject(i);
+                if (slot == null) continue;
+                JSONArray classes = slot.optJSONArray("classes");
+                if (classes == null) continue;
+                for (int cIdx = 0; cIdx < classes.length() && phrases.size() < 12; cIdx++) {
+                    JSONObject c = classes.optJSONObject(cIdx);
+                    if (c == null) continue;
+                    String subject = c.optString("subject", "").trim();
+                    String className = c.optString("className", "").trim();
+                    phrases.add(buildArabicTenMinOrbitPhrase(subject, className));
+                }
+            }
+        }
+        if (phrases.isEmpty()) {
+            phrases.add(buildArabicTenMinOrbitPhrase("\u0641\u062a\u062d \u0627\u0644\u0645\u0639\u064a\u0646", "BS 3"));
+        }
+        new Thread(() -> {
+            for (String p : phrases) {
+                try {
+                    fetchOrLoadCachedOrbitVoiceFile(appCtx, p);
+                } catch (Exception ignored) {
+                }
+            }
+        }, "ics-orbit-prefetch").start();
+    }
+
+    private void startBackgroundAudioAndVibrate(
+        String alarmKind,
+        String ringtoneStyle,
+        boolean soundEnabled,
+        boolean vibrationEnabled,
+        String subject,
+        String classLabel
+    ) {
+        stopAudioAndVibrateOnly();
+        boolean isTenMin = "ten-min-reminder".equals(alarmKind);
+        if (soundEnabled) {
+            if (isTenMin) {
+                // +10m Reminder uses ONLY the real Arabic Orbit voice (never the looping chime bell)
+                String orbitPhrase = buildArabicTenMinOrbitPhrase(subject, classLabel);
+                playRealArabicOrbitVoiceAsync(orbitPhrase);
+            } else {
+                try {
+                    int sampleRate = 44100;
+                    short[] pcm = ClassAlarmActivity.synthesizeAppChimePcm(ringtoneStyle, sampleRate);
+                    int bufferBytes = pcm.length * 2;
+                    AudioAttributes attrs = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build();
+                    AudioFormat format = new AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build();
+                    AudioTrack track = new AudioTrack(
+                        attrs,
+                        format,
+                        bufferBytes,
+                        AudioTrack.MODE_STATIC,
+                        AudioManager.AUDIO_SESSION_ID_GENERATE
+                    );
+                    track.write(pcm, 0, pcm.length);
+                    track.setLoopPoints(0, pcm.length, -1);
+                    chimeTrack = track;
+                    track.play();
+                } catch (Exception ignored) {
+                }
             }
         }
 
@@ -465,11 +653,14 @@ public class ClassAlarmService extends Service {
             try {
                 vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
                 if (vibrator != null && vibrator.hasVibrator()) {
-                    long[] pattern = new long[]{0L, 450L, 200L, 450L, 650L};
+                    long[] pattern = isTenMin
+                        ? new long[]{0L, 260L, 140L, 260L}
+                        : new long[]{0L, 450L, 200L, 450L, 650L};
+                    int repeatIdx = isTenMin ? -1 : 0;
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        vibrator.vibrate(VibrationEffect.createWaveform(pattern, 0));
+                        vibrator.vibrate(VibrationEffect.createWaveform(pattern, repeatIdx));
                     } else {
-                        vibrator.vibrate(pattern, 0);
+                        vibrator.vibrate(pattern, repeatIdx);
                     }
                 }
             } catch (Exception ignored) {
@@ -477,7 +668,83 @@ public class ClassAlarmService extends Service {
         }
     }
 
-    private void speakArabicOrbitVoiceAsync() {
+    private void playRealArabicOrbitVoiceAsync(final String phrase) {
+        final int sessionToken = ++orbitPlaySessionToken;
+        final Context appCtx = getApplicationContext() != null ? getApplicationContext() : this;
+        new Thread(() -> {
+            File audioFile = fetchOrLoadCachedOrbitVoiceFile(appCtx, phrase);
+            handler.post(() -> {
+                if (!servicePlaying || sessionToken != orbitPlaySessionToken) return;
+                if (audioFile != null && audioFile.exists() && audioFile.length() > 1000L) {
+                    playOrbitAudioFileOnAlarmStream(audioFile, sessionToken, 0);
+                } else {
+                    speakArabicFallbackTtsAsync(phrase, sessionToken);
+                }
+            });
+        }, "ics-orbit-play").start();
+    }
+
+    private void playOrbitAudioFileOnAlarmStream(final File audioFile, final int sessionToken, final int playCount) {
+        if (!servicePlaying || sessionToken != orbitPlaySessionToken) return;
+        releaseOrbitMediaPlayer();
+        try {
+            MediaPlayer mp = new MediaPlayer();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                mp.setAudioAttributes(
+                    new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                );
+            } else {
+                @SuppressWarnings("deprecation")
+                int streamAlarm = AudioManager.STREAM_ALARM;
+                mp.setAudioStreamType(streamAlarm);
+            }
+            mp.setDataSource(audioFile.getAbsolutePath());
+            mp.setVolume(1.0f, 1.0f);
+            mp.setOnCompletionListener(player -> {
+                releaseOrbitMediaPlayer();
+                // Repeat once cleanly after a short pause if the alarm card is still open
+                if (servicePlaying && sessionToken == orbitPlaySessionToken && playCount < 1) {
+                    handler.postDelayed(
+                        () -> playOrbitAudioFileOnAlarmStream(audioFile, sessionToken, playCount + 1),
+                        1600L
+                    );
+                }
+            });
+            mp.setOnErrorListener((player, what, extra) -> {
+                releaseOrbitMediaPlayer();
+                return true;
+            });
+            mp.prepare();
+            orbitMediaPlayer = mp;
+            mp.start();
+        } catch (Exception ignored) {
+            releaseOrbitMediaPlayer();
+        }
+    }
+
+    private void releaseOrbitMediaPlayer() {
+        try {
+            if (orbitMediaPlayer != null) {
+                try {
+                    if (orbitMediaPlayer.isPlaying()) {
+                        orbitMediaPlayer.stop();
+                    }
+                } catch (Exception ignored) {
+                }
+                try {
+                    orbitMediaPlayer.release();
+                } catch (Exception ignored) {
+                }
+                orbitMediaPlayer = null;
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void speakArabicFallbackTtsAsync(final String phrase, final int sessionToken) {
         try {
             if (arabicTts != null) {
                 arabicTts.stop();
@@ -485,7 +752,7 @@ public class ClassAlarmService extends Service {
                 arabicTts = null;
             }
             arabicTts = new TextToSpeech(this, status -> {
-                if (status == TextToSpeech.SUCCESS && servicePlaying && arabicTts != null) {
+                if (status == TextToSpeech.SUCCESS && servicePlaying && sessionToken == orbitPlaySessionToken && arabicTts != null) {
                     try {
                         arabicTts.setLanguage(new Locale("ar"));
                         arabicTts.setSpeechRate(0.95f);
@@ -496,19 +763,7 @@ public class ClassAlarmService extends Service {
                                 .build();
                             arabicTts.setAudioAttributes(ttsAttrs);
                         }
-                        handler.postDelayed(() -> {
-                            if (servicePlaying && arabicTts != null) {
-                                try {
-                                    arabicTts.speak(
-                                        "\u062a\u0630\u0643\u064a\u0631 \u062a\u0633\u062c\u064a\u0644 \u0627\u0644\u062d\u0636\u0648\u0631. \u0647\u0644 \u0633\u062c\u0651\u0644\u062a \u062d\u0636\u0648\u0631 \u0627\u0644\u0637\u0644\u0627\u0628 \u0641\u064a \u0647\u0630\u0647 \u0627\u0644\u062d\u0635\u0629\u061f",
-                                        TextToSpeech.QUEUE_FLUSH,
-                                        null,
-                                        "ics_orbit_ar"
-                                    );
-                                } catch (Exception ignored) {
-                                }
-                            }
-                        }, 1600L);
+                        arabicTts.speak(phrase, TextToSpeech.QUEUE_FLUSH, null, "ics_orbit_ar_fallback");
                     } catch (Exception ignored) {
                     }
                 }
@@ -518,6 +773,8 @@ public class ClassAlarmService extends Service {
     }
 
     private void stopAudioAndVibrateOnly() {
+        orbitPlaySessionToken++;
+        releaseOrbitMediaPlayer();
         try {
             if (chimeTrack != null) {
                 try {

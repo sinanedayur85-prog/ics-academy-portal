@@ -1635,8 +1635,10 @@ public class CampusFirebaseMessagingService extends FirebaseMessagingService {
                 else safeHref = "#notices";
             }
 
-            // 1. Display clean WhatsApp-style Android system notification IMMEDIATELY when app is closed/background
-            if (!MainActivity.isActivityInForeground()) {
+            // 1. Display clean Android system notification IMMEDIATELY outside the app
+            //    - Non-chat notifications (notices, attendance, leave, marks, syllabus) appear in the phone notification bar BOTH when closed AND when open.
+            //    - Chat notifications post from FCM when closed/background (and when open, campus-notifications posts to Android bar unless viewing that exact chat).
+            if (!"chat".equals(type) || !MainActivity.isActivityInForeground()) {
                 String cleanTitle = MainActivity.cleanNotificationTitle(title);
                 String cleanBody = body.trim();
                 if ("chat".equals(type)) {
