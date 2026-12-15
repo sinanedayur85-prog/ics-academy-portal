@@ -3,1263 +3,64 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  Ban,
+  AlarmClock,
+  Award,
+  Bell,
+  BookOpen,
   Building2,
-  CalendarClock,
+  CalendarCheck,
+  CalendarOff,
+  Camera,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Download,
   FileText,
-  GraduationCap,
+  KeyRound,
   Library,
   Loader2,
   Lock,
-  Megaphone,
-  MessageCircle,
+  MessageSquare,
+  Mic,
   Pause,
   Play,
   PlayCircle,
   RotateCcw,
+  Send,
+  ShieldCheck,
   Sparkles,
   UserCheck,
-  UserCog,
   Users,
   Volume2,
   VolumeX,
   X,
-  type LucideIcon,
 } from 'lucide-react'
-import { fetchTtsSpeechAudio } from '@/lib/ai-chat-client'
 import { cn } from '@/lib/utils'
+import { fetchTtsSpeechAudio } from '@/lib/ai-chat-client'
+import {
+  ALL_GUIDE_ROLES,
+  GUIDE_CHAPTERS_BY_ROLE,
+  GUIDE_UI_TEXT,
+  ROLE_DESCRIPTIONS,
+  ROLE_LABELS,
+  type DemoSceneType,
+  type GuideChapter,
+  type GuideRole,
+} from '@/components/dashboard/app-video-guide-data'
 
-export type GuideRole = 'principal' | 'usthad' | 'class-leader' | 'student'
+export type { GuideRole, GuideChapter }
 
-interface GuideHotspot {
-  id: string
-  stepNumber: number
-  buttonLabel: string
-  title: string
-  action: string
-  tone: 'lime' | 'cyan' | 'amber' | 'red'
-  xPercent: number
-  yPercent: number
-}
-
-interface GuideChapter {
-  id: string
-  chapterNumber: number
-  badge: string
-  title: string
-  shortTitle: string
-  purpose: string
-  voiceScript: string
-  icon: LucideIcon
-  hotspots: GuideHotspot[]
-}
-
-const GUIDE_CHAPTERS_BY_ROLE: Record<GuideRole, GuideChapter[]> = {
-  principal: [
-    {
-      id: 'principal-unheld',
-      chapterNumber: 1,
-      badge: '1. Live Monitor • Period Override',
-      title: 'Unheld Periods & Substitute Usthad',
-      shortTitle: 'Unheld Periods',
-      purpose:
-        'Record periods when a scheduled Usthad is away, lock attendance to prevent errors, or assign a substitute Usthad.',
-      voiceScript:
-        'First, Unheld Periods and Substitute Usthad Control. If a scheduled Usthad is unable to take a period, select the class, period, and reason. Tap Mark Class Not Held to record it and lock attendance automatically. If another Usthad covers the period, select the substitute Usthad and tap Assign Substitute to unlock attendance immediately.',
-      icon: UserCog,
-      hotspots: [
-        {
-          id: 'p1-h1',
-          stepNumber: 1,
-          buttonLabel: 'Class & Period',
-          title: 'Select Class & Period',
-          action:
-            'Choose any of the 11 academy classes and the period you need to update.',
-          tone: 'lime',
-          xPercent: 20,
-          yPercent: 32,
-        },
-        {
-          id: 'p1-h2',
-          stepNumber: 2,
-          buttonLabel: 'Reason',
-          title: 'Select Reason',
-          action:
-            'Choose whether the Usthad is on leave, in an official meeting, or away on duty.',
-          tone: 'amber',
-          xPercent: 52,
-          yPercent: 32,
-        },
-        {
-          id: 'p1-h3',
-          stepNumber: 3,
-          buttonLabel: 'Class Not Held',
-          title: 'Mark Class Not Held',
-          action:
-            'Marks the period as not held and locks attendance to prevent accidental entries.',
-          tone: 'red',
-          xPercent: 34,
-          yPercent: 72,
-        },
-        {
-          id: 'p1-h4',
-          stepNumber: 4,
-          buttonLabel: 'Assign Substitute',
-          title: 'Assign Substitute Usthad',
-          action:
-            'Assigns a covering Usthad to the period and unlocks attendance for that session.',
-          tone: 'cyan',
-          xPercent: 76,
-          yPercent: 72,
-        },
-      ],
-    },
-    {
-      id: 'principal-matrix',
-      chapterNumber: 2,
-      badge: '1. Live Monitor • All Classes',
-      title: 'All-Class Attendance Overview',
-      shortTitle: 'Class Matrix',
-      purpose:
-        'Monitor live period statuses and daily attendance across all 11 classes from one overview table.',
-      voiceScript:
-        'Second, the All-Class Attendance Overview. View every class from 8th Standard to BS 5 along with its Class Usthad, Class Leaders, student strength, and daily attendance rate. Period badges show green when submitted, red when not held, and blue when covered by a substitute. Tap Inspect to open and edit that class directly.',
-      icon: Building2,
-      hotspots: [
-        {
-          id: 'p2-h1',
-          stepNumber: 1,
-          buttonLabel: 'Usthad & Leaders',
-          title: 'Class Usthad & Leaders',
-          action:
-            'View the assigned Class Usthad along with the Main and Assistant Class Leaders.',
-          tone: 'lime',
-          xPercent: 22,
-          yPercent: 40,
-        },
-        {
-          id: 'p2-h2',
-          stepNumber: 2,
-          buttonLabel: 'Students & Rate',
-          title: 'Strength & Attendance Rate',
-          action:
-            'Track total enrolled students and live attendance percentage for each class.',
-          tone: 'cyan',
-          xPercent: 48,
-          yPercent: 40,
-        },
-        {
-          id: 'p2-h3',
-          stepNumber: 3,
-          buttonLabel: 'Period Badges',
-          title: 'Live Period Status',
-          action:
-            'Green indicates submitted, red indicates not held, and blue indicates a substitute Usthad.',
-          tone: 'amber',
-          xPercent: 68,
-          yPercent: 40,
-        },
-        {
-          id: 'p2-h4',
-          stepNumber: 4,
-          buttonLabel: 'Inspect Class',
-          title: 'Direct Class Control',
-          action:
-            'Open the selected class register below to review or edit period attendance.',
-          tone: 'lime',
-          xPercent: 86,
-          yPercent: 40,
-        },
-      ],
-    },
-    {
-      id: 'principal-directory',
-      chapterNumber: 3,
-      badge: '2. Directory • People & Timetable',
-      title: 'Faculty, Leaders, Students & Timetable',
-      shortTitle: 'Directory',
-      purpose:
-        'Manage Class Usthads, Class Leaders, student admissions, monthly attendance, timetables, and Parent PDF reports.',
-      voiceScript:
-        'Third, the Directory tab. Switch between Usthads, Class Leaders, Students, and Timetable using the top tabs. Update Class Usthad assignments, add or edit student records, adjust monthly attendance, and download signed Parent PDF reports with one tap.',
-      icon: Users,
-      hotspots: [
-        {
-          id: 'p3-h1',
-          stepNumber: 1,
-          buttonLabel: 'Directory Tabs',
-          title: 'Switch Sections',
-          action:
-            'Move seamlessly between Usthads, Class Leaders, Students, and Timetable Editor.',
-          tone: 'lime',
-          xPercent: 32,
-          yPercent: 22,
-        },
-        {
-          id: 'p3-h2',
-          stepNumber: 2,
-          buttonLabel: 'Class Control',
-          title: 'Manage Class & Periods',
-          action:
-            'Jump directly from any Usthad card into their class attendance register.',
-          tone: 'lime',
-          xPercent: 28,
-          yPercent: 68,
-        },
-        {
-          id: 'p3-h3',
-          stepNumber: 3,
-          buttonLabel: 'Usthad View',
-          title: 'Switch Workspace',
-          action:
-            'Switch instantly to your own Class Usthad workspace whenever needed.',
-          tone: 'cyan',
-          xPercent: 56,
-          yPercent: 68,
-        },
-        {
-          id: 'p3-h4',
-          stepNumber: 4,
-          buttonLabel: 'Parent PDF',
-          title: 'Official Parent Report',
-          action:
-            'Generate a stamped PDF report with attendance and leave history for parents.',
-          tone: 'cyan',
-          xPercent: 82,
-          yPercent: 68,
-        },
-      ],
-    },
-    {
-      id: 'principal-holidays',
-      chapterNumber: 4,
-      badge: '4. Notices • Holidays',
-      title: 'Official Holidays & Notices',
-      shortTitle: 'Notices',
-      purpose:
-        'Announce campus holidays and publish notices to all 11 classes or selected batches.',
-      voiceScript:
-        'Fourth, Official Holidays and Notices. Enable Official Holiday Mode when announcing a holiday so working days are adjusted automatically across student records. Choose target classes, enter the notice details, and tap Publish Notice to alert students and Usthads immediately.',
-      icon: Megaphone,
-      hotspots: [
-        {
-          id: 'p4-h1',
-          stepNumber: 1,
-          buttonLabel: 'Holiday Mode',
-          title: 'Official Holiday Mode',
-          action:
-            'Automatically adjusts monthly working days across selected classes when enabled.',
-          tone: 'lime',
-          xPercent: 25,
-          yPercent: 28,
-        },
-        {
-          id: 'p4-h2',
-          stepNumber: 2,
-          buttonLabel: 'Title & Details',
-          title: 'Notice Content',
-          action:
-            'Enter the announcement heading, category, and clear message body.',
-          tone: 'cyan',
-          xPercent: 50,
-          yPercent: 50,
-        },
-        {
-          id: 'p4-h3',
-          stepNumber: 3,
-          buttonLabel: 'Target Classes',
-          title: 'Choose Recipients',
-          action:
-            'Send notices to all 11 classes, High School, BS Degree, or individual classes.',
-          tone: 'amber',
-          xPercent: 35,
-          yPercent: 74,
-        },
-        {
-          id: 'p4-h4',
-          stepNumber: 4,
-          buttonLabel: 'Publish Notice',
-          title: 'Instant Broadcast',
-          action:
-            'Publishes immediately to notice boards and notification bells across the app.',
-          tone: 'lime',
-          xPercent: 80,
-          yPercent: 78,
-        },
-      ],
-    },
-    {
-      id: 'principal-messenger',
-      chapterNumber: 5,
-      badge: '3. Chat • Campus Messenger',
-      title: 'Campus Messenger & Staff Room',
-      shortTitle: 'Messenger',
-      purpose:
-        'Communicate in the Staff Room, class groups, or direct chats with PDFs, photos, and voice notes.',
-      voiceScript:
-        'Fifth, Campus Messenger. Access the Staff Room for Usthads and all 11 official class groups. Tap the lock icon to restrict posting in a class group to Usthads and the Principal. Share PDF notes, photos, and voice messages effortlessly.',
-      icon: MessageCircle,
-      hotspots: [
-        {
-          id: 'p5-h1',
-          stepNumber: 1,
-          buttonLabel: 'Staff & Class Groups',
-          title: 'Official Channels',
-          action:
-            'Open the Staff Room or any class group directly from the chat sidebar.',
-          tone: 'amber',
-          xPercent: 24,
-          yPercent: 36,
-        },
-        {
-          id: 'p5-h2',
-          stepNumber: 2,
-          buttonLabel: 'Lock Group',
-          title: 'Admin-Only Mode',
-          action:
-            'Lock a group so only Usthads and the Principal can post announcements.',
-          tone: 'cyan',
-          xPercent: 76,
-          yPercent: 24,
-        },
-        {
-          id: 'p5-h3',
-          stepNumber: 3,
-          buttonLabel: 'Attachments & Voice',
-          title: 'PDFs, Photos & Voice',
-          action:
-            'Attach study PDFs or images and record voice notes directly inside any chat.',
-          tone: 'lime',
-          xPercent: 62,
-          yPercent: 78,
-        },
-        {
-          id: 'p5-h4',
-          stepNumber: 4,
-          buttonLabel: 'Chat Settings',
-          title: 'Personal Preferences',
-          action:
-            'Configure online status, read receipts, text size, and chat wallpaper.',
-          tone: 'lime',
-          xPercent: 88,
-          yPercent: 24,
-        },
-      ],
-    },
-    {
-      id: 'principal-library',
-      chapterNumber: 6,
-      badge: '5. Library • Kitabs & Results',
-      title: 'Library Catalogue, Digital Kitabs & Exam Results',
-      shortTitle: 'Library',
-      purpose:
-        'Edit the campus library catalogue, upload Digital Kitab PDFs, view timetables, and open university exam portals.',
-      voiceScript:
-        'Sixth, the Library tab. Manage the campus library catalogue by adding, editing, or updating shelf details in real time for everyone. Upload Digital Kitab PDFs, inspect class timetables, and open the university exam portal from the four quick tabs.',
-      icon: Library,
-      hotspots: [
-        {
-          id: 'p6-h1',
-          stepNumber: 1,
-          buttonLabel: 'Library Catalogue',
-          title: 'Edit Books & Kitabs',
-          action:
-            'Add new titles, edit details, assign shelves, or remove entries with live sync.',
-          tone: 'lime',
-          xPercent: 28,
-          yPercent: 34,
-        },
-        {
-          id: 'p6-h2',
-          stepNumber: 2,
-          buttonLabel: 'Digital Kitabs',
-          title: 'Upload Kitab PDF',
-          action:
-            'Upload PDF kitabs with category tags so students can read and download them.',
-          tone: 'cyan',
-          xPercent: 72,
-          yPercent: 34,
-        },
-        {
-          id: 'p6-h3',
-          stepNumber: 3,
-          buttonLabel: 'Time Table',
-          title: 'Class Timetables',
-          action:
-            'Inspect semester period schedules across all academy classes.',
-          tone: 'lime',
-          xPercent: 45,
-          yPercent: 72,
-        },
-        {
-          id: 'p6-h4',
-          stepNumber: 4,
-          buttonLabel: 'Exam Results',
-          title: 'University Exam Portal',
-          action:
-            'Open official university and academy examination result links directly.',
-          tone: 'amber',
-          xPercent: 80,
-          yPercent: 72,
-        },
-      ],
-    },
-  ],
-
-  usthad: [
-    {
-      id: 'usthad-roster',
-      chapterNumber: 1,
-      badge: '1. Students • Class Roster',
-      title: 'Class Roster & Student Actions',
-      shortTitle: 'Roster',
-      purpose:
-        'View all students in your assigned class, track campus presence, log leaves, and export Parent PDF reports.',
-      voiceScript:
-        'First, the Class Roster. View every student in your assigned class along with campus status and attendance percentage. Tap Attendance to edit monthly records, Log Leave to record departures, or Parent PDF to download a signed report.',
-      icon: Users,
-      hotspots: [
-        {
-          id: 'u1-h1',
-          stepNumber: 1,
-          buttonLabel: 'Class Summary',
-          title: 'Daily Overview',
-          action:
-            'Check total students, count at academy, students on leave, and Class Leaders.',
-          tone: 'lime',
-          xPercent: 25,
-          yPercent: 28,
-        },
-        {
-          id: 'u1-h2',
-          stepNumber: 2,
-          buttonLabel: 'Attendance',
-          title: 'Monthly Attendance',
-          action:
-            'Jump directly to a student’s monthly attendance record for quick updates.',
-          tone: 'lime',
-          xPercent: 45,
-          yPercent: 68,
-        },
-        {
-          id: 'u1-h3',
-          stepNumber: 3,
-          buttonLabel: 'Leave / Return',
-          title: 'Log Leave & Return',
-          action:
-            'Record when a student leaves campus and verify their return.',
-          tone: 'amber',
-          xPercent: 68,
-          yPercent: 68,
-        },
-        {
-          id: 'u1-h4',
-          stepNumber: 4,
-          buttonLabel: 'Parent PDF',
-          title: 'Download Report',
-          action:
-            'Export an official PDF attendance and leave report to share with parents.',
-          tone: 'cyan',
-          xPercent: 88,
-          yPercent: 68,
-        },
-      ],
-    },
-    {
-      id: 'usthad-period-attendance',
-      chapterNumber: 2,
-      badge: '2. Attendance • Periods',
-      title: 'Period Attendance Control',
-      shortTitle: 'Periods',
-      purpose:
-        'Mark Present, Absent, or Leave with reasons for each scheduled teaching period.',
-      voiceScript:
-        'Second, Period Attendance. Select your teaching period from the top bar, mark each student Present, Absent, or Leave, choose a reason where applicable, and tap Submit Attendance to sync live with the Principal monitor.',
-      icon: UserCheck,
-      hotspots: [
-        {
-          id: 'u2-h1',
-          stepNumber: 1,
-          buttonLabel: 'Period Tabs',
-          title: 'Select Period',
-          action:
-            'Switch between scheduled periods and identify your assigned teaching slots.',
-          tone: 'lime',
-          xPercent: 25,
-          yPercent: 28,
-        },
-        {
-          id: 'u2-h2',
-          stepNumber: 2,
-          buttonLabel: 'Present / Absent / Leave',
-          title: 'Mark Status',
-          action:
-            'Tap Present, Absent, or Leave beside each student in the register.',
-          tone: 'cyan',
-          xPercent: 52,
-          yPercent: 58,
-        },
-        {
-          id: 'u2-h3',
-          stepNumber: 3,
-          buttonLabel: 'Reason Selector',
-          title: 'Add Reason',
-          action:
-            'Pick a standard reason whenever a student is marked Absent or on Leave.',
-          tone: 'amber',
-          xPercent: 72,
-          yPercent: 58,
-        },
-        {
-          id: 'u2-h4',
-          stepNumber: 4,
-          buttonLabel: 'Submit Attendance',
-          title: 'Save Register',
-          action:
-            'Saves immediately to the Principal monitor and each student’s dashboard.',
-          tone: 'lime',
-          xPercent: 80,
-          yPercent: 82,
-        },
-      ],
-    },
-    {
-      id: 'usthad-monthly',
-      chapterNumber: 3,
-      badge: '2. Attendance • Monthly',
-      title: 'Monthly Working Days & Attendance',
-      shortTitle: 'Monthly',
-      purpose:
-        'Manage monthly working days and present counts across the June to May academic year.',
-      voiceScript:
-        'Third, the Monthly Attendance Editor. Choose a student and month between June and May, enter total working days and days present, and tap Save Monthly Attendance to update student dashboards and PDF reports.',
-      icon: CalendarClock,
-      hotspots: [
-        {
-          id: 'u3-h1',
-          stepNumber: 1,
-          buttonLabel: 'Student & Month',
-          title: 'Select Student & Month',
-          action:
-            'Choose any student in your class and any month from June to May.',
-          tone: 'lime',
-          xPercent: 26,
-          yPercent: 32,
-        },
-        {
-          id: 'u3-h2',
-          stepNumber: 2,
-          buttonLabel: 'Working Days',
-          title: 'Total Working Days',
-          action:
-            'Set the official number of class working days for that month.',
-          tone: 'cyan',
-          xPercent: 55,
-          yPercent: 32,
-        },
-        {
-          id: 'u3-h3',
-          stepNumber: 3,
-          buttonLabel: 'Days Present',
-          title: 'Auto Percentage',
-          action:
-            'Absent days and attendance percentage calculate automatically as you type.',
-          tone: 'amber',
-          xPercent: 38,
-          yPercent: 68,
-        },
-        {
-          id: 'u3-h4',
-          stepNumber: 4,
-          buttonLabel: 'Save Monthly',
-          title: 'Save Changes',
-          action:
-            'Updates the student’s attendance summary and Parent PDF immediately.',
-          tone: 'lime',
-          xPercent: 78,
-          yPercent: 68,
-        },
-      ],
-    },
-    {
-      id: 'usthad-leave',
-      chapterNumber: 4,
-      badge: '3. Leave • Register',
-      title: 'Student Leave & Return Register',
-      shortTitle: 'Leave',
-      purpose:
-        'Log student home-leave departures and verify campus returns with timestamps.',
-      voiceScript:
-        'Fourth, the Student Leave Register. Record a student’s departure date, expected return, and reason when they go on leave. When they return to campus, mark Campus Return to update their status back to At Academy.',
-      icon: FileText,
-      hotspots: [
-        {
-          id: 'u4-h1',
-          stepNumber: 1,
-          buttonLabel: 'Leave vs Return',
-          title: 'Choose Entry Type',
-          action:
-            'Switch between recording a new leave and verifying a student’s return.',
-          tone: 'lime',
-          xPercent: 28,
-          yPercent: 30,
-        },
-        {
-          id: 'u4-h2',
-          stepNumber: 2,
-          buttonLabel: 'Date & Time',
-          title: 'Departure & Return',
-          action:
-            'Record exact departure and return dates along with time of day.',
-          tone: 'cyan',
-          xPercent: 65,
-          yPercent: 30,
-        },
-        {
-          id: 'u4-h3',
-          stepNumber: 3,
-          buttonLabel: 'Reason & Days',
-          title: 'Leave Details',
-          action:
-            'Enter the approved reason and total duration of the leave.',
-          tone: 'amber',
-          xPercent: 35,
-          yPercent: 72,
-        },
-        {
-          id: 'u4-h4',
-          stepNumber: 4,
-          buttonLabel: 'Save Log',
-          title: 'Live Status Sync',
-          action:
-            'Updates the student’s status badge immediately across all views.',
-          tone: 'lime',
-          xPercent: 78,
-          yPercent: 72,
-        },
-      ],
-    },
-    {
-      id: 'usthad-notices',
-      chapterNumber: 5,
-      badge: '4. Notices • Announcements',
-      title: 'Class Notice Board',
-      shortTitle: 'Notices',
-      purpose:
-        'Publish class announcements, exam schedules, and holiday notices to students.',
-      voiceScript:
-        'Fifth, the Class Notice Board. Choose a category, enter a clear title and message, select your class or additional batches, and tap Publish Notice. You can pin or remove notices anytime.',
-      icon: Megaphone,
-      hotspots: [
-        {
-          id: 'u5-h1',
-          stepNumber: 1,
-          buttonLabel: 'Title & Category',
-          title: 'Compose Notice',
-          action:
-            'Select Academic, Exam, Holiday, or General and enter your message.',
-          tone: 'lime',
-          xPercent: 28,
-          yPercent: 34,
-        },
-        {
-          id: 'u5-h2',
-          stepNumber: 2,
-          buttonLabel: 'Target Classes',
-          title: 'Select Audience',
-          action:
-            'Publish to your assigned class or include additional classes.',
-          tone: 'cyan',
-          xPercent: 68,
-          yPercent: 34,
-        },
-        {
-          id: 'u5-h3',
-          stepNumber: 3,
-          buttonLabel: 'Publish Notice',
-          title: 'Post Live',
-          action:
-            'Sends the notice straight to students’ dashboards and alert bells.',
-          tone: 'lime',
-          xPercent: 75,
-          yPercent: 74,
-        },
-        {
-          id: 'u5-h4',
-          stepNumber: 4,
-          buttonLabel: 'Manage Notices',
-          title: 'Pin or Delete',
-          action:
-            'Pin important notices to the top or delete older announcements.',
-          tone: 'red',
-          xPercent: 30,
-          yPercent: 74,
-        },
-      ],
-    },
-    {
-      id: 'usthad-chat-library',
-      chapterNumber: 6,
-      badge: '5. Chat & Library',
-      title: 'Campus Messenger & Digital Kitabs',
-      shortTitle: 'Chat & Library',
-      purpose:
-        'Message class groups and upload Digital Kitab PDFs for students.',
-      voiceScript:
-        'Sixth, Campus Messenger and Digital Kitabs. Share notes, PDFs, and voice messages in your class group or Staff Room, and lock class groups whenever needed. In the Library tab, upload Digital Kitab PDFs for students.',
-      icon: MessageCircle,
-      hotspots: [
-        {
-          id: 'u6-h1',
-          stepNumber: 1,
-          buttonLabel: 'Class & Staff Chat',
-          title: 'Official Groups',
-          action:
-            'Message your class group or coordinate with colleagues in the Staff Room.',
-          tone: 'lime',
-          xPercent: 25,
-          yPercent: 34,
-        },
-        {
-          id: 'u6-h2',
-          stepNumber: 2,
-          buttonLabel: 'Lock & Pin',
-          title: 'Moderation Tools',
-          action:
-            'Lock group replies to Usthads only or pin key study instructions.',
-          tone: 'amber',
-          xPercent: 72,
-          yPercent: 34,
-        },
-        {
-          id: 'u6-h3',
-          stepNumber: 3,
-          buttonLabel: 'PDFs & Voice',
-          title: 'Share Resources',
-          action:
-            'Send study PDFs, photos, and quick audio explanations directly in chat.',
-          tone: 'cyan',
-          xPercent: 35,
-          yPercent: 74,
-        },
-        {
-          id: 'u6-h4',
-          stepNumber: 4,
-          buttonLabel: 'Upload Kitab',
-          title: 'Digital Library',
-          action:
-            'Upload PDF kitabs to make them available to all students instantly.',
-          tone: 'lime',
-          xPercent: 78,
-          yPercent: 74,
-        },
-      ],
-    },
-  ],
-
-  'class-leader': [
-    {
-      id: 'leader-period-attendance',
-      chapterNumber: 1,
-      badge: '1. Class Leader Duty • Attendance',
-      title: 'Submitting Period Attendance',
-      shortTitle: 'Attendance',
-      purpose:
-        'Record and submit daily period-by-period attendance for your class.',
-      voiceScript:
-        'First, Period Attendance. Both the Main Leader and Assistant Leader share attendance duty. Select the active period, use Mark All Present if most students are in class, adjust any absent or leave statuses, and tap Submit Attendance to update the Principal and Class Usthad live.',
-      icon: UserCheck,
-      hotspots: [
-        {
-          id: 'cl1-h1',
-          stepNumber: 1,
-          buttonLabel: 'Select Period',
-          title: 'Choose Active Period',
-          action:
-            'Tap the current period tab to open that session’s attendance sheet.',
-          tone: 'lime',
-          xPercent: 25,
-          yPercent: 28,
-        },
-        {
-          id: 'cl1-h2',
-          stepNumber: 2,
-          buttonLabel: 'Mark All Present',
-          title: 'Quick Fill',
-          action:
-            'Mark every student present in one tap before adjusting exceptions.',
-          tone: 'cyan',
-          xPercent: 72,
-          yPercent: 28,
-        },
-        {
-          id: 'cl1-h3',
-          stepNumber: 3,
-          buttonLabel: 'Present / Absent / Leave',
-          title: 'Individual Status',
-          action:
-            'Set Present, Absent, or Leave beside each classmate’s name.',
-          tone: 'lime',
-          xPercent: 35,
-          yPercent: 68,
-        },
-        {
-          id: 'cl1-h4',
-          stepNumber: 4,
-          buttonLabel: 'Submit Attendance',
-          title: 'Live Sync',
-          action:
-            'Submits immediately to your Class Usthad and the Principal monitor.',
-          tone: 'lime',
-          xPercent: 78,
-          yPercent: 74,
-        },
-      ],
-    },
-    {
-      id: 'leader-reasons',
-      chapterNumber: 2,
-      badge: '2. Absent & Leave Reasons',
-      title: 'Recording Absent & Leave Reasons',
-      shortTitle: 'Reasons',
-      purpose:
-        'Attach clear reasons whenever a classmate is marked Absent or on Leave.',
-      voiceScript:
-        'Second, Absent and Leave Reasons. Whenever you mark a classmate Absent or on Leave, quick reason chips appear beneath their name. Select the matching reason before submitting so your Class Usthad has full clarity.',
-      icon: CheckCircle2,
-      hotspots: [
-        {
-          id: 'cl2-h1',
-          stepNumber: 1,
-          buttonLabel: 'Absent or Leave',
-          title: 'Open Reason Chips',
-          action:
-            'Selecting Absent or Leave reveals quick reason buttons right below.',
-          tone: 'red',
-          xPercent: 32,
-          yPercent: 34,
-        },
-        {
-          id: 'cl2-h2',
-          stepNumber: 2,
-          buttonLabel: 'Select Reason',
-          title: 'Pick Clear Reason',
-          action:
-            'Choose Sick, Approved Leave, Home Emergency, or Duty before saving.',
-          tone: 'amber',
-          xPercent: 68,
-          yPercent: 68,
-        },
-      ],
-    },
-    {
-      id: 'leader-unheld',
-      chapterNumber: 3,
-      badge: '3. Session Status',
-      title: 'Unheld Class or Substitute Usthad',
-      shortTitle: 'Session Status',
-      purpose:
-        'Report when a scheduled class was not held or when a substitute Usthad taught the period.',
-      voiceScript:
-        'Third, Session Status. If a period was not held, select Class Not Held, pick a reason, and confirm to alert the Principal. If another Usthad took the class, choose Substitute Usthad, select their name, and mark attendance as usual.',
-      icon: Ban,
-      hotspots: [
-        {
-          id: 'cl3-h1',
-          stepNumber: 1,
-          buttonLabel: 'Class Conducted',
-          title: 'Regular Session',
-          action:
-            'Keep Class Conducted selected when the scheduled Usthad takes the period.',
-          tone: 'lime',
-          xPercent: 22,
-          yPercent: 34,
-        },
-        {
-          id: 'cl3-h2',
-          stepNumber: 2,
-          buttonLabel: 'Class Not Held',
-          title: 'Report Unheld Period',
-          action:
-            'Notifies the Principal immediately and locks attendance for that slot.',
-          tone: 'red',
-          xPercent: 52,
-          yPercent: 34,
-        },
-        {
-          id: 'cl3-h3',
-          stepNumber: 3,
-          buttonLabel: 'Substitute Usthad',
-          title: 'Record Substitute',
-          action:
-            'Select the covering Usthad’s name and submit period attendance normally.',
-          tone: 'cyan',
-          xPercent: 80,
-          yPercent: 34,
-        },
-      ],
-    },
-    {
-      id: 'leader-privacy',
-      chapterNumber: 4,
-      badge: '4. Privacy & Personal Profile',
-      title: 'Student Privacy & Personal Records',
-      shortTitle: 'Privacy',
-      purpose:
-        'Understand how classmate privacy is protected while accessing your own dashboard and credentials.',
-      voiceScript:
-        'Fourth, Privacy and Personal Records. In the class attendance sheet, only classmates’ names are shown—their private admission IDs and passwords remain hidden. Open your top-right profile menu to view your own private details.',
-      icon: Lock,
-      hotspots: [
-        {
-          id: 'cl4-h1',
-          stepNumber: 1,
-          buttonLabel: 'My Attendance vs Duty',
-          title: 'Separate Views',
-          action:
-            'Track your own attendance alongside your Class Leader attendance register.',
-          tone: 'lime',
-          xPercent: 30,
-          yPercent: 38,
-        },
-        {
-          id: 'cl4-h2',
-          stepNumber: 2,
-          buttonLabel: 'Profile Menu',
-          title: 'Private Credentials',
-          action:
-            'Tap your profile avatar at the top right to see your Admission ID and batch.',
-          tone: 'cyan',
-          xPercent: 78,
-          yPercent: 38,
-        },
-      ],
-    },
-    {
-      id: 'leader-chat-ai',
-      chapterNumber: 5,
-      badge: '5. Chat, AI & Library',
-      title: 'Messenger, AI Study Chatbot & Library',
-      shortTitle: 'Chat & AI',
-      purpose:
-        'Use Campus Messenger, the AI Study Chatbot, and the Digital Library for daily studies.',
-      voiceScript:
-        'Fifth, Campus Messenger, AI Study Chatbot, and Library. Coordinate in your class group, ask the AI Chatbot kitab or grammar questions in English, Arabic, or Malayalam, and read Digital Kitabs anytime.',
-      icon: Sparkles,
-      hotspots: [
-        {
-          id: 'cl5-h1',
-          stepNumber: 1,
-          buttonLabel: 'Campus Messenger',
-          title: 'Class & Usthad Chat',
-          action:
-            'Exchange voice notes, photos, and PDF notes in your official class group.',
-          tone: 'lime',
-          xPercent: 28,
-          yPercent: 50,
-        },
-        {
-          id: 'cl5-h2',
-          stepNumber: 2,
-          buttonLabel: 'AI Study Chatbot',
-          title: 'Kitab & Study Help',
-          action:
-            'Scan kitab pages or ask questions by text or voice and save Study Note PDFs.',
-          tone: 'cyan',
-          xPercent: 72,
-          yPercent: 50,
-        },
-      ],
-    },
-  ],
-
-  student: [
-    {
-      id: 'student-profile',
-      chapterNumber: 1,
-      badge: '1. Dashboard • Profile',
-      title: 'Campus Status & Private Profile',
-      shortTitle: 'Profile',
-      purpose:
-        'Check your live campus status badge and access your private Admission ID and batch details.',
-      voiceScript:
-        'First, your Student Dashboard and Private Profile. Tap your profile icon at the top right to view your Admission ID, class, and batch privately. Your header badge shows At Academy in green when on campus and On Leave when on approved leave.',
-      icon: GraduationCap,
-      hotspots: [
-        {
-          id: 's1-h1',
-          stepNumber: 1,
-          buttonLabel: 'Campus Badge',
-          title: 'Live Presence Status',
-          action:
-            'Displays At Academy in green or On Leave in red based on Usthad logs.',
-          tone: 'lime',
-          xPercent: 24,
-          yPercent: 32,
-        },
-        {
-          id: 's1-h2',
-          stepNumber: 2,
-          buttonLabel: 'Profile Menu',
-          title: 'Private Details',
-          action:
-            'View your Admission Number, password, and batch securely in one place.',
-          tone: 'cyan',
-          xPercent: 78,
-          yPercent: 32,
-        },
-      ],
-    },
-    {
-      id: 'student-notices',
-      chapterNumber: 2,
-      badge: '2. Notices • Alerts',
-      title: 'Notice Board & Holiday Alerts',
-      shortTitle: 'Notices',
-      purpose:
-        'Read official announcements, exam dates, and holiday notices from the Principal and Usthads.',
-      voiceScript:
-        'Second, the Notice Board. All official notices and holiday announcements from the Principal and your Class Usthad appear here and inside the top notification bell.',
-      icon: Megaphone,
-      hotspots: [
-        {
-          id: 's2-h1',
-          stepNumber: 1,
-          buttonLabel: 'Notice Feed',
-          title: 'Official Updates',
-          action:
-            'Stay updated on exam schedules, holidays, and class announcements.',
-          tone: 'lime',
-          xPercent: 35,
-          yPercent: 48,
-        },
-        {
-          id: 's2-h2',
-          stepNumber: 2,
-          buttonLabel: 'Alert Bell',
-          title: 'Notification Bell',
-          action:
-            'Tap the bell icon at the top to inspect unread campus notices.',
-          tone: 'amber',
-          xPercent: 76,
-          yPercent: 28,
-        },
-      ],
-    },
-    {
-      id: 'student-attendance',
-      chapterNumber: 3,
-      badge: '3. Attendance • Monthly & Daily',
-      title: 'Monthly & Daily Period Attendance',
-      shortTitle: 'Attendance',
-      purpose:
-        'Track your monthly attendance percentage and review daily period-by-period statuses.',
-      voiceScript:
-        'Third, Attendance Status. Pick any month between June and May to view total working days, days present, and your attendance percentage, along with today’s period-by-period attendance status.',
-      icon: CalendarClock,
-      hotspots: [
-        {
-          id: 's3-h1',
-          stepNumber: 1,
-          buttonLabel: 'Month Selector',
-          title: 'Academic Year Months',
-          action:
-            'Switch between months from June to May to review monthly records.',
-          tone: 'lime',
-          xPercent: 72,
-          yPercent: 28,
-        },
-        {
-          id: 's3-h2',
-          stepNumber: 2,
-          buttonLabel: 'Attendance Ring',
-          title: 'Overall Percentage',
-          action:
-            'See your live attendance percentage and working day breakdown.',
-          tone: 'cyan',
-          xPercent: 30,
-          yPercent: 56,
-        },
-        {
-          id: 's3-h3',
-          stepNumber: 3,
-          buttonLabel: 'Daily Periods',
-          title: 'Period-by-Period Log',
-          action:
-            'Check your Present, Absent, or Leave mark for each daily period.',
-          tone: 'amber',
-          xPercent: 70,
-          yPercent: 74,
-        },
-      ],
-    },
-    {
-      id: 'student-leave',
-      chapterNumber: 4,
-      badge: '4. Leave • History',
-      title: 'Leave Register & Return History',
-      shortTitle: 'Leave',
-      purpose:
-        'View your leave balance and complete departure and campus return history.',
-      voiceScript:
-        'Fourth, the Leave Register. Review every home leave recorded by your Class Usthad along with departure dates, reasons, and verified campus return times.',
-      icon: FileText,
-      hotspots: [
-        {
-          id: 's4-h1',
-          stepNumber: 1,
-          buttonLabel: 'Leave Summary',
-          title: 'Status & Total Days',
-          action:
-            'See your current campus status and total leave days taken this year.',
-          tone: 'lime',
-          xPercent: 30,
-          yPercent: 45,
-        },
-        {
-          id: 's4-h2',
-          stepNumber: 2,
-          buttonLabel: 'Leave History',
-          title: 'Departure & Return Logs',
-          action:
-            'Inspect dates, times, reasons, and verified campus return records.',
-          tone: 'cyan',
-          xPercent: 72,
-          yPercent: 60,
-        },
-      ],
-    },
-    {
-      id: 'student-messenger',
-      chapterNumber: 5,
-      badge: '5. Chat • Campus Messenger',
-      title: 'Campus Messenger',
-      shortTitle: 'Messenger',
-      purpose:
-        'Chat in your official class group and with Usthads and classmates using text, PDFs, and voice notes.',
-      voiceScript:
-        'Fifth, Campus Messenger. Stay connected with your class group, Usthads, and classmates. Download study PDFs, listen to voice notes, and customise wallpaper and font size in Chat Settings.',
-      icon: MessageCircle,
-      hotspots: [
-        {
-          id: 's5-h1',
-          stepNumber: 1,
-          buttonLabel: 'Groups & Usthads',
-          title: 'Quick Filters',
-          action:
-            'Filter conversations by All Chats, Class Groups, Usthads, or Students.',
-          tone: 'lime',
-          xPercent: 28,
-          yPercent: 32,
-        },
-        {
-          id: 's5-h2',
-          stepNumber: 2,
-          buttonLabel: 'Files & Voice',
-          title: 'Media & Voice Notes',
-          action:
-            'Attach study PDFs or images and record voice messages cleanly.',
-          tone: 'cyan',
-          xPercent: 52,
-          yPercent: 76,
-        },
-        {
-          id: 's5-h3',
-          stepNumber: 3,
-          buttonLabel: 'Chat Settings',
-          title: 'Customise Chat',
-          action:
-            'Adjust online visibility, read receipts, text size, and wallpaper.',
-          tone: 'amber',
-          xPercent: 86,
-          yPercent: 26,
-        },
-      ],
-    },
-    {
-      id: 'student-ai-library',
-      chapterNumber: 6,
-      badge: '6. AI, Library & Results',
-      title: 'AI Study Chatbot, Library & Exam Results',
-      shortTitle: 'AI & Library',
-      purpose:
-        'Study kitabs with the AI Chatbot, browse the Library & Digital Kitabs, check timetables, and open Exam Results.',
-      voiceScript:
-        'Sixth, the AI Study Chatbot and Library. Ask kitab or academic questions in English, Arabic, or Malayalam, upload photos of kitab pages for translation and grammar help, and save Study Note PDFs. Open the Library tab for books, Digital Kitabs, timetables, and exam results.',
-      icon: Sparkles,
-      hotspots: [
-        {
-          id: 's6-h1',
-          stepNumber: 1,
-          buttonLabel: 'Language & Role',
-          title: 'Choose Mentor & Language',
-          action:
-            'Pick Usthad Kitab Mentor, Academic Tutor, or Language Coach in your preferred language.',
-          tone: 'lime',
-          xPercent: 26,
-          yPercent: 28,
-        },
-        {
-          id: 's6-h2',
-          stepNumber: 2,
-          buttonLabel: 'Photo & Voice',
-          title: 'Scan Kitab Pages',
-          action:
-            'Upload a kitab page photo or speak into the mic for clear explanations.',
-          tone: 'cyan',
-          xPercent: 48,
-          yPercent: 74,
-        },
-        {
-          id: 's6-h3',
-          stepNumber: 3,
-          buttonLabel: 'Study Note PDF',
-          title: 'Export Notes',
-          action:
-            'Download any AI explanation as a clean formatted Study Note PDF.',
-          tone: 'amber',
-          xPercent: 78,
-          yPercent: 52,
-        },
-        {
-          id: 's6-h4',
-          stepNumber: 4,
-          buttonLabel: 'Library & Results',
-          title: 'Books, Kitabs & Portal',
-          action:
-            'Browse library books, read Digital Kitabs, view timetables, and check results.',
-          tone: 'lime',
-          xPercent: 80,
-          yPercent: 76,
-        },
-      ],
-    },
-  ],
-}
-
-const ROLE_LABELS: Record<GuideRole, string> = {
-  principal: 'Principal',
-  usthad: 'Usthad',
-  'class-leader': 'Class Leader',
-  student: 'Student',
-}
-
-const SILENT_WAV_DATA_URI =
-  'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA'
-
+// Shared Android-safe audio unlock context (must be initialized inside user tap)
 let sharedAudioCtx: AudioContext | null = null
 let sharedUnlockedAudioEl: HTMLAudioElement | null = null
-let isAudioElementUnlocked = false
 
-export function unlockAndroidAudioOnGesture(): void {
+export function unlockAndroidAudioOnGesture() {
   if (typeof window === 'undefined') return
   try {
     const AudioCtxClass =
       window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext
     if (AudioCtxClass) {
       if (!sharedAudioCtx) {
         sharedAudioCtx = new AudioCtxClass()
@@ -1274,39 +75,33 @@ export function unlockAndroidAudioOnGesture(): void {
       src.start(0)
     }
   } catch {
-    // Ignore AudioContext init error
+    // Ignore AudioContext unlock errors on restricted browsers
   }
 
   try {
     if (!sharedUnlockedAudioEl) {
-      sharedUnlockedAudioEl = new Audio()
-      sharedUnlockedAudioEl.setAttribute('playsinline', 'true')
-      sharedUnlockedAudioEl.preload = 'auto'
-    }
-    if (!isAudioElementUnlocked) {
-      sharedUnlockedAudioEl.src = SILENT_WAV_DATA_URI
-      sharedUnlockedAudioEl.volume = 0.01
-      const p = sharedUnlockedAudioEl.play()
-      if (p && typeof p.then === 'function') {
+      const el = new Audio()
+      el.setAttribute('playsinline', 'true')
+      el.src =
+        'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA'
+      el.volume = 0.01
+      const p = el.play()
+      if (p) {
         p.then(() => {
-          isAudioElementUnlocked = true
-          if (sharedUnlockedAudioEl) {
-            sharedUnlockedAudioEl.pause()
-            sharedUnlockedAudioEl.volume = 1
-          }
-        }).catch(() => {
-          // Ignore initial unlock rejection
-        })
+          el.pause()
+          el.currentTime = 0
+          el.volume = 1
+        }).catch(() => {})
       }
+      sharedUnlockedAudioEl = el
     }
   } catch {
-    // Ignore HTMLAudioElement init error
+    // Ignore HTMLAudioElement unlock errors
   }
 }
 
 function base64ToUint8Array(base64: string): Uint8Array {
-  const cleaned = base64.replace(/^data:[^;]+;base64,/, '').trim()
-  const binaryStr = window.atob(cleaned)
+  const binaryStr = window.atob(base64)
   const len = binaryStr.length
   const bytes = new Uint8Array(len)
   for (let i = 0; i < len; i++) {
@@ -1315,39 +110,54 @@ function base64ToUint8Array(base64: string): Uint8Array {
   return bytes
 }
 
-function decodePcmWavManual(ctx: AudioContext, bytes: Uint8Array): AudioBuffer | null {
+function decodePcmWavManual(
+  ctx: AudioContext,
+  bytes: Uint8Array,
+): AudioBuffer | null {
   try {
     if (bytes.length < 44) return null
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-    const numChannels = view.getUint16(22, true) || 1
+    const isRiff =
+      bytes[0] === 0x52 &&
+      bytes[1] === 0x49 &&
+      bytes[2] === 0x46 &&
+      bytes[3] === 0x46
+    if (!isRiff) return null
+
+    const channels = view.getUint16(22, true) || 1
     const sampleRate = view.getUint32(24, true) || 24000
     const bitsPerSample = view.getUint16(34, true) || 16
     if (bitsPerSample !== 16) return null
 
     let dataOffset = 44
-    for (let i = 12; i < Math.min(bytes.length - 8, 200); i++) {
+    let dataSize = bytes.length - 44
+    for (let i = 12; i < bytes.length - 8; i++) {
       if (
         bytes[i] === 0x64 &&
         bytes[i + 1] === 0x61 &&
         bytes[i + 2] === 0x74 &&
         bytes[i + 3] === 0x61
       ) {
+        dataSize = view.getUint32(i + 4, true)
         dataOffset = i + 8
         break
       }
     }
 
-    const pcmByteLength = bytes.length - dataOffset
-    const totalSamples = Math.floor(pcmByteLength / (2 * numChannels))
+    const totalSamples = Math.floor(
+      Math.min(dataSize, bytes.length - dataOffset) / (2 * channels),
+    )
     if (totalSamples <= 0) return null
 
-    const audioBuffer = ctx.createBuffer(numChannels, totalSamples, sampleRate)
-    for (let ch = 0; ch < numChannels; ch++) {
+    const audioBuffer = ctx.createBuffer(channels, totalSamples, sampleRate)
+    for (let ch = 0; ch < channels; ch++) {
       const channelData = audioBuffer.getChannelData(ch)
-      for (let i = 0; i < totalSamples; i++) {
-        const sampleOffset = dataOffset + (i * numChannels + ch) * 2
-        const int16 = view.getInt16(sampleOffset, true)
-        channelData[i] = int16 / 32768
+      for (let s = 0; s < totalSamples; s++) {
+        const sampleIdx = dataOffset + (s * channels + ch) * 2
+        if (sampleIdx + 1 < bytes.length) {
+          const int16 = view.getInt16(sampleIdx, true)
+          channelData[s] = int16 / 32768
+        }
       }
     }
     return audioBuffer
@@ -1356,12 +166,1149 @@ function decodePcmWavManual(ctx: AudioContext, bytes: Uint8Array): AudioBuffer |
   }
 }
 
-export function AppVideoGuideTriggerButton({
-  defaultRole,
-  onBeforeOpen,
+function formatVideoTime(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds))
+  const m = Math.floor(safe / 60)
+  const s = safe % 60
+  return `${m}:${s < 10 ? '0' : ''}${s}`
+}
+
+// =========================================================================
+// ANIMATED PHONE SCREEN SIMULATOR (Real Video-Style Feature Walkthrough)
+// =========================================================================
+
+function SimulatedAppViewport({
+  scene,
+  step,
+  role,
 }: {
-  defaultRole: GuideRole
-  onBeforeOpen?: () => void
+  scene: DemoSceneType
+  step: number
+  role: GuideRole
+}) {
+  const englishRoleLabel =
+    role === 'manager'
+      ? 'Institution Manager'
+      : role === 'principal'
+        ? 'Principal'
+        : role === 'usthad'
+          ? 'Class Usthad'
+          : role === 'class-leader'
+            ? 'Class Leader'
+            : 'Student'
+
+  if (scene === 'alarm') {
+    return (
+      <div className="flex h-full flex-col justify-between p-3 text-white">
+        <div className="rounded-2xl border border-white/10 bg-[#0D141C] p-3 shadow-lg">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="flex size-8 items-center justify-center rounded-full bg-[#0095F6]/20 text-[#38BDF8]">
+                <AlarmClock className={cn('size-4', step === 0 && 'animate-bounce')} />
+              </span>
+              <div>
+                <p className="text-[9px] font-bold tracking-wider text-[#38BDF8] uppercase">
+                  CLASS TIME ALARM
+                </p>
+                <p className="text-[10px] text-slate-300">Usthad Yasir Ahsani</p>
+              </div>
+            </div>
+            <div className="text-right">
+              <p className="font-mono text-sm font-bold text-white">
+                {step >= 2 ? '00:10' : '00:18'}
+              </p>
+              <p className="text-[8px] text-slate-400">Auto-stops in 30s</p>
+            </div>
+          </div>
+
+          <div className="my-3 rounded-xl bg-white/[0.04] px-2.5 py-3 text-center">
+            <p className="text-[9.5px] font-medium text-[#38BDF8]">
+              Class BS 3 • Period 9 • 2:30 pm – 3:15 pm
+            </p>
+            <p className="mt-1.5 font-arabic text-xl font-bold text-white">
+              فتح المعين
+            </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <div
+              className={cn(
+                'flex h-8 items-center justify-center gap-1.5 rounded-xl bg-[#0095F6] text-[10.5px] font-bold text-white transition-all',
+                step === 1 && 'ring-2 ring-white scale-[1.02]',
+              )}
+            >
+              <CheckCircle2 className="size-3.5" />
+              <span>Open Class Attendance</span>
+            </div>
+            <div className="flex h-7 items-center justify-center rounded-xl bg-white/10 text-[10px] font-medium text-slate-300">
+              Stop Alarm
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-2 grid grid-cols-2 gap-1.5">
+          <div
+            className={cn(
+              'rounded-xl border px-2 py-1.5 text-[9.5px] transition-all',
+              step === 2
+                ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
+                : 'border-white/10 bg-white/[0.04] text-slate-300',
+            )}
+          >
+            <p className="font-bold">+10m Orbit Voice</p>
+            <p className="text-[8.5px] opacity-80">If Attendance Pending</p>
+          </div>
+          <div
+            className={cn(
+              'rounded-xl border px-2 py-1.5 text-[9.5px] transition-all',
+              step === 3
+                ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+                : 'border-white/10 bg-white/[0.04] text-slate-300',
+            )}
+          >
+            <p className="font-bold">5:00 PM Arabic Check</p>
+            <p className="text-[8.5px] opacity-80">
+              {step === 3 ? 'Auto-Suppressed ✓' : 'Pending Period Check'}
+            </p>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  if (scene === 'period-attendance') {
+    const allPresent = step >= 1
+    const oneAbsent = step >= 2
+    const synced = step >= 3
+    const demoStudents = [
+      { name: 'Muhammed Adil', roll: 'BS3-01', present: allPresent },
+      { name: 'Abdulla Midlaj', roll: 'BS3-02', present: allPresent && !oneAbsent },
+      { name: 'Salmanul Faris', roll: 'BS3-03', present: allPresent },
+    ]
+    return (
+      <div className="flex h-full flex-col justify-between p-3 text-white">
+        <div>
+          <div className="mb-2 flex items-center justify-between">
+            <span className="text-[10px] font-bold text-[#38BDF8]">
+              Period Attendance • Class BS 3
+            </span>
+            <span className="rounded-md bg-white/10 px-1.5 py-0.5 text-[9px] text-slate-200">
+              Today
+            </span>
+          </div>
+
+          <div className="mb-2.5 grid grid-cols-5 gap-1">
+            {['P1', 'P2', 'P3', 'P4', 'P5'].map((p, i) => (
+              <div
+                key={p}
+                className={cn(
+                  'rounded-lg py-1 text-center text-[9.5px] font-bold transition-all',
+                  i === 2
+                    ? 'bg-[#0095F6] text-white ring-2 ring-[#38BDF8]/60'
+                    : 'bg-white/[0.07] text-slate-300',
+                )}
+              >
+                {p}
+              </div>
+            ))}
+          </div>
+
+          <div className="mb-2 flex items-center gap-1.5">
+            <div
+              className={cn(
+                'flex-1 rounded-xl px-2.5 py-1.5 text-center text-[10px] font-bold transition-all',
+                step === 1
+                  ? 'bg-emerald-500 text-white ring-2 ring-white/70'
+                  : 'bg-emerald-500/20 text-emerald-300',
+              )}
+            >
+              ✓ Mark All Present
+            </div>
+            <div className="rounded-xl bg-red-500/15 px-2 py-1.5 text-[9.5px] font-semibold text-red-300">
+              Class Not Held
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            {demoStudents.map((st, idx) => (
+              <div
+                key={st.roll}
+                className={cn(
+                  'flex items-center justify-between rounded-xl border px-2.5 py-1.5 transition-all',
+                  idx === 1 && step === 2
+                    ? 'border-red-400/70 bg-red-500/20'
+                    : st.present
+                      ? 'border-emerald-500/30 bg-emerald-500/10'
+                      : 'border-white/10 bg-white/[0.04]',
+                )}
+              >
+                <div>
+                  <p className="text-[10.5px] font-semibold text-white">{st.name}</p>
+                  <p className="text-[8.5px] text-slate-400">{st.roll}</p>
+                </div>
+                <span
+                  className={cn(
+                    'rounded-lg px-2 py-0.5 text-[9px] font-bold',
+                    idx === 1 && oneAbsent
+                      ? 'bg-red-500 text-white'
+                      : st.present
+                        ? 'bg-emerald-500 text-white'
+                        : 'bg-white/10 text-slate-300',
+                  )}
+                >
+                  {idx === 1 && oneAbsent ? 'Absent' : st.present ? 'Present' : 'Pending'}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div
+          className={cn(
+            'mt-2 flex h-8 items-center justify-center gap-1.5 rounded-xl text-[10.5px] font-bold transition-all',
+            synced
+              ? 'bg-emerald-500 text-white shadow-lg shadow-emerald-500/30'
+              : 'bg-[#0095F6] text-white',
+          )}
+        >
+          <CheckCircle2 className="size-3.5" />
+          <span>{synced ? 'Saved & Synced to Cloud ✓' : 'Save & Sync Attendance'}</span>
+        </div>
+      </div>
+    )
+  }
+
+  if (scene === 'profile') {
+    return (
+      <div className="flex h-full flex-col justify-between p-3 text-white">
+        <div className="flex items-center justify-between border-b border-white/10 pb-2">
+          <span className="text-[10.5px] font-bold text-white">ICS Academy</span>
+          <div
+            className={cn(
+              'flex size-7 items-center justify-center rounded-full bg-gradient-to-tr from-[#7C3AED] to-[#0095F6] text-[10px] font-bold transition-all',
+              step === 0 && 'ring-2 ring-white scale-110',
+            )}
+          >
+            {role === 'usthad' ? 'US' : role === 'manager' ? 'MG' : 'ST'}
+          </div>
+        </div>
+
+        <div className="my-2 rounded-2xl border border-white/10 bg-[#121922] p-3">
+          <div className="flex items-center gap-2.5">
+            <div
+              className={cn(
+                'relative flex size-11 items-center justify-center rounded-full bg-gradient-to-tr from-[#0095F6] to-cyan-400 text-xs font-bold',
+                step === 1 && 'ring-2 ring-cyan-300',
+              )}
+            >
+              <span>ICS</span>
+              <span className="absolute -right-0.5 -bottom-0.5 flex size-4 items-center justify-center rounded-full bg-white text-slate-900">
+                <Camera className="size-2.5" />
+              </span>
+            </div>
+            <div>
+              <p className="text-[11px] font-bold text-white">
+                {englishRoleLabel} Profile
+              </p>
+              <p className="text-[9px] text-emerald-400">● In Campus • Active</p>
+            </div>
+          </div>
+
+          <div className="mt-3 space-y-1.5 text-[9.5px]">
+            <div className="flex items-center justify-between rounded-lg bg-white/[0.05] px-2.5 py-1.5">
+              <span className="flex items-center gap-1 text-slate-300">
+                <KeyRound className="size-3 text-amber-400" /> Password
+              </span>
+              <span
+                className={cn(
+                  'rounded-md px-2 py-0.5 font-bold transition-all',
+                  step === 2
+                    ? 'bg-amber-500 text-slate-950 scale-105'
+                    : 'bg-[#0095F6]/20 text-[#38BDF8]',
+                )}
+              >
+                {step >= 2 ? 'Saved ✓' : 'Edit Password'}
+              </span>
+            </div>
+            <div
+              className={cn(
+                'flex items-center justify-between rounded-lg px-2.5 py-1.5 transition-all',
+                step === 3
+                  ? 'bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-400/50'
+                  : 'bg-white/[0.05] text-slate-300',
+              )}
+            >
+              <span>Live Campus Status</span>
+              <span className="font-bold text-emerald-400">Encrypted ✓</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="rounded-xl bg-white/[0.06] px-2.5 py-1.5 text-center text-[9.5px] text-slate-300">
+          Profile &amp; Account Security
+        </div>
+      </div>
+    )
+  }
+
+  if (scene === 'notices' || scene === 'holiday-notice') {
+    const isHoliday = scene === 'holiday-notice'
+    return (
+      <div className="flex h-full flex-col justify-between p-3 text-white">
+        <div className="flex items-center justify-between border-b border-white/10 pb-2">
+          <span className="text-[10.5px] font-bold">
+            {isHoliday ? 'Holiday & Notice Control' : 'Campus Notice Board'}
+          </span>
+          <span
+            className={cn(
+              'flex size-6 items-center justify-center rounded-full bg-[#0095F6]/20 text-[#38BDF8]',
+              step === 0 && 'ring-2 ring-[#38BDF8]',
+            )}
+          >
+            <Bell className="size-3.5" />
+          </span>
+        </div>
+
+        <div className="my-2 space-y-2">
+          <div
+            className={cn(
+              'rounded-xl border p-2.5 transition-all',
+              (isHoliday && step === 0) || (!isHoliday && step === 1)
+                ? 'border-amber-400/60 bg-amber-500/20'
+                : 'border-white/10 bg-white/[0.05]',
+            )}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-bold text-amber-300">
+                {isHoliday ? 'Official Holiday Mode' : 'Push Notifications'}
+              </span>
+              <span className="rounded-full bg-emerald-500 px-2 py-0.5 text-[8.5px] font-bold text-white">
+                {step >= 1 ? 'ON' : 'Enable Alerts'}
+              </span>
+            </div>
+            <p className="mt-1 text-[9px] text-slate-300">
+              {isHoliday
+                ? 'Auto-silences all class alarms & adjusts monthly working days.'
+                : 'Receive instant campus alerts even when the app is closed.'}
+            </p>
+          </div>
+
+          <div
+            className={cn(
+              'rounded-xl border p-2.5 transition-all',
+              step >= 2
+                ? 'border-[#0095F6]/60 bg-[#0095F6]/15'
+                : 'border-white/10 bg-white/[0.04]',
+            )}
+          >
+            <p className="text-[10px] font-bold text-[#60B6FF]">
+              Principal Notice • Just now
+            </p>
+            <p className="mt-0.5 text-[9.5px] text-slate-200">
+              Morning campus assembly starts tomorrow at 9:00 AM sharp.
+            </p>
+          </div>
+        </div>
+
+        <div
+          className={cn(
+            'rounded-xl py-2 text-center text-[10px] font-bold transition-all',
+            step >= 2 ? 'bg-emerald-500 text-white' : 'bg-[#0095F6] text-white',
+          )}
+        >
+          {isHoliday
+            ? step >= 2
+              ? 'Broadcast Push Sent to All ✓'
+              : 'Publish & Broadcast Notice'
+            : 'All Notices Up to Date ✓'}
+        </div>
+      </div>
+    )
+  }
+
+  if (scene === 'attendance') {
+    return (
+      <div className="flex h-full flex-col justify-between p-3 text-white">
+        <div className="flex items-center justify-between">
+          <span className="text-[10.5px] font-bold text-[#38BDF8]">
+            Monthly &amp; Period Attendance
+          </span>
+          <span className="rounded-lg bg-white/10 px-2 py-0.5 text-[9px]">
+            December
+          </span>
+        </div>
+
+        <div className="my-2 grid grid-cols-2 gap-2">
+          <div
+            className={cn(
+              'rounded-xl border p-2.5 text-center transition-all',
+              step === 1
+                ? 'border-emerald-400 bg-emerald-500/20'
+                : 'border-white/10 bg-white/[0.05]',
+            )}
+          >
+            <p className="font-mono text-lg font-bold text-emerald-400">94%</p>
+            <p className="text-[8.5px] text-slate-300">Monthly Rate</p>
+          </div>
+          <div className="rounded-xl border border-white/10 bg-white/[0.05] p-2.5 text-center">
+            <p className="font-mono text-lg font-bold text-[#38BDF8]">22</p>
+            <p className="text-[8.5px] text-slate-300">Working Days</p>
+          </div>
+        </div>
+
+        <div
+          className={cn(
+            'rounded-xl border p-2.5 transition-all',
+            step === 2
+              ? 'border-[#0095F6]/70 bg-[#0095F6]/15'
+              : 'border-white/10 bg-white/[0.04]',
+          )}
+        >
+          <p className="mb-1.5 text-[9.5px] font-semibold text-slate-200">
+            Today&apos;s Periods (1 – 9)
+          </p>
+          <div className="grid grid-cols-9 gap-1">
+            {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((p) => (
+              <span
+                key={p}
+                className={cn(
+                  'flex h-6 items-center justify-center rounded-md text-[9px] font-bold',
+                  p === 6
+                    ? 'bg-red-500/80 text-white'
+                    : 'bg-emerald-500/80 text-white',
+                )}
+              >
+                {p}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        <div className="mt-2 flex items-center justify-between rounded-xl bg-emerald-500/15 px-2.5 py-1.5 text-[9.5px] text-emerald-300">
+          <span>Exam Eligibility (75%+)</span>
+          <span className="font-bold">Eligible ✓</span>
+        </div>
+      </div>
+    )
+  }
+
+  if (scene === 'leave') {
+    return (
+      <div className="flex h-full flex-col justify-between p-3 text-white">
+        <div className="flex items-center justify-between">
+          <span className="text-[10.5px] font-bold text-amber-300">
+            Leave &amp; Return Register
+          </span>
+          <CalendarOff className="size-4 text-amber-400" />
+        </div>
+
+        <div className="my-2 space-y-2">
+          <div
+            className={cn(
+              'rounded-xl border p-2.5 transition-all',
+              step === 0
+                ? 'border-amber-400/70 bg-amber-500/20'
+                : 'border-white/10 bg-white/[0.05]',
+            )}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[10.5px] font-bold">Muhammed Adil (BS 3)</span>
+              <span className="rounded-md bg-amber-500/25 px-1.5 py-0.5 text-[8.5px] font-bold text-amber-300">
+                {step >= 1 ? 'Returned ✓' : 'On Leave'}
+              </span>
+            </div>
+            <p className="mt-1 text-[9px] text-slate-300">
+              Reason: Home Leave • Left: 10:15 AM
+            </p>
+          </div>
+
+          <div
+            className={cn(
+              'flex items-center justify-between rounded-xl border px-2.5 py-2 transition-all',
+              step === 1
+                ? 'border-emerald-400 bg-emerald-500/20'
+                : 'border-white/10 bg-white/[0.04]',
+            )}
+          >
+            <span className="text-[9.5px] text-slate-200">
+              Returned at: 04:30 PM
+            </span>
+            <span className="rounded-lg bg-emerald-500 px-2 py-0.5 text-[9px] font-bold text-white">
+              Mark Returned
+            </span>
+          </div>
+        </div>
+
+        <div
+          className={cn(
+            'rounded-xl py-2 text-center text-[10px] font-bold transition-all',
+            step >= 2 ? 'bg-[#0095F6] text-white' : 'bg-white/10 text-slate-200',
+          )}
+        >
+          {step >= 2 ? 'Synced to Cloud Leave Register ✓' : 'View Leave History'}
+        </div>
+      </div>
+    )
+  }
+
+  if (scene === 'messenger') {
+    return (
+      <div className="flex h-full flex-col justify-between p-3 text-white">
+        <div className="flex items-center justify-between border-b border-white/10 pb-2">
+          <div className="flex items-center gap-2">
+            <span className="flex size-6 items-center justify-center rounded-full bg-[#0095F6] text-[9px] font-bold">
+              BS3
+            </span>
+            <div>
+              <p className="text-[10px] font-bold">Class BS 3 Group • Live</p>
+              <p className="text-[8px] text-emerald-400">● 18 members online</p>
+            </div>
+          </div>
+          <span
+            className={cn(
+              'rounded-lg p-1 text-slate-300',
+              step === 3 && 'bg-amber-500/30 text-amber-300 ring-1 ring-amber-400',
+            )}
+          >
+            <Lock className="size-3.5" />
+          </span>
+        </div>
+
+        <div className="my-2 flex-1 space-y-1.5">
+          <div className="max-w-[82%] rounded-2xl rounded-tl-sm bg-white/10 px-2.5 py-1.5 text-[9.5px]">
+            <p className="text-[8px] font-bold text-[#38BDF8]">Class Usthad</p>
+            <p>Please revise today&apos;s Fathul Mueen notes before class.</p>
+          </div>
+
+          {step >= 1 && (
+            <div className="ml-auto max-w-[80%] rounded-2xl rounded-tr-sm bg-[#0095F6] px-2.5 py-1.5 text-[9.5px] text-white animate-in fade-in-0">
+              <p className="flex items-center gap-1">
+                <Mic className="size-3" /> Voice Note (0:14)
+              </p>
+            </div>
+          )}
+
+          {step >= 2 && (
+            <div className="ml-auto max-w-[78%] rounded-2xl rounded-tr-sm bg-emerald-600 px-2.5 py-1.5 text-[9.5px] text-white animate-in fade-in-0">
+              Insha Allah Usthad ✓✓
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-1.5">
+          <span className="flex-1 text-[9.5px] text-slate-300">Type a message...</span>
+          <Mic className={cn('size-3.5', step === 1 ? 'text-cyan-300 scale-125' : 'text-slate-300')} />
+          <span className="flex size-6 items-center justify-center rounded-full bg-[#0095F6] text-white">
+            <Send className="size-3" />
+          </span>
+        </div>
+      </div>
+    )
+  }
+
+  if (scene === 'ai') {
+    return (
+      <div className="flex h-full flex-col justify-between p-3 text-white">
+        <div className="flex items-center justify-between border-b border-white/10 pb-2">
+          <span className="flex items-center gap-1.5 text-[10.5px] font-bold text-[#A78BFA]">
+            <Sparkles className="size-3.5" /> AI Study Mentor
+          </span>
+          <span
+            className={cn(
+              'rounded-full px-2 py-0.5 text-[8.5px] font-bold',
+              step >= 0 ? 'bg-emerald-500/20 text-emerald-300' : 'bg-white/10',
+            )}
+          >
+            Turath ON
+          </span>
+        </div>
+
+        <div className="my-2 space-y-2">
+          <div
+            className={cn(
+              'rounded-xl border px-2.5 py-2 text-[9.5px] transition-all',
+              step === 1
+                ? 'border-cyan-400 bg-cyan-500/20'
+                : 'border-white/10 bg-white/[0.06]',
+            )}
+          >
+            <p className="text-[8.5px] font-bold text-cyan-300">Kitab Page Scan</p>
+            <p className="mt-0.5 text-slate-200">
+              Explain Fathul Mueen — Babul Wudu with Shafi&apos;i references
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-[#7C3AED]/40 bg-[#7C3AED]/15 p-2.5 text-[9.5px]">
+            <p className="font-bold text-[#C4B5FD]">AI Mentor (Turath Verified):</p>
+            <p className="mt-1 text-slate-200">
+              The 6 obligatory pillars (Fard) of Wudu according to Imam al-Shafi&apos;i...
+            </p>
+            <div
+              className={cn(
+                'mt-2 inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[9px] font-bold transition-all',
+                step === 3
+                  ? 'bg-[#0095F6] text-white ring-2 ring-white/70'
+                  : 'bg-white/10 text-[#60B6FF]',
+              )}
+            >
+              <Download className="size-3" /> Study Note PDF
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between rounded-full bg-white/10 px-3 py-1.5 text-[9.5px] text-slate-300">
+          <Camera className="size-3.5 text-cyan-300" />
+          <span>Ask AI Study Mentor...</span>
+          <Mic className={cn('size-3.5', step === 2 ? 'text-amber-300 scale-125' : 'text-slate-300')} />
+        </div>
+      </div>
+    )
+  }
+
+  if (scene === 'library') {
+    return (
+      <div className="flex h-full flex-col justify-between p-3 text-white">
+        <div className="flex items-center justify-between border-b border-white/10 pb-2">
+          <span className="flex items-center gap-1.5 text-[10.5px] font-bold text-[#38BDF8]">
+            <Library className="size-3.5" /> Digital Library &amp; Results
+          </span>
+        </div>
+
+        <div className="my-2 space-y-2">
+          <div
+            className={cn(
+              'rounded-xl border p-2 transition-all',
+              step === 0 ? 'border-[#0095F6] bg-[#0095F6]/20' : 'border-white/10 bg-white/[0.05]',
+            )}
+          >
+            <p className="text-[10px] font-bold">Class Timetable (9 Periods)</p>
+            <p className="text-[8.5px] text-slate-300">P1 Tafsir • P2 Fiqh • P3 Nahw</p>
+          </div>
+
+          <div
+            className={cn(
+              'flex items-center justify-between rounded-xl border p-2 transition-all',
+              step === 1 ? 'border-cyan-400 bg-cyan-500/20' : 'border-white/10 bg-white/[0.05]',
+            )}
+          >
+            <div>
+              <p className="font-arabic text-[11px] font-bold">فتح المعين (PDF)</p>
+              <p className="text-[8.5px] text-slate-300">Digital Kitab • Read in App</p>
+            </div>
+            <BookOpen className="size-4 text-cyan-300" />
+          </div>
+
+          <div
+            className={cn(
+              'flex items-center justify-between rounded-xl border p-2 transition-all',
+              step >= 2 ? 'border-amber-400 bg-amber-500/20' : 'border-white/10 bg-white/[0.05]',
+            )}
+          >
+            <div>
+              <p className="text-[10px] font-bold text-amber-300">Exam Results Portal</p>
+              <p className="text-[8.5px] text-slate-300">Grade: A+ (92%) • Published</p>
+            </div>
+            <Award className="size-4 text-amber-300" />
+          </div>
+        </div>
+
+        <div className="rounded-xl bg-white/10 py-1.5 text-center text-[9.5px] text-slate-200">
+          ICS Academy Digital Resource Hub
+        </div>
+      </div>
+    )
+  }
+
+  if (scene === 'syllabus') {
+    const pct = step >= 2 ? 78 : step === 1 ? 65 : 52
+    return (
+      <div className="flex h-full flex-col justify-between p-3 text-white">
+        <div className="flex items-center justify-between">
+          <span className="text-[10.5px] font-bold text-[#38BDF8]">
+            Monthly Syllabus Tracker
+          </span>
+          <span className="rounded-md bg-emerald-500/20 px-2 py-0.5 text-[9px] font-bold text-emerald-300">
+            {pct}% Done
+          </span>
+        </div>
+
+        <div className="my-2 space-y-2">
+          <div className="rounded-xl border border-white/10 bg-white/[0.05] p-2.5">
+            <div className="flex items-center justify-between text-[10px]">
+              <span className="font-bold">
+                <span className="font-arabic">فتح المعين</span> — BS 3
+              </span>
+              <span className="font-mono text-[#38BDF8]">{pct} / 100 pgs</span>
+            </div>
+            <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-white/10">
+              <div
+                style={{ width: `${pct}%` }}
+                className="h-full rounded-full bg-gradient-to-r from-[#0095F6] to-emerald-400 transition-all duration-500"
+              />
+            </div>
+            <div className="mt-1.5 flex justify-between text-[8.5px] text-slate-300">
+              <span>Completed: {pct}</span>
+              <span>Remaining: {100 - pct}</span>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-white/10 bg-white/[0.04] p-2 text-[9.5px] text-slate-200">
+            <span className="font-arabic font-bold text-amber-300">تفسير الجلالين</span>
+            <span>: 48 / 80 pgs (60%)</span>
+          </div>
+        </div>
+
+        <div
+          className={cn(
+            'rounded-xl py-2 text-center text-[10px] font-bold transition-all',
+            step >= 2 ? 'bg-emerald-500 text-white' : 'bg-[#0095F6] text-white',
+          )}
+        >
+          {step >= 2 ? 'Syllabus Progress Saved ✓' : 'Update Monthly Syllabus'}
+        </div>
+      </div>
+    )
+  }
+
+  if (scene === 'live-monitor') {
+    const classes = [
+      { cls: 'BS 1', stat: '9/9', ok: true },
+      { cls: 'BS 2', stat: '8/9', ok: true },
+      { cls: 'BS 3', stat: '9/9', ok: true },
+      { cls: 'BS 4', stat: 'Pending', ok: false },
+      { cls: 'BS 5', stat: '9/9', ok: true },
+      { cls: 'D 1', stat: '9/9', ok: true },
+    ]
+    return (
+      <div className="flex h-full flex-col justify-between p-3 text-white">
+        <div className="flex items-center justify-between">
+          <span className="text-[10.5px] font-bold text-emerald-400">
+            ● 11-Class Live Monitor
+          </span>
+          <span className="rounded-md bg-white/10 px-1.5 py-0.5 text-[9px]">
+            181 Students
+          </span>
+        </div>
+
+        <div className="my-2 grid grid-cols-3 gap-1.5 text-center">
+          <div className="rounded-lg bg-emerald-500/20 py-1.5">
+            <p className="font-mono text-xs font-bold text-emerald-300">172</p>
+            <p className="text-[8px] text-slate-300">Present</p>
+          </div>
+          <div className="rounded-lg bg-amber-500/20 py-1.5">
+            <p className="font-mono text-xs font-bold text-amber-300">7</p>
+            <p className="text-[8px] text-slate-300">On Leave</p>
+          </div>
+          <div className="rounded-lg bg-red-500/20 py-1.5">
+            <p className="font-mono text-xs font-bold text-red-300">2</p>
+            <p className="text-[8px] text-slate-300">Absent</p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-1.5">
+          {classes.map((c, idx) => (
+            <div
+              key={c.cls}
+              className={cn(
+                'rounded-xl border px-2 py-1.5 text-center transition-all',
+                idx === 2 && step >= 2
+                  ? 'border-[#0095F6] bg-[#0095F6]/25 scale-105'
+                  : c.ok
+                    ? 'border-emerald-500/30 bg-emerald-500/10'
+                    : 'border-amber-500/40 bg-amber-500/15',
+              )}
+            >
+              <p className="text-[10px] font-bold">{c.cls}</p>
+              <p className="text-[8.5px] text-slate-300">{c.stat}</p>
+            </div>
+          ))}
+        </div>
+
+        <div className="mt-2 rounded-xl bg-white/10 py-1.5 text-center text-[9.5px] text-[#60B6FF]">
+          Tap any class card for live period report
+        </div>
+      </div>
+    )
+  }
+
+  if (scene === 'substitute') {
+    return (
+      <div className="flex h-full flex-col justify-between p-3 text-white">
+        <div className="flex items-center justify-between">
+          <span className="text-[10.5px] font-bold text-red-300">
+            Unheld Period / Substitute
+          </span>
+          <ShieldCheck className="size-4 text-[#38BDF8]" />
+        </div>
+
+        <div className="my-2 space-y-2">
+          <div
+            className={cn(
+              'rounded-xl border p-2.5 transition-all',
+              step === 0
+                ? 'border-red-400 bg-red-500/20'
+                : 'border-white/10 bg-white/[0.05]',
+            )}
+          >
+            <p className="text-[10px] font-bold text-red-300">
+              Class BS 2 • Period 4 (Class Not Held)
+            </p>
+            <p className="mt-0.5 text-[9px] text-slate-300">
+              Reason: Usthad On Leave • Principal Alerted
+            </p>
+          </div>
+
+          <div
+            className={cn(
+              'rounded-xl border p-2.5 transition-all',
+              step >= 1
+                ? 'border-amber-400 bg-amber-500/20'
+                : 'border-white/10 bg-white/[0.04]',
+            )}
+          >
+            <p className="text-[9.5px] font-bold text-amber-300">
+              Assign Substitute Usthad:
+            </p>
+            <p className="mt-1 text-[10px] font-semibold text-white">
+              {step >= 1 ? 'Usthad Abdul Hakeem Saqafi ✓' : 'Select available Usthad'}
+            </p>
+          </div>
+        </div>
+
+        <div
+          className={cn(
+            'rounded-xl py-2 text-center text-[10px] font-bold transition-all',
+            step >= 2 ? 'bg-emerald-500 text-white' : 'bg-[#0095F6] text-white',
+          )}
+        >
+          {step >= 2
+            ? 'Substitute Assigned & Notified ✓'
+            : 'Assign Substitute & Notify'}
+        </div>
+      </div>
+    )
+  }
+
+  if (scene === 'roster' || scene === 'directory') {
+    return (
+      <div className="flex h-full flex-col justify-between p-3 text-white">
+        <div className="flex items-center justify-between">
+          <span className="text-[10.5px] font-bold text-[#38BDF8]">
+            {scene === 'roster' ? 'Class Roster & Parent PDF' : 'Academy Directory'}
+          </span>
+          <Users className="size-4 text-[#38BDF8]" />
+        </div>
+
+        <div className="my-2 space-y-1.5">
+          {[
+            { name: 'Muhammed Adil', sub: 'Class BS 3 • Attendance 96%', id: 'ICS-104' },
+            { name: 'Usthad Yasir Ahsani', sub: 'Class Usthad • UST-03', id: 'Staff' },
+          ].map((item, idx) => (
+            <div
+              key={item.id}
+              className={cn(
+                'flex items-center justify-between rounded-xl border px-2.5 py-2 transition-all',
+                idx === 0 && step >= 1
+                  ? 'border-[#0095F6] bg-[#0095F6]/20'
+                  : 'border-white/10 bg-white/[0.05]',
+              )}
+            >
+              <div>
+                <p className="text-[10px] font-bold">{item.name}</p>
+                <p className="text-[8.5px] text-slate-300">{item.sub}</p>
+              </div>
+              <span className="rounded-lg bg-white/10 px-2 py-0.5 text-[8.5px] font-semibold">
+                {scene === 'directory' && step >= 1 ? 'Reset Pass' : item.id}
+              </span>
+            </div>
+          ))}
+        </div>
+
+        <div
+          className={cn(
+            'flex items-center justify-center gap-1.5 rounded-xl py-2 text-[10px] font-bold transition-all',
+            step >= 2 ? 'bg-amber-500 text-slate-950' : 'bg-[#0095F6] text-white',
+          )}
+        >
+          <FileText className="size-3.5" />
+          <span>
+            {scene === 'roster'
+              ? 'Download Parent Progress PDF'
+              : 'Admissions • Timetable • Reset Pass'}
+          </span>
+        </div>
+      </div>
+    )
+  }
+
+  if (scene === 'leadership' || scene === 'timetable-pdf' || scene === 'workspace-switch') {
+    return (
+      <div className="flex h-full flex-col justify-between p-3 text-white">
+        <div className="flex items-center justify-between border-b border-white/10 pb-2">
+          <span className="flex items-center gap-1.5 text-[10.5px] font-bold text-amber-300">
+            <Building2 className="size-3.5" /> Institution Dashboard
+          </span>
+          <span className="rounded-md bg-amber-500/20 px-1.5 py-0.5 text-[8.5px] font-bold text-amber-300">
+            Manager
+          </span>
+        </div>
+
+        <div className="my-2 space-y-1.5">
+          {scene === 'leadership' && (
+            <>
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-2">
+                <p className="text-[9px] text-amber-300">Principal</p>
+                <p className="text-[10.5px] font-bold">Usthad Abdul Gafoor Saqafi</p>
+              </div>
+              <div
+                className={cn(
+                  'rounded-xl border p-2 transition-all',
+                  step >= 1
+                    ? 'border-[#0095F6] bg-[#0095F6]/20'
+                    : 'border-white/10 bg-white/[0.05]',
+                )}
+              >
+                <p className="text-[9px] text-[#38BDF8]">Swadr &amp; Staff Secretary</p>
+                <p className="text-[10.5px] font-bold">Save Appointment ✓</p>
+              </div>
+            </>
+          )}
+
+          {scene === 'timetable-pdf' && (
+            <>
+              <div className="rounded-xl border border-white/10 bg-white/[0.05] p-2.5">
+                <p className="text-[10px] font-bold text-white">
+                  Master Timetable (11 Classes)
+                </p>
+                <p className="mt-0.5 text-[8.5px] text-slate-300">
+                  Arabic Kitab Titles • Print-Ready A4 PDF
+                </p>
+              </div>
+              <div
+                className={cn(
+                  'flex items-center justify-between rounded-xl border p-2.5 transition-all',
+                  step >= 1
+                    ? 'border-amber-400 bg-amber-500/20'
+                    : 'border-white/10 bg-white/[0.04]',
+                )}
+              >
+                <span className="text-[9.5px] font-bold">Download Briefing PDF</span>
+                <Download className="size-3.5 text-amber-300" />
+              </div>
+            </>
+          )}
+
+          {scene === 'workspace-switch' && (
+            <>
+              <div className="rounded-xl border border-white/10 bg-white/[0.05] p-2">
+                <p className="text-[9.5px] font-bold text-amber-300">
+                  Usthad Alavudheen Ahsani
+                </p>
+                <p className="text-[8.5px] text-slate-300">
+                  Assistant Manager • Class Usthad
+                </p>
+              </div>
+              <div
+                className={cn(
+                  'rounded-xl p-2.5 text-center text-[10px] font-bold transition-all',
+                  step >= 2
+                    ? 'bg-[#0095F6] text-white ring-2 ring-white/70'
+                    : 'bg-amber-500/25 text-amber-200',
+                )}
+              >
+                Switch to My Class Usthad Workspace
+              </div>
+            </>
+          )}
+        </div>
+
+        <div className="rounded-xl bg-emerald-500/20 py-1.5 text-center text-[9.5px] font-bold text-emerald-300">
+          {step >= 2 ? 'Live Cloud Sync Complete ✓' : 'ICS Academy Management Control'}
+        </div>
+      </div>
+    )
+  }
+
+  return null
+}
+
+function InteractivePhoneVideoStage({
+  chapter,
+  role,
+  activeStepIndex,
+  isPlaying,
+  isLoadingAudio,
+  isMuted,
+  progressPercent,
+  onTogglePlay,
+  onReplay,
+  onToggleMute,
+  onSeekStep,
+}: {
+  chapter: GuideChapter
+  role: GuideRole
+  activeStepIndex: number
+  isPlaying: boolean
+  isLoadingAudio: boolean
+  isMuted: boolean
+  progressPercent: number
+  onTogglePlay: () => void
+  onReplay: () => void
+  onToggleMute: () => void
+  onSeekStep: (idx: number) => void
+}) {
+  const activeSpot = chapter.hotspots[activeStepIndex] ?? chapter.hotspots[0]
+  const elapsedSec = Math.round((progressPercent / 100) * chapter.durationSec)
+
+  return (
+    <div className="relative flex flex-col overflow-hidden rounded-[26px] border border-white/10 bg-gradient-to-b from-[#070B10] via-[#0B111A] to-[#05080D] p-3.5 text-white shadow-2xl">
+      {/* Video Top Status Header */}
+      <div className="mb-2.5 flex items-center justify-between gap-2 px-1">
+        <div className="flex items-center gap-1.5">
+          <span
+            className={cn(
+              'size-2 rounded-full',
+              isPlaying ? 'bg-emerald-400 animate-ping' : 'bg-slate-500',
+            )}
+          />
+          <span className="font-malayalam text-[10px] font-semibold text-slate-300">
+            {isLoadingAudio
+              ? 'Orbit വോയിസ് ലോഡ് ചെയ്യുന്നു…'
+              : isPlaying
+                ? 'Orbit വോയിസ് • പ്ലേ ചെയ്യുന്നു'
+                : 'വീഡിയോ ഡെമോ • Orbit'}
+          </span>
+        </div>
+        <span className="font-mono text-[10px] text-slate-400">
+          {formatVideoTime(elapsedSec)} / {formatVideoTime(chapter.durationSec)}
+        </span>
+      </div>
+
+      {/* Simulated Smartphone Screen Canvas */}
+      <div className="relative mx-auto aspect-[9/12] w-full max-w-[290px] overflow-hidden rounded-[22px] border-[3px] border-slate-700/80 bg-[#0A0F16] shadow-inner">
+        {/* Top Phone Notch Bar */}
+        <div className="flex items-center justify-between bg-black/50 px-3 py-1 text-[8.5px] font-mono text-slate-400">
+          <span>9:41</span>
+          <span className="h-1.5 w-10 rounded-full bg-slate-700" />
+          <span>5G 100%</span>
+        </div>
+
+        {/* Live Simulated App Content */}
+        <div className="relative h-[calc(100%-56px)]">
+          <SimulatedAppViewport
+            scene={chapter.scene}
+            step={activeStepIndex}
+            role={role}
+          />
+
+          {/* Animated Touch Pointer & Ripple */}
+          <div
+            style={{
+              left: `${activeSpot.pointerX}%`,
+              top: `${activeSpot.pointerY}%`,
+            }}
+            className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-1/2 transition-all duration-700 ease-out"
+          >
+            <span className="absolute -inset-3 rounded-full bg-[#0095F6]/35 animate-ping" />
+            <span className="relative flex size-6 items-center justify-center rounded-full border-2 border-white bg-[#0095F6] text-[9px] font-bold text-white shadow-lg">
+              {activeSpot.stepNumber}
+            </span>
+          </div>
+        </div>
+
+        {/* Malayalam Video Closed-Caption Subtitle Bar */}
+        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/95 to-black/70 px-2.5 py-2 text-center">
+          <p className="font-malayalam text-[10.5px] font-medium leading-snug text-white">
+            {activeSpot.videoCaption}
+          </p>
+        </div>
+      </div>
+
+      {/* Interactive Video Scrubber + Step Dots */}
+      <div className="mt-3 space-y-2 px-1">
+        <div className="relative h-2 w-full overflow-hidden rounded-full bg-white/10">
+          <div
+            style={{ width: `${progressPercent}%` }}
+            className="h-full rounded-full bg-gradient-to-r from-[#7C3AED] via-[#4F46E5] to-[#0095F6] transition-all duration-300"
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-1">
+          {chapter.hotspots.map((spot, idx) => (
+            <button
+              key={spot.id}
+              type="button"
+              onClick={() => onSeekStep(idx)}
+              className={cn(
+                'flex-1 rounded-lg py-1 text-[10px] font-bold transition-all',
+                idx === activeStepIndex
+                  ? 'bg-[#0095F6] text-white'
+                  : 'bg-white/[0.06] text-slate-400 hover:bg-white/15 hover:text-white',
+              )}
+            >
+              {GUIDE_UI_TEXT.stepPrefix} {spot.stepNumber}
+            </button>
+          ))}
+        </div>
+
+        {/* Video Transport Controls */}
+        <div className="flex items-center justify-between gap-2 pt-1">
+          <button
+            type="button"
+            onClick={onTogglePlay}
+            className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#0095F6] px-3 text-xs font-bold text-white transition-transform hover:bg-[#0077CC] active:scale-95"
+          >
+            {isLoadingAudio ? (
+              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+            ) : isPlaying ? (
+              <Pause className="size-4" aria-hidden="true" />
+            ) : (
+              <Play className="size-4" aria-hidden="true" />
+            )}
+            <span className="font-malayalam">
+              {isPlaying ? GUIDE_UI_TEXT.pauseVideo : GUIDE_UI_TEXT.playVideo}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onReplay}
+            title={GUIDE_UI_TEXT.replay}
+            aria-label={GUIDE_UI_TEXT.replay}
+            className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-white/10 text-white transition-colors hover:bg-white/20"
+          >
+            <RotateCcw className="size-4" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleMute}
+            title={isMuted ? GUIDE_UI_TEXT.unmute : GUIDE_UI_TEXT.mute}
+            aria-label={isMuted ? GUIDE_UI_TEXT.unmute : GUIDE_UI_TEXT.mute}
+            className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-white/10 text-white transition-colors hover:bg-white/20"
+          >
+            {isMuted ? (
+              <VolumeX className="size-4 text-red-400" aria-hidden="true" />
+            ) : (
+              <Volume2 className="size-4 text-[#38BDF8]" aria-hidden="true" />
+            )}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// =========================================================================
+// TRIGGER BUTTON & MODAL
+// =========================================================================
+
+export function AppVideoGuideTriggerButton({
+  initialRole,
+  className,
+}: {
+  initialRole: GuideRole
+  className?: string
 }) {
   const [open, setOpen] = useState(false)
 
@@ -1371,31 +1318,33 @@ export function AppVideoGuideTriggerButton({
         type="button"
         onClick={() => {
           unlockAndroidAudioOnGesture()
-          onBeforeOpen?.()
           setOpen(true)
         }}
-        className="mb-2 flex h-10 w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#7C3AED] via-[#4F46E5] to-[#0095F6] px-4 text-xs font-semibold text-white transition-all duration-200 outline-none hover:brightness-110 active:scale-[0.98]"
+        className={cn(
+          'inline-flex h-10 items-center gap-2 rounded-full bg-gradient-to-r from-[#7C3AED] via-[#4F46E5] to-[#0095F6] px-4 text-xs font-bold text-white shadow-sm transition-all active:scale-95',
+          className,
+        )}
       >
         <PlayCircle className="size-4 shrink-0" aria-hidden="true" />
-        <span>App Video Guide</span>
+        <span className="font-malayalam">{GUIDE_UI_TEXT.triggerTitle}</span>
       </button>
 
-      {open && (
+      {open ? (
         <AppVideoGuideModal
-          initialRole={defaultRole}
+          initialRole={initialRole}
           onClose={() => setOpen(false)}
         />
-      )}
+      ) : null}
     </>
   )
 }
 
 export function AppVideoGuideModal({
-  initialRole,
   onClose,
+  initialRole = 'student',
 }: {
-  initialRole: GuideRole
   onClose: () => void
+  initialRole?: GuideRole
 }) {
   const [mounted, setMounted] = useState(false)
   const [activeRole, setActiveRole] = useState<GuideRole>(initialRole)
@@ -1404,29 +1353,27 @@ export function AppVideoGuideModal({
   const [isPlaying, setIsPlaying] = useState(false)
   const [isLoadingAudio, setIsLoadingAudio] = useState(false)
   const [isMuted, setIsMuted] = useState(false)
-  const [autoAdvanceChapters, setAutoAdvanceChapters] = useState(true)
   const [progressPercent, setProgressPercent] = useState(0)
+  const [autoAdvanceChapters, setAutoAdvanceChapters] = useState(true)
 
   const audioRef = useRef<HTMLAudioElement | null>(null)
+  const objectUrlRef = useRef<string | null>(null)
   const webAudioSourceRef = useRef<AudioBufferSourceNode | null>(null)
   const webAudioTimerRef = useRef<number | null>(null)
-  const objectUrlRef = useRef<string | null>(null)
-  const hotspotTimerRef = useRef<number | null>(null)
-  const playSessionRef = useRef(0)
+  const visualTimerRef = useRef<number | null>(null)
+  const playSessionRef = useRef<number>(0)
 
   const chapters = useMemo(
     () => GUIDE_CHAPTERS_BY_ROLE[activeRole] ?? GUIDE_CHAPTERS_BY_ROLE.student,
     [activeRole],
   )
   const currentChapter = chapters[chapterIndex] ?? chapters[0]
-  const currentHotspot =
-    currentChapter.hotspots[activeHotspotIndex] ?? currentChapter.hotspots[0]
 
   const stopAllAudioAndTimers = useCallback(() => {
     playSessionRef.current += 1
-    if (hotspotTimerRef.current) {
-      window.clearInterval(hotspotTimerRef.current)
-      hotspotTimerRef.current = null
+    if (visualTimerRef.current) {
+      window.clearInterval(visualTimerRef.current)
+      visualTimerRef.current = null
     }
     if (webAudioTimerRef.current) {
       window.clearInterval(webAudioTimerRef.current)
@@ -1478,16 +1425,48 @@ export function AppVideoGuideModal({
       if (!chapter) return
 
       setActiveHotspotIndex(0)
-      setProgressPercent(5)
+      setProgressPercent(4)
       setIsPlaying(true)
 
-      const totalHotspots = chapter.hotspots.length
-      let stepCounter = 0
-      hotspotTimerRef.current = window.setInterval(() => {
-        stepCounter += 1
-        setActiveHotspotIndex(stepCounter % totalHotspots)
-        setProgressPercent((prev) => Math.min(95, prev + 18))
-      }, 4200)
+      const totalHotspots = Math.max(1, chapter.hotspots.length)
+      const fallbackDurationMs = Math.max(12000, chapter.durationSec * 1000)
+      const startedAt = Date.now()
+
+      const handleChapterFinished = () => {
+        if (sessionId !== playSessionRef.current) return
+        if (visualTimerRef.current) {
+          window.clearInterval(visualTimerRef.current)
+          visualTimerRef.current = null
+        }
+        if (webAudioTimerRef.current) {
+          window.clearInterval(webAudioTimerRef.current)
+          webAudioTimerRef.current = null
+        }
+        setProgressPercent(100)
+        setActiveHotspotIndex(totalHotspots - 1)
+        setIsPlaying(false)
+        if (autoAdvanceChapters && targetIdx + 1 < roleChapters.length) {
+          window.setTimeout(() => {
+            if (sessionId !== playSessionRef.current) return
+            setChapterIndex(targetIdx + 1)
+            void startChapterNarration(targetRole, targetIdx + 1)
+          }, 1100)
+        }
+      }
+
+      // Smooth visual video timeline fallback (runs while audio loads or when muted)
+      visualTimerRef.current = window.setInterval(() => {
+        if (sessionId !== playSessionRef.current) return
+        const elapsedMs = Date.now() - startedAt
+        const ratio = Math.min(1, elapsedMs / fallbackDurationMs)
+        const pct = Math.max(4, Math.round(ratio * 100))
+        setProgressPercent(pct)
+        const idx = Math.min(totalHotspots - 1, Math.floor(ratio * totalHotspots))
+        setActiveHotspotIndex(idx)
+        if (isMuted && ratio >= 1) {
+          handleChapterFinished()
+        }
+      }, 250)
 
       if (isMuted) {
         return
@@ -1496,42 +1475,22 @@ export function AppVideoGuideModal({
       setIsLoadingAudio(true)
       const ttsData = await fetchTtsSpeechAudio({
         text: chapter.voiceScript,
-        language: 'en',
+        language: 'ml',
         voiceName: 'Orbit',
       })
 
+      // Warm cache for next Malayalam chapter in background
       const nextChapter = roleChapters[targetIdx + 1]
       if (nextChapter) {
         void fetchTtsSpeechAudio({
           text: nextChapter.voiceScript,
-          language: 'en',
+          language: 'ml',
           voiceName: 'Orbit',
         })
       }
 
       if (sessionId !== playSessionRef.current) return
       setIsLoadingAudio(false)
-
-      const handleChapterFinished = () => {
-        if (sessionId !== playSessionRef.current) return
-        if (hotspotTimerRef.current) {
-          window.clearInterval(hotspotTimerRef.current)
-          hotspotTimerRef.current = null
-        }
-        if (webAudioTimerRef.current) {
-          window.clearInterval(webAudioTimerRef.current)
-          webAudioTimerRef.current = null
-        }
-        setProgressPercent(100)
-        setIsPlaying(false)
-        if (autoAdvanceChapters && targetIdx + 1 < roleChapters.length) {
-          window.setTimeout(() => {
-            if (sessionId !== playSessionRef.current) return
-            setChapterIndex(targetIdx + 1)
-            void startChapterNarration(targetRole, targetIdx + 1)
-          }, 900)
-        }
-      }
 
       if (ttsData?.audioBase64) {
         const bytes = base64ToUint8Array(ttsData.audioBase64)
@@ -1561,6 +1520,11 @@ export function AppVideoGuideModal({
             }
 
             if (decodedBuffer && sessionId === playSessionRef.current) {
+              if (visualTimerRef.current) {
+                window.clearInterval(visualTimerRef.current)
+                visualTimerRef.current = null
+              }
+
               const source = sharedAudioCtx.createBufferSource()
               source.buffer = decodedBuffer
               if (isRawFallback && source.detune) {
@@ -1593,6 +1557,11 @@ export function AppVideoGuideModal({
         }
 
         try {
+          if (visualTimerRef.current) {
+            window.clearInterval(visualTimerRef.current)
+            visualTimerRef.current = null
+          }
+
           const blob = new Blob([bytes], { type: ttsData.mimeType || 'audio/mpeg' })
           const blobUrl = URL.createObjectURL(blob)
           objectUrlRef.current = blobUrl
@@ -1604,7 +1573,7 @@ export function AppVideoGuideModal({
           if (isRawFallback) {
             ;(audio as HTMLAudioElement & { preservesPitch?: boolean; webkitPreservesPitch?: boolean }).preservesPitch = false
             ;(audio as HTMLAudioElement & { preservesPitch?: boolean; webkitPreservesPitch?: boolean }).webkitPreservesPitch = false
-            audio.playbackRate = 0.84
+            audio.playbackRate = 0.88
           } else {
             audio.playbackRate = 1.0
           }
@@ -1636,22 +1605,24 @@ export function AppVideoGuideModal({
         try {
           window.speechSynthesis.cancel()
           const utterance = new SpeechSynthesisUtterance(chapter.voiceScript)
-          utterance.lang = 'en-IN'
-          utterance.pitch = 0.92
-          utterance.rate = 0.98
+          utterance.lang = 'ml-IN'
+          utterance.pitch = 0.96
+          utterance.rate = 0.95
           const voices = window.speechSynthesis.getVoices()
-          const indianVoice = voices.find((v) =>
-            v.lang.toLowerCase().startsWith('en-in'),
+          const mlVoice = voices.find((v) =>
+            v.lang.toLowerCase().startsWith('ml'),
           )
-          if (indianVoice) {
-            utterance.voice = indianVoice
+          if (mlVoice) {
+            utterance.voice = mlVoice
           }
           utterance.onend = handleChapterFinished
-          utterance.onerror = handleChapterFinished
+          utterance.onerror = () => {
+            // Keep visual walkthrough running cleanly until completion
+          }
           window.speechSynthesis.speak(utterance)
           return
         } catch {
-          // Ignore speech error
+          // Visual timer continues smoothly
         }
       }
     },
@@ -1663,7 +1634,7 @@ export function AppVideoGuideModal({
     unlockAndroidAudioOnGesture()
     const timer = window.setTimeout(() => {
       void startChapterNarration(initialRole, 0)
-    }, 100)
+    }, 120)
     return () => {
       window.clearTimeout(timer)
       stopAllAudioAndTimers()
@@ -1672,13 +1643,13 @@ export function AppVideoGuideModal({
 
   if (!mounted || typeof document === 'undefined') return null
 
-  const Icon = currentChapter.icon
+  const ChapterIcon = currentChapter.icon
 
   return createPortal(
     <div
       onPointerDown={() => unlockAndroidAudioOnGesture()}
       onTouchStart={() => unlockAndroidAudioOnGesture()}
-      className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 p-2.5 sm:p-4 backdrop-blur-sm animate-in fade-in-0 duration-200"
+      className="fixed inset-0 z-[120] flex items-center justify-center bg-black/80 p-2 sm:p-4 backdrop-blur-sm animate-in fade-in-0 duration-200"
       onClick={() => {
         stopAllAudioAndTimers()
         onClose()
@@ -1687,31 +1658,31 @@ export function AppVideoGuideModal({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="ICS Academy Interactive App Guide"
+        aria-label={GUIDE_UI_TEXT.modalTitle}
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[94dvh] w-full max-w-4xl flex-col overflow-hidden rounded-[28px] bg-popover text-foreground shadow-2xl"
+        className="flex max-h-[95dvh] w-full max-w-5xl flex-col overflow-hidden rounded-[28px] bg-popover text-foreground shadow-2xl"
       >
-        {/* Top Modal Header + Role Switcher */}
+        {/* Top Modal Header + 5 Role Tabs */}
         <div className="flex flex-col gap-3 border-b border-border/40 bg-popover px-4 py-3.5 sm:px-6 sm:py-4">
           <div className="flex items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-2.5">
-              <span className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#7C3AED] via-[#4F46E5] to-[#0095F6] text-white">
+              <span className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#7C3AED] via-[#4F46E5] to-[#0095F6] text-white shadow-sm">
                 <PlayCircle className="size-5" aria-hidden="true" />
               </span>
               <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-bold uppercase tracking-widest text-[#0077CC] dark:text-[#0095F6]">
-                    Interactive Guide
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-malayalam text-[10.5px] font-bold text-[#0077CC] dark:text-[#38BDF8]">
+                    {GUIDE_UI_TEXT.modalTag}
                   </span>
                   {isPlaying && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 font-malayalam text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
                       <span className="size-1.5 rounded-full bg-emerald-500 animate-ping" />
-                      Playing
+                      {GUIDE_UI_TEXT.livePlaying}
                     </span>
                   )}
                 </div>
-                <h2 className="truncate font-display text-base font-bold text-foreground sm:text-lg">
-                  ICS Academy — App Video Guide
+                <h2 className="truncate font-malayalam text-sm font-bold text-foreground sm:text-base">
+                  {GUIDE_UI_TEXT.modalTitle}
                 </h2>
               </div>
             </div>
@@ -1722,45 +1693,48 @@ export function AppVideoGuideModal({
                 stopAllAudioAndTimers()
                 onClose()
               }}
-              aria-label="Close Video Guide"
-              className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted/75 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              aria-label={GUIDE_UI_TEXT.closeLabel}
+              className="flex size-10 shrink-0 items-center justify-center rounded-full bg-muted/75 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
               <X className="size-4" aria-hidden="true" />
             </button>
           </div>
 
-          {/* 4 Role Tabs */}
+          {/* 5 Role Switcher Tabs (Malayalam) */}
           <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {(['principal', 'usthad', 'class-leader', 'student'] as const).map(
-              (r) => {
-                const isSelected = activeRole === r
-                return (
-                  <button
-                    key={r}
-                    type="button"
-                    onClick={() => {
-                      setActiveRole(r)
-                      setChapterIndex(0)
-                      void startChapterNarration(r, 0)
-                    }}
-                    className={cn(
-                      'inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-all active:scale-[0.98]',
-                      isSelected
-                        ? 'bg-[#0095F6] text-white shadow-xs'
-                        : 'bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground',
-                    )}
-                  >
-                    <span>{ROLE_LABELS[r]}</span>
-                  </button>
-                )
-              },
-            )}
+            {ALL_GUIDE_ROLES.map((r) => {
+              const isSelected = activeRole === r
+              return (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => {
+                    setActiveRole(r)
+                    setChapterIndex(0)
+                    void startChapterNarration(r, 0)
+                  }}
+                  className={cn(
+                    'inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3.5 py-1.5 font-malayalam text-xs font-bold whitespace-nowrap shrink-0 transition-all active:scale-[0.98]',
+                    isSelected
+                      ? 'bg-[#0095F6] text-white shadow-sm'
+                      : 'bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground',
+                  )}
+                >
+                  <span>{ROLE_LABELS[r]}</span>
+                </button>
+              )
+            })}
           </div>
+
+          <p className="font-malayalam text-[11px] leading-relaxed text-muted-foreground">
+            <strong className="text-foreground">{ROLE_LABELS[activeRole]}:</strong>{' '}
+            {ROLE_DESCRIPTIONS[activeRole]}
+          </p>
         </div>
 
-        {/* Scrollable Video Player & Step-by-Step Body */}
+        {/* Main Scrollable Content */}
         <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-6">
-          {/* Chapter Pill Selector Bar */}
+          {/* Chapter Selector Strip */}
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {chapters.map((ch, idx) => {
               const active = idx === chapterIndex
@@ -1774,9 +1748,9 @@ export function AppVideoGuideModal({
                     void startChapterNarration(activeRole, idx)
                   }}
                   className={cn(
-                    'inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 transition-all active:scale-[0.98]',
+                    'inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3 py-1.5 font-malayalam text-xs font-semibold whitespace-nowrap shrink-0 transition-all active:scale-[0.98]',
                     active
-                      ? 'bg-[#0095F6]/15 text-[#0077CC] dark:text-[#0095F6]'
+                      ? 'bg-[#0095F6]/15 text-[#0077CC] ring-1 ring-[#0095F6]/40 dark:text-[#38BDF8]'
                       : 'bg-muted/50 text-muted-foreground hover:bg-muted hover:text-foreground',
                   )}
                 >
@@ -1789,223 +1763,170 @@ export function AppVideoGuideModal({
             })}
           </div>
 
-          {/* Interactive Screen Simulator Frame */}
-          <div className="relative overflow-hidden rounded-[24px] bg-gradient-to-br from-black via-[#0B1014] to-[#0B1014] p-4 text-white shadow-xl sm:p-5">
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
-              <div className="flex items-center gap-2.5">
-                <span className="flex size-8 items-center justify-center rounded-xl bg-[#0095F6]/20 text-[#0095F6]">
-                  <Icon className="size-4" aria-hidden="true" />
-                </span>
-                <div>
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-[#0095F6]">
-                    {currentChapter.badge}
-                  </p>
-                  <h3 className="text-sm font-bold text-white sm:text-base">
-                    {currentChapter.title}
-                  </h3>
+          {/* 2-Column Responsive Walkthrough Layout: Left Live Video Phone + Right Interactive Steps & Malayalam Transcript */}
+          <div className="grid gap-4 lg:grid-cols-[330px_1fr] lg:items-start">
+            {/* Left: Animated Phone Video Stage */}
+            <InteractivePhoneVideoStage
+              chapter={currentChapter}
+              role={activeRole}
+              activeStepIndex={activeHotspotIndex}
+              isPlaying={isPlaying}
+              isLoadingAudio={isLoadingAudio}
+              isMuted={isMuted}
+              progressPercent={progressPercent}
+              onTogglePlay={() => {
+                if (isPlaying) {
+                  stopAllAudioAndTimers()
+                } else {
+                  void startChapterNarration(activeRole, chapterIndex)
+                }
+              }}
+              onReplay={() => void startChapterNarration(activeRole, chapterIndex)}
+              onToggleMute={() => {
+                const nextMuted = !isMuted
+                setIsMuted(nextMuted)
+                if (nextMuted) {
+                  if (audioRef.current) audioRef.current.pause()
+                  if (webAudioSourceRef.current) {
+                    try {
+                      webAudioSourceRef.current.stop()
+                    } catch {
+                      // Ignore
+                    }
+                  }
+                  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+                    window.speechSynthesis.cancel()
+                  }
+                }
+              }}
+              onSeekStep={(idx) => {
+                setActiveHotspotIndex(idx)
+                const pct = Math.round(
+                  ((idx + 0.5) / Math.max(1, currentChapter.hotspots.length)) * 100,
+                )
+                setProgressPercent(pct)
+              }}
+            />
+
+            {/* Right: Feature Title, Interactive Step Cards & Voice Transcript */}
+            <div className="space-y-3.5">
+              {/* Active Feature Header Card */}
+              <div className="rounded-2xl border border-border/50 bg-card/80 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[#0095F6]/15 text-[#0077CC] dark:text-[#38BDF8]">
+                      <ChapterIcon className="size-4.5" aria-hidden="true" />
+                    </span>
+                    <div>
+                      <p className="font-malayalam text-[10.5px] font-bold text-[#0077CC] dark:text-[#38BDF8]">
+                        {currentChapter.badge} • {GUIDE_UI_TEXT.chapterProgress}{' '}
+                        {chapterIndex + 1}/{chapters.length}
+                      </p>
+                      <h3 className="font-malayalam text-sm font-bold text-foreground sm:text-base">
+                        {currentChapter.title}
+                      </h3>
+                    </div>
+                  </div>
+                </div>
+
+                <p className="mt-2.5 rounded-xl bg-[#0095F6]/10 p-3 font-malayalam text-xs leading-relaxed text-foreground">
+                  <strong className="text-[#0077CC] dark:text-[#38BDF8]">
+                    {GUIDE_UI_TEXT.overviewLabel}{' '}
+                  </strong>
+                  {currentChapter.purpose}
+                </p>
+              </div>
+
+              {/* Clickable Step-by-Step Cards */}
+              <div className="space-y-2">
+                <p className="px-1 font-malayalam text-[11px] font-bold text-muted-foreground">
+                  {GUIDE_UI_TEXT.stepsHeading}
+                </p>
+
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {currentChapter.hotspots.map((spot, idx) => {
+                    const isFocused = idx === activeHotspotIndex
+                    return (
+                      <button
+                        key={spot.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveHotspotIndex(idx)
+                          const pct = Math.round(
+                            ((idx + 0.5) / Math.max(1, currentChapter.hotspots.length)) * 100,
+                          )
+                          setProgressPercent(pct)
+                        }}
+                        className={cn(
+                          'flex flex-col justify-between gap-1.5 rounded-2xl border p-3 text-left transition-all active:scale-[0.99]',
+                          isFocused
+                            ? 'border-[#0095F6] bg-[#0095F6]/10 shadow-sm'
+                            : 'border-border/50 bg-card/60 hover:bg-muted/60',
+                        )}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={cn(
+                              'inline-flex items-center gap-1 rounded-lg px-2 py-0.5 font-malayalam text-[10.5px] font-bold text-white',
+                              spot.tone === 'red'
+                                ? 'bg-red-500'
+                                : spot.tone === 'cyan'
+                                  ? 'bg-[#4F46E5]'
+                                  : spot.tone === 'amber'
+                                    ? 'bg-amber-600'
+                                    : 'bg-[#0095F6]',
+                            )}
+                          >
+                            {GUIDE_UI_TEXT.stepPrefix} {spot.stepNumber}: {spot.buttonLabel}
+                          </span>
+
+                          {isFocused && (
+                            <span className="font-malayalam text-[10px] font-bold text-[#0077CC] dark:text-[#38BDF8]">
+                              ● ലൈവ്
+                            </span>
+                          )}
+                        </div>
+
+                        <p className="font-malayalam text-xs font-bold text-foreground">
+                          {spot.title}
+                        </p>
+                        <p className="font-malayalam text-[11.5px] leading-relaxed text-muted-foreground">
+                          {spot.action}
+                        </p>
+                      </button>
+                    )
+                  })}
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
-                {isPlaying && (
-                  <div
-                    aria-hidden="true"
-                    className="hidden sm:flex h-6 items-center gap-0.5 rounded-full bg-[#0095F6]/15 px-2.5"
-                  >
-                    {[40, 85, 55, 95, 60, 80, 45, 90, 65, 50].map((h, i) => (
-                      <span
-                        key={i}
-                        style={{ height: `${h}%` }}
-                        className="w-1 rounded-full bg-[#0095F6] animate-pulse"
-                      />
-                    ))}
-                  </div>
-                )}
+              {/* Malayalam Voice Script + Auto-Play Toggle */}
+              <div className="rounded-2xl border border-border/50 bg-muted/40 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
+                  <span className="font-malayalam text-[11px] font-bold text-[#7C3AED] dark:text-[#A78BFA]">
+                    {GUIDE_UI_TEXT.voiceTranscriptLabel}
+                  </span>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (isPlaying) {
-                      stopAllAudioAndTimers()
-                    } else {
-                      void startChapterNarration(activeRole, chapterIndex)
-                    }
-                  }}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#0095F6] px-3.5 text-xs font-bold text-white transition-transform hover:bg-[#0077CC] active:scale-95"
-                >
-                  {isLoadingAudio ? (
-                    <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-                  ) : isPlaying ? (
-                    <Pause className="size-3.5" aria-hidden="true" />
-                  ) : (
-                    <Play className="size-3.5" aria-hidden="true" />
-                  )}
-                  <span>{isPlaying ? 'Pause' : 'Play Audio'}</span>
-                </button>
+                  <label className="inline-flex cursor-pointer items-center gap-2 font-malayalam text-[11px] font-semibold text-muted-foreground">
+                    <input
+                      type="checkbox"
+                      checked={autoAdvanceChapters}
+                      onChange={(e) => setAutoAdvanceChapters(e.target.checked)}
+                      className="size-4 accent-[#0095F6]"
+                    />
+                    <span>{GUIDE_UI_TEXT.autoPlayNext}</span>
+                  </label>
+                </div>
 
-                <button
-                  type="button"
-                  onClick={() => void startChapterNarration(activeRole, chapterIndex)}
-                  title="Replay Voice"
-                  className="flex size-8 items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20"
-                >
-                  <RotateCcw className="size-3.5" aria-hidden="true" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    const nextMuted = !isMuted
-                    setIsMuted(nextMuted)
-                    if (nextMuted && audioRef.current) {
-                      audioRef.current.pause()
-                    }
-                  }}
-                  title={isMuted ? 'Unmute Audio' : 'Mute Audio'}
-                  className="flex size-8 items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20"
-                >
-                  {isMuted ? (
-                    <VolumeX className="size-3.5 text-red-400" aria-hidden="true" />
-                  ) : (
-                    <Volume2 className="size-3.5 text-[#0095F6]" aria-hidden="true" />
-                  )}
-                </button>
+                <p className="font-malayalam text-xs leading-relaxed text-foreground/90">
+                  {currentChapter.voiceScript}
+                </p>
               </div>
-            </div>
-
-            {/* Interactive Hotspots */}
-            <div className="grid gap-3 sm:grid-cols-2">
-              {currentChapter.hotspots.map((spot, idx) => {
-                const isFocused = idx === activeHotspotIndex
-                const toneClasses =
-                  spot.tone === 'red'
-                    ? isFocused
-                      ? 'bg-red-500/25 shadow-md'
-                      : 'bg-white/[0.05] hover:bg-white/[0.09]'
-                    : spot.tone === 'cyan'
-                      ? isFocused
-                        ? 'bg-[#4F46E5]/25 shadow-md'
-                        : 'bg-white/[0.05] hover:bg-white/[0.09]'
-                      : spot.tone === 'amber'
-                        ? isFocused
-                          ? 'bg-amber-500/22 shadow-md'
-                          : 'bg-white/[0.05] hover:bg-white/[0.09]'
-                        : isFocused
-                          ? 'bg-[#0095F6]/22 shadow-md'
-                          : 'bg-white/[0.05] hover:bg-white/[0.09]'
-
-                return (
-                  <button
-                    key={spot.id}
-                    type="button"
-                    onClick={() => setActiveHotspotIndex(idx)}
-                    className={cn(
-                      'relative flex flex-col justify-between gap-2 rounded-2xl p-3.5 text-left transition-all duration-200 outline-none active:scale-[0.99]',
-                      toneClasses,
-                    )}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className={cn(
-                          'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold text-white',
-                          spot.tone === 'red'
-                            ? 'bg-red-500'
-                            : spot.tone === 'cyan'
-                              ? 'bg-[#4F46E5]'
-                              : spot.tone === 'amber'
-                                ? 'bg-amber-500'
-                                : 'bg-[#0095F6]',
-                        )}
-                      >
-                        <span>Step {spot.stepNumber}:</span>
-                        <span>{spot.buttonLabel}</span>
-                      </span>
-
-                      {isFocused && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-bold text-[#60B6FF] animate-bounce">
-                          <span>Active</span>
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="mt-1">
-                      <p className="text-sm font-bold text-white">
-                        {spot.title}
-                      </p>
-                      <p className="mt-1 text-xs leading-relaxed text-slate-200">
-                        {spot.action}
-                      </p>
-                    </div>
-                  </button>
-                )
-              })}
-            </div>
-
-            {/* Progress Bar */}
-            <div className="mt-4 flex flex-col gap-1.5">
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                <div
-                  style={{ width: `${progressPercent}%` }}
-                  className="h-full rounded-full bg-gradient-to-r from-[#7C3AED] via-[#4F46E5] to-[#0095F6] transition-all duration-300"
-                />
-              </div>
-              <div className="flex items-center justify-between text-[11px] text-slate-300">
-                <span>
-                  Now Showing:{' '}
-                  <strong className="text-[#60B6FF]">
-                    Step {currentHotspot.stepNumber} — {currentHotspot.title}
-                  </strong>
-                </span>
-                <span>
-                  Chapter {chapterIndex + 1} / {chapters.length}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Transcript & Purpose Card */}
-          <div className="rounded-2xl bg-muted/45 p-4 sm:p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/40 pb-3">
-              <div>
-                <span className="text-[11px] font-bold uppercase tracking-wider text-[#0077CC] dark:text-[#0095F6]">
-                  Audio Transcript &amp; Summary
-                </span>
-                <h4 className="mt-0.5 text-base font-bold text-foreground">
-                  {currentChapter.title}
-                </h4>
-              </div>
-
-              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-muted-foreground">
-                <input
-                  type="checkbox"
-                  checked={autoAdvanceChapters}
-                  onChange={(e) => setAutoAdvanceChapters(e.target.checked)}
-                  className="size-4 accent-[#0095F6]"
-                />
-                <span>Auto-Play Next</span>
-              </label>
-            </div>
-
-            <div className="mt-3 space-y-2.5 text-xs leading-relaxed sm:text-sm">
-              <p className="rounded-2xl bg-[#0095F6]/10 p-3 font-medium text-foreground">
-                <strong className="text-[#0077CC] dark:text-[#0095F6]">
-                  Overview:{' '}
-                </strong>
-                {currentChapter.purpose}
-              </p>
-
-              <p className="rounded-2xl bg-card/80 p-3.5 leading-6 text-foreground/90">
-                <strong className="text-[#7C3AED] dark:text-[#A78BFA]">
-                  Narration:{' '}
-                </strong>
-                {currentChapter.voiceScript}
-              </p>
             </div>
           </div>
         </div>
 
-        {/* Bottom Navigation Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/40 bg-popover px-4 py-3.5 sm:px-6">
+        {/* Bottom Thumb-Friendly Navigation Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/40 bg-popover px-4 py-3 sm:px-6">
           <button
             type="button"
             disabled={chapterIndex === 0}
@@ -2014,37 +1935,13 @@ export function AppVideoGuideModal({
               setChapterIndex(prevIdx)
               void startChapterNarration(activeRole, prevIdx)
             }}
-            className="inline-flex h-10 items-center gap-1.5 rounded-full bg-muted/75 px-4 text-xs font-semibold text-foreground transition-colors hover:bg-muted disabled:opacity-40"
+            className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-muted/75 px-3.5 font-malayalam text-xs font-semibold text-foreground transition-colors hover:bg-muted disabled:opacity-40"
           >
             <ChevronLeft className="size-4" aria-hidden="true" />
-            <span>Previous</span>
+            <span>{GUIDE_UI_TEXT.prevFeature}</span>
           </button>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                if (isPlaying) {
-                  stopAllAudioAndTimers()
-                } else {
-                  void startChapterNarration(activeRole, chapterIndex)
-                }
-              }}
-              className="inline-flex h-10 items-center gap-2 rounded-full bg-gradient-to-r from-[#7C3AED] via-[#4F46E5] to-[#0095F6] px-4 text-xs font-bold text-white shadow-sm transition-transform active:scale-95"
-            >
-              {isPlaying ? (
-                <>
-                  <Pause className="size-4" aria-hidden="true" />
-                  <span>Pause</span>
-                </>
-              ) : (
-                <>
-                  <Volume2 className="size-4" aria-hidden="true" />
-                  <span>Play</span>
-                </>
-              )}
-            </button>
-
             {chapterIndex + 1 < chapters.length ? (
               <button
                 type="button"
@@ -2053,9 +1950,9 @@ export function AppVideoGuideModal({
                   setChapterIndex(nextIdx)
                   void startChapterNarration(activeRole, nextIdx)
                 }}
-                className="inline-flex h-10 items-center gap-1.5 rounded-full bg-[#0095F6]/15 px-4 text-xs font-bold text-[#0077CC] dark:text-[#0095F6] transition-colors hover:bg-[#0095F6] hover:text-white"
+                className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-[#0095F6] px-4 font-malayalam text-xs font-bold text-white shadow-sm transition-colors hover:bg-[#0077CC] active:scale-95"
               >
-                <span>Next</span>
+                <span>{GUIDE_UI_TEXT.nextFeature}</span>
                 <ChevronRight className="size-4" aria-hidden="true" />
               </button>
             ) : (
@@ -2065,10 +1962,10 @@ export function AppVideoGuideModal({
                   stopAllAudioAndTimers()
                   onClose()
                 }}
-                className="inline-flex h-10 items-center gap-1.5 rounded-full bg-[#0095F6] px-4 text-xs font-bold text-white hover:bg-[#0077CC]"
+                className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-emerald-600 px-4 font-malayalam text-xs font-bold text-white hover:bg-emerald-700 active:scale-95"
               >
                 <CheckCircle2 className="size-4" aria-hidden="true" />
-                <span>Done</span>
+                <span>{GUIDE_UI_TEXT.done}</span>
               </button>
             )}
           </div>

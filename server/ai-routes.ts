@@ -2020,6 +2020,7 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
           const payload = {
             audioBase64: finalMp3.toString('base64'),
             mimeType: 'audio/mpeg',
+            voiceUsed: 'fallback-raw',
           }
           if (ttsCache.size > 100) {
             const firstKey = ttsCache.keys().next().value

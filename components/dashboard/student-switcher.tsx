@@ -403,11 +403,11 @@ export function StudentSwitcher({ student }: StudentSwitcherProps) {
                 <PlayCircle className="size-4" aria-hidden="true" />
               </span>
               <span className="flex flex-col leading-tight min-w-0">
-                <span className="truncate text-xs font-bold text-foreground">
-                  App Video Guide
+                <span className="truncate font-malayalam text-xs font-bold text-foreground">
+                  ആപ്പ് വീഡിയോ ഗൈഡ്
                 </span>
-                <span className="truncate text-[10.5px] font-medium text-[#0077CC] dark:text-[#38BDF8]">
-                  Voice Guide • Screen Demo
+                <span className="truncate font-malayalam text-[10.5px] font-medium text-[#0077CC] dark:text-[#38BDF8]">
+                  മലയാളം വോയിസ് • സ്ക്രീൻ ഡെമോ
                 </span>
               </span>
             </span>
@@ -762,11 +762,11 @@ export function UsthadSwitcher({ usthad }: { usthad: ClassUsthad }) {
                 <PlayCircle className="size-4" aria-hidden="true" />
               </span>
               <span className="flex flex-col leading-tight min-w-0">
-                <span className="truncate text-xs font-bold text-foreground">
-                  App Video Guide
+                <span className="truncate font-malayalam text-xs font-bold text-foreground">
+                  ആപ്പ് വീഡിയോ ഗൈഡ്
                 </span>
-                <span className="truncate text-[10.5px] font-medium text-[#0077CC] dark:text-[#38BDF8]">
-                  Voice Guide • Screen Demo
+                <span className="truncate font-malayalam text-[10.5px] font-medium text-[#0077CC] dark:text-[#38BDF8]">
+                  മലയാളം വോയിസ് • സ്ക്രീൻ ഡെമോ
                 </span>
               </span>
             </span>
@@ -1174,11 +1174,11 @@ export function PrincipalSwitcher({ principal }: { principal: PrincipalProfile }
                 <PlayCircle className="size-4" aria-hidden="true" />
               </span>
               <span className="flex flex-col leading-tight min-w-0">
-                <span className="truncate text-xs font-bold text-foreground">
-                  App Video Guide
+                <span className="truncate font-malayalam text-xs font-bold text-foreground">
+                  ആപ്പ് വീഡിയോ ഗൈഡ്
                 </span>
-                <span className="truncate text-[10.5px] font-medium text-[#0077CC] dark:text-[#38BDF8]">
-                  Voice Guide • Screen Demo
+                <span className="truncate font-malayalam text-[10.5px] font-medium text-[#0077CC] dark:text-[#38BDF8]">
+                  മലയാളം വോയിസ് • സ്ക്രീൻ ഡെമോ
                 </span>
               </span>
             </span>
@@ -1240,6 +1240,7 @@ export function PrincipalSwitcher({ principal }: { principal: PrincipalProfile }
 
 export function InstitutionManagerSwitcher({ onSignOut }: { onSignOut: () => void }) {
   const [open, setOpen] = useState(false)
+  const [guideOpen, setGuideOpen] = useState(false)
   const [photoModalOpen, setPhotoModalOpen] = useState(false)
   const [editingCreds, setEditingCreds] = useState(false)
   const [savingCreds, setSavingCreds] = useState(false)
@@ -1542,6 +1543,31 @@ export function InstitutionManagerSwitcher({ onSignOut }: { onSignOut: () => voi
             </div>
           </dl>
 
+          <button
+            type="button"
+            onClick={() => {
+              unlockAndroidAudioOnGesture()
+              setOpen(false)
+              setGuideOpen(true)
+            }}
+            className="mb-2 flex h-12 w-full items-center justify-between gap-2 rounded-2xl bg-gradient-to-r from-[#7C3AED]/15 via-[#4F46E5]/15 to-[#0095F6]/15 px-3.5 text-left transition-all duration-150 outline-none hover:from-[#7C3AED]/25 hover:to-[#0095F6]/25 active:scale-[0.98]"
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-tr from-[#7C3AED] to-[#0095F6] text-white">
+                <PlayCircle className="size-4" aria-hidden="true" />
+              </span>
+              <span className="flex flex-col leading-tight min-w-0">
+                <span className="truncate font-malayalam text-xs font-bold text-foreground">
+                  ആപ്പ് വീഡിയോ ഗൈഡ്
+                </span>
+                <span className="truncate font-malayalam text-[10.5px] font-medium text-[#0077CC] dark:text-[#38BDF8]">
+                  മലയാളം വോയിസ് • സ്ക്രീൻ ഡെമോ
+                </span>
+              </span>
+            </span>
+            <Volume2 className="size-4 shrink-0 text-[#0095F6] animate-pulse" aria-hidden="true" />
+          </button>
+
           {isAssistant && activeManager.usthadId ? (
             <button
               type="button"
@@ -1572,6 +1598,13 @@ export function InstitutionManagerSwitcher({ onSignOut }: { onSignOut: () => voi
             Log out
           </button>
         </div>
+      ) : null}
+
+      {guideOpen ? (
+        <AppVideoGuideModal
+          onClose={() => setGuideOpen(false)}
+          initialRole="manager"
+        />
       ) : null}
 
       {isAssistant && activeManager.usthadId ? (

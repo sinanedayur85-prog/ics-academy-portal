@@ -592,15 +592,16 @@ export async function fetchTtsSpeechAudio(payload: {
 
   const voiceName = payload.voiceName ?? 'Orbit'
   const lang = payload.language ?? 'ml'
-  const cacheKey = `orbit-v4:${voiceName}:${lang}:${clean}`
+  const cacheKey = `orbit-v5:${voiceName}:${lang}:${clean}`
   const cached = clientTtsAudioCache.get(cacheKey)
   if (cached) return cached
 
   const urls = getCandidateApiUrls('/api/ai/tts')
+  let fallbackResult: { audioBase64: string; mimeType: string; voiceUsed?: string } | null = null
 
   for (const url of urls) {
     const controller = new AbortController()
-    const timeoutId = setTimeout(() => controller.abort(), 20000)
+    const timeoutId = setTimeout(() => controller.abort(), 26000)
 
     try {
       const res = await fetch(url, {
@@ -623,18 +624,29 @@ export async function fetchTtsSpeechAudio(payload: {
           voiceUsed?: string
         }
         if (data?.audioBase64) {
+          const resolvedVoice = data.voiceUsed || 'fallback-raw'
           const result = {
             audioBase64: data.audioBase64,
             mimeType: data.mimeType || 'audio/mpeg',
-            voiceUsed: data.voiceUsed || voiceName,
+            voiceUsed: resolvedVoice,
           }
-          clientTtsAudioCache.set(cacheKey, result)
-          return result
+          if (resolvedVoice !== 'fallback-raw') {
+            clientTtsAudioCache.set(cacheKey, result)
+            return result
+          }
+          if (!fallbackResult) {
+            fallbackResult = result
+          }
         }
       }
     } catch {
       clearTimeout(timeoutId)
     }
+  }
+
+  if (fallbackResult) {
+    clientTtsAudioCache.set(cacheKey, fallbackResult)
+    return fallbackResult
   }
 
   return null
