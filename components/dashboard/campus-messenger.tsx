@@ -29,11 +29,15 @@ import {
   Crown,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   FileText,
   Forward,
   Image as ImageIcon,
   Info,
+  KeyRound,
   ListPlus,
+  Loader2,
   Lock,
   MapPin,
   MessageSquarePlus,
@@ -86,9 +90,11 @@ import {
   compareAcademyClassOrder,
   ensureCleanLaunchStorage,
   getCanonicalUsthadId,
+  hasAccountCustomPassword,
   publishCampusNotification,
   pullCampusStateFromServer,
   students,
+  verifyAccountPassword,
   type ClassUsthad,
   type PrincipalProfile,
   type Student,
@@ -121,6 +127,7 @@ import {
   saveChatLocalReadMap,
 } from '@/components/dashboard/use-nav-badges'
 import { cn } from '@/lib/utils'
+import { verifyPasswordHash } from '@/lib/password-hash'
 import { BACK_PRIORITY, useBackHandler } from '@/lib/app-back-navigation'
 import {
   type CampusMessengerProps,
@@ -128,6 +135,7 @@ import {
   type ChatContactMeta,
   type ChatCustomList,
   type ChatLocationMeta,
+  type ChatLockConfig,
   type ChatMessage,
   type ChatPollMeta,
   type ChatPollOption,
@@ -143,6 +151,7 @@ import {
 } from '@/components/dashboard/messenger/types'
 import {
   CHAT_SYNC_BASES,
+  DEFAULT_CHAT_LOCK_CONFIG,
   DEFAULT_CHAT_SETTINGS,
   LOCAL_CHAT_MESSAGES_KEY,
   LOCAL_CHAT_META_KEY,
@@ -167,6 +176,7 @@ import {
   getIstDayNumber,
   getMessengerAvatarText,
   getOrderedChatSyncBases,
+  loadChatLockConfig,
   loadChatSettings,
   loadLocalMessages,
   loadLocalMeta,
@@ -176,8 +186,10 @@ import {
   playSubtleSendSound,
   prepareMediaUrlForFirestore,
   resolveActorDirectoryProfile,
+  sanitizeChatLockConfig,
   sanitizeFirestoreDocId,
   sanitizeTimestampMap,
+  saveChatLockConfig,
   stripUndefinedForRtdb,
 } from '@/components/dashboard/messenger/helpers'
 import {
@@ -306,8 +318,23 @@ export function CampusMessenger({
   const [presenceMap, setPresenceMap] = useState<Record<string, ChatPresenceEntry>>({})
   const [typingMap, setTypingMap] = useState<Record<string, Record<string, ChatTypingEntry>>>({})
 
-  // User Chat Settings State
+  // User Chat Settings State & Per-User Chat Lock
   const [chatSettings, setChatSettings] = useState<ChatUserSettings>(() => loadChatSettings())
+  const [chatLockConfig, setChatLockConfig] = useState<ChatLockConfig>(() =>
+    loadChatLockConfig(actor.id),
+  )
+  const [isChatLocked, setIsChatLocked] = useState<boolean>(() => {
+    const initial = loadChatLockConfig(actor.id)
+    return Boolean(initial.enabled && initial.passcodeHash)
+  })
+  const [unlockPasscodeInput, setUnlockPasscodeInput] = useState('')
+  const [showUnlockPasscode, setShowUnlockPasscode] = useState(false)
+  const [unlockError, setUnlockError] = useState<string | null>(null)
+  const [unlockBusy, setUnlockBusy] = useState(false)
+  const [showForgotPasscodeReset, setShowForgotPasscodeReset] = useState(false)
+  const [forgotAccountPasswordInput, setForgotAccountPasswordInput] = useState('')
+  const [showForgotAccountPassword, setShowForgotAccountPassword] = useState(false)
+  const chatLockConfigRef = useRef<ChatLockConfig>(chatLockConfig)
   const [showSettingsModal, setShowSettingsModal] = useState(false)
   const [settingsToast, setSettingsToast] = useState<string | null>(null)
   const [deviceSyncBusy, setDeviceSyncBusy] = useState(false)
@@ -315,6 +342,23 @@ export function CampusMessenger({
   const [cloudCleanupBusy, setCloudCleanupBusy] = useState(false)
   const messagesByRoomRef = useRef<Record<string, ChatMessage[]>>(messagesByRoom)
   const idbHydratedRef = useRef(false)
+
+  useEffect(() => {
+    chatLockConfigRef.current = chatLockConfig
+  }, [chatLockConfig])
+
+  useEffect(() => {
+    const loaded = loadChatLockConfig(actor.id)
+    chatLockConfigRef.current = loaded
+    setChatLockConfig(loaded)
+    setIsChatLocked(Boolean(loaded.enabled && loaded.passcodeHash))
+    setUnlockPasscodeInput('')
+    setShowUnlockPasscode(false)
+    setUnlockError(null)
+    setShowForgotPasscodeReset(false)
+    setForgotAccountPasswordInput('')
+    setShowForgotAccountPassword(false)
+  }, [actor.id])
 
   // Instagram-Style 24h Statuses, Chat-Only Public Names (Option B), Saved Contact Nicknames (Option A), Profile Sheet & Group Info Modal
   const [statusesByActor, setStatusesByActor] = useState<Record<string, CampusChatStatus[]>>({})
@@ -398,7 +442,35 @@ export function CampusMessenger({
       : isDesktopViewport
         ? true
         : (mobileTabActive ?? true)
-  const isConversationPaneOpen = isTabShown && (isDesktopViewport || mobileShowChatPane)
+  const isChatLockActive = Boolean(chatLockConfig.enabled && chatLockConfig.passcodeHash)
+  const isChatScreenLocked = isChatLockActive && isChatLocked
+  const isConversationPaneOpen =
+    isTabShown && !isChatScreenLocked && (isDesktopViewport || mobileShowChatPane)
+
+  const wasTabShownRef = useRef<boolean>(isTabShown)
+  useEffect(() => {
+    const wasShown = wasTabShownRef.current
+    wasTabShownRef.current = isTabShown
+    if (
+      wasShown &&
+      !isTabShown &&
+      isChatLockActive &&
+      chatLockConfig.autoLockOnLeave !== false
+    ) {
+      setIsChatLocked(true)
+      setShowSettingsModal(false)
+      setShowNewChatModal(false)
+      setShowStarredModal(false)
+      setShowGroupInfoModal(false)
+      setProfileSheetTarget(null)
+      setShowChatMoreMenu(false)
+      setShowAttachMenu(false)
+      setUnlockPasscodeInput('')
+      setUnlockError(null)
+      setShowForgotPasscodeReset(false)
+      setForgotAccountPasswordInput('')
+    }
+  }, [isTabShown, isChatLockActive, chatLockConfig.autoLockOnLeave])
 
   const knownPresenceIdsRef = useRef<Set<string>>(new Set())
   const knownMetaIdsRef = useRef<Set<string>>(new Set())
@@ -625,6 +697,7 @@ export function CampusMessenger({
     shortcutRoomIds: string[]
     customLists: ChatCustomList[]
     chatSettings: ChatUserSettings
+    chatLock: ChatLockConfig
   }>({
     deletedMessageIds: deletedForMeIds,
     clearedRoomAtMs,
@@ -632,6 +705,7 @@ export function CampusMessenger({
     shortcutRoomIds,
     customLists,
     chatSettings,
+    chatLock: chatLockConfig,
   })
 
   useEffect(() => {
@@ -642,8 +716,17 @@ export function CampusMessenger({
       shortcutRoomIds,
       customLists,
       chatSettings,
+      chatLock: chatLockConfig,
     }
-  }, [deletedForMeIds, clearedRoomAtMs, localStarredIds, shortcutRoomIds, customLists, chatSettings])
+  }, [
+    deletedForMeIds,
+    clearedRoomAtMs,
+    localStarredIds,
+    shortcutRoomIds,
+    customLists,
+    chatSettings,
+    chatLockConfig,
+  ])
 
   const syncUserStateToFirestore = useCallback(
     async (
@@ -654,6 +737,7 @@ export function CampusMessenger({
         shortcutRoomIds: string[]
         customLists: ChatCustomList[]
         chatSettings: ChatUserSettings
+        chatLock: ChatLockConfig
       }>,
     ) => {
       if (!actor.id) return
@@ -691,6 +775,7 @@ export function CampusMessenger({
         chatWallpaper: merged.chatSettings.chatWallpaper || 'default',
         defaultImageQuality: merged.chatSettings.defaultImageQuality || 'standard',
       }
+      const cleanChatLock = sanitizeChatLockConfig(merged.chatLock ?? DEFAULT_CHAT_LOCK_CONFIG)
 
       const userStateRef = rtdbRef(rtdb, `campusMessengerUserState/${sanitizeRtdbKey(actor.id)}`)
       const updatePayload = stripUndefinedForRtdb({
@@ -702,6 +787,7 @@ export function CampusMessenger({
         shortcutRoomIds: boundedShortcuts,
         customLists: boundedLists,
         chatSettings: cleanSettings,
+        chatLock: cleanChatLock,
         contactNicknamesJson: JSON.stringify(contactNicknames),
         updatedAtMs: nowMs,
       })
@@ -909,6 +995,20 @@ export function CampusMessenger({
                   ? s.defaultImageQuality
                   : prev.defaultImageQuality,
             }))
+          }
+          if (data.chatLock && typeof data.chatLock === 'object') {
+            const remoteLock = sanitizeChatLockConfig(data.chatLock)
+            const localLock = chatLockConfigRef.current
+            if ((remoteLock.updatedAtMs || 0) > (localLock.updatedAtMs || 0)) {
+              saveChatLockConfig(actor.id, remoteLock)
+              chatLockConfigRef.current = remoteLock
+              setChatLockConfig(remoteLock)
+              if (remoteLock.enabled && remoteLock.passcodeHash && !localLock.enabled) {
+                setIsChatLocked(true)
+              } else if (!remoteLock.enabled) {
+                setIsChatLocked(false)
+              }
+            }
           }
         }
       },
@@ -1396,6 +1496,115 @@ export function CampusMessenger({
       void syncUserStateToFirestore({ chatSettings: next })
       return next
     })
+  }
+
+  const handleSaveChatLockConfig = useCallback(
+    (next: ChatLockConfig, toastMessage?: string) => {
+      const clean = sanitizeChatLockConfig({
+        ...next,
+        updatedAtMs: next.updatedAtMs || Date.now(),
+      })
+      saveChatLockConfig(actor.id, clean)
+      chatLockConfigRef.current = clean
+      setChatLockConfig(clean)
+      if (!clean.enabled) {
+        setIsChatLocked(false)
+      }
+      void syncUserStateToFirestore({ chatLock: clean })
+      if (toastMessage) {
+        setSettingsToast(toastMessage)
+        window.setTimeout(() => setSettingsToast(null), 3500)
+      }
+    },
+    [actor.id, syncUserStateToFirestore],
+  )
+
+  const handleLockChatNow = useCallback(() => {
+    if (!chatLockConfigRef.current.enabled || !chatLockConfigRef.current.passcodeHash) return
+    setShowSettingsModal(false)
+    setShowNewChatModal(false)
+    setShowStarredModal(false)
+    setShowGroupInfoModal(false)
+    setProfileSheetTarget(null)
+    setShowChatMoreMenu(false)
+    setShowAttachMenu(false)
+    setMobileShowChatPane(false)
+    setUnlockPasscodeInput('')
+    setShowUnlockPasscode(false)
+    setUnlockError(null)
+    setShowForgotPasscodeReset(false)
+    setForgotAccountPasswordInput('')
+    setShowForgotAccountPassword(false)
+    setIsChatLocked(true)
+  }, [])
+
+  const accountPasswordKey = actor.role === 'principal' ? 'principal' : actor.id
+  const canResetChatLockWithAccountPassword = useMemo(() => {
+    void academyConfigVersion
+    return hasAccountCustomPassword(accountPasswordKey)
+  }, [accountPasswordKey, academyConfigVersion])
+
+  const handleUnlockChatSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (unlockBusy) return
+    const clean = unlockPasscodeInput.trim()
+    if (!clean) {
+      setUnlockError('Enter your Chat Lock passcode.')
+      return
+    }
+    setUnlockBusy(true)
+    setUnlockError(null)
+    try {
+      const res = await verifyPasswordHash(clean, chatLockConfig.passcodeHash)
+      if (!res.matched) {
+        setUnlockError('Incorrect passcode. Please try again.')
+        return
+      }
+      setUnlockPasscodeInput('')
+      setShowUnlockPasscode(false)
+      setShowForgotPasscodeReset(false)
+      setForgotAccountPasswordInput('')
+      setIsChatLocked(false)
+    } catch {
+      setUnlockError('Could not verify passcode. Please try again.')
+    } finally {
+      setUnlockBusy(false)
+    }
+  }
+
+  const handleForgotPasscodeResetSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (unlockBusy || !canResetChatLockWithAccountPassword) return
+    const cleanPwd = forgotAccountPasswordInput.trim()
+    if (!cleanPwd) {
+      setUnlockError('Enter your account login password to reset Chat Lock.')
+      return
+    }
+    setUnlockBusy(true)
+    setUnlockError(null)
+    try {
+      const ok = await verifyAccountPassword(accountPasswordKey, cleanPwd)
+      if (!ok) {
+        setUnlockError('Incorrect account login password.')
+        return
+      }
+      handleSaveChatLockConfig({
+        enabled: false,
+        passcodeHash: '',
+        autoLockOnLeave: true,
+        updatedAtMs: Date.now(),
+      })
+      setUnlockPasscodeInput('')
+      setForgotAccountPasswordInput('')
+      setShowForgotPasscodeReset(false)
+      setShowForgotAccountPassword(false)
+      setIsChatLocked(false)
+      showToast('Chat Lock removed via account password')
+    } catch {
+      setUnlockError('Verification failed. Please try again.')
+    } finally {
+      setUnlockBusy(false)
+    }
   }
 
   // Real-Time Server Sync Helper
@@ -4061,7 +4270,7 @@ export function CampusMessenger({
   // 1. Lightbox / Full-Screen Photo Preview / Status Viewer -> closes overlay first
   // 2. Open Messenger modals / selection mode / attach menu / edit mode -> closes first
   // 3. Active Chat conversation -> returns to Messenger Chat List
-  useBackHandler(BACK_PRIORITY.LIGHTBOX, isTabShown, () => {
+  useBackHandler(BACK_PRIORITY.LIGHTBOX, isTabShown && !isChatScreenLocked, () => {
     if (showPhotoQualitySheet) {
       setShowPhotoQualitySheet(false)
       return true
@@ -4082,7 +4291,7 @@ export function CampusMessenger({
     return false
   })
 
-  useBackHandler(BACK_PRIORITY.MODAL, isTabShown, () => {
+  useBackHandler(BACK_PRIORITY.MODAL, isTabShown && !isChatScreenLocked, () => {
     if (deleteModalMessages.length > 0) {
       setDeleteModalMessages([])
       return true
@@ -4168,16 +4377,20 @@ export function CampusMessenger({
     return false
   })
 
-  useBackHandler(BACK_PRIORITY.CHAT_PANE, isTabShown && mobileShowChatPane, () => {
-    setShowAttachMenu(false)
-    setSelectedMessageIds([])
-    setShowSelectionMoreMenu(false)
-    setShowChatMoreMenu(false)
-    if (editingMessage) handleCancelEditMessage()
-    if (isRecordingVoice) cancelVoiceRecording()
-    setMobileShowChatPane(false)
-    return true
-  })
+  useBackHandler(
+    BACK_PRIORITY.CHAT_PANE,
+    isTabShown && !isChatScreenLocked && mobileShowChatPane,
+    () => {
+      setShowAttachMenu(false)
+      setSelectedMessageIds([])
+      setShowSelectionMoreMenu(false)
+      setShowChatMoreMenu(false)
+      if (editingMessage) handleCancelEditMessage()
+      if (isRecordingVoice) cancelVoiceRecording()
+      setMobileShowChatPane(false)
+      return true
+    },
+  )
 
   const handleDeleteForMe = (messageIds: string[]) => {
     if (messageIds.length === 0) return
@@ -5007,6 +5220,169 @@ export function CampusMessenger({
 
   const activeTypingBanner = getRoomTypingText(activeRoom.roomId)
 
+  if (isChatScreenLocked) {
+    const myDisplayName = resolveChatDisplayName(actor.id, actor.name, actor.role)
+    return (
+      <section
+        id="campus-chat"
+        aria-label="ICS Academy Campus Messenger Locked"
+        className={cn(
+          'flex flex-col items-center justify-center overflow-hidden bg-white px-5 py-8 text-zinc-950 transition-colors dark:bg-black dark:text-white lg:rounded-3xl lg:border lg:border-border/50 lg:shadow-lg',
+          mobileFullScreen
+            ? 'h-full w-full flex-1 rounded-none border-0 shadow-none lg:h-[760px]'
+            : 'h-[720px] sm:h-[760px]',
+        )}
+      >
+        <div className="w-full max-w-sm rounded-3xl border border-zinc-200/90 bg-zinc-50/90 p-6 shadow-xl dark:border-white/10 dark:bg-[#0D0D12]">
+          <div className="flex flex-col items-center text-center">
+            <span className="flex size-14 items-center justify-center rounded-2xl bg-gradient-to-tr from-[#7C3AED] via-[#8B5CF6] to-[#C026D3] text-white shadow-lg shadow-violet-600/25">
+              <Lock className="size-7" aria-hidden="true" />
+            </span>
+            <h2 className="mt-4 font-poppins text-lg font-bold tracking-tight text-zinc-950 dark:text-white">
+              Campus Chat Locked
+            </h2>
+            <p className="mt-1 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
+              {myDisplayName} · Enter your Chat Lock passcode to open messages.
+            </p>
+          </div>
+
+          {!showForgotPasscodeReset ? (
+            <form onSubmit={(e) => void handleUnlockChatSubmit(e)} className="mt-5 space-y-3">
+              <div className="relative">
+                <input
+                  type={showUnlockPasscode ? 'text' : 'password'}
+                  value={unlockPasscodeInput}
+                  onChange={(e) => {
+                    setUnlockPasscodeInput(e.target.value)
+                    if (unlockError) setUnlockError(null)
+                  }}
+                  placeholder="Enter Chat Passcode"
+                  autoComplete="current-password"
+                  maxLength={32}
+                  className="h-11 w-full rounded-2xl border border-zinc-200 bg-white pl-4 pr-11 text-sm font-medium text-zinc-950 placeholder:text-zinc-400 focus:border-violet-500 focus:outline-none focus:ring-2 focus:ring-violet-500/25 dark:border-white/10 dark:bg-black dark:text-white dark:placeholder:text-zinc-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowUnlockPasscode((v) => !v)}
+                  aria-label={showUnlockPasscode ? 'Hide passcode' : 'Show passcode'}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 transition-colors hover:text-zinc-700 dark:hover:text-zinc-200"
+                >
+                  {showUnlockPasscode ? (
+                    <EyeOff className="size-4" aria-hidden="true" />
+                  ) : (
+                    <Eye className="size-4" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+
+              {unlockError && (
+                <p className="rounded-xl border border-rose-500/25 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-600 dark:text-rose-400">
+                  {unlockError}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={unlockBusy}
+                className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-tr from-[#7C3AED] via-[#8B5CF6] to-[#C026D3] px-4 text-sm font-semibold text-white shadow-md shadow-violet-600/25 transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-60"
+              >
+                {unlockBusy ? (
+                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Unlock className="size-4" aria-hidden="true" />
+                )}
+                <span>Unlock Chat</span>
+              </button>
+
+              {canResetChatLockWithAccountPassword && (
+                <div className="pt-1 text-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUnlockError(null)
+                      setForgotAccountPasswordInput('')
+                      setShowForgotAccountPassword(false)
+                      setShowForgotPasscodeReset(true)
+                    }}
+                    className="text-xs font-medium text-violet-600 transition-colors hover:underline dark:text-violet-400"
+                  >
+                    Forgot passcode? Reset with Account Password
+                  </button>
+                </div>
+              )}
+            </form>
+          ) : (
+            <form
+              onSubmit={(e) => void handleForgotPasscodeResetSubmit(e)}
+              className="mt-5 space-y-3"
+            >
+              <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">
+                Verify your ICS Academy login password to remove Chat Lock.
+              </p>
+              <div className="relative">
+                <input
+                  type={showForgotAccountPassword ? 'text' : 'password'}
+                  value={forgotAccountPasswordInput}
+                  onChange={(e) => {
+                    setForgotAccountPasswordInput(e.target.value)
+                    if (unlockError) setUnlockError(null)
+                  }}
+                  placeholder="Account login password"
+                  autoComplete="current-password"
+                  className="h-11 w-full rounded-2xl border border-zinc-200 bg-white pl-4 pr-11 text-sm font-medium text-zinc-950 placeholder:text-zinc-400 focus:border-violet-500 focus:outline-none focus:ring-2 focus:ring-violet-500/25 dark:border-white/10 dark:bg-black dark:text-white dark:placeholder:text-zinc-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowForgotAccountPassword((v) => !v)}
+                  aria-label={showForgotAccountPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 transition-colors hover:text-zinc-700 dark:hover:text-zinc-200"
+                >
+                  {showForgotAccountPassword ? (
+                    <EyeOff className="size-4" aria-hidden="true" />
+                  ) : (
+                    <Eye className="size-4" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+
+              {unlockError && (
+                <p className="rounded-xl border border-rose-500/25 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-600 dark:text-rose-400">
+                  {unlockError}
+                </p>
+              )}
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUnlockError(null)
+                    setShowForgotPasscodeReset(false)
+                  }}
+                  disabled={unlockBusy}
+                  className="h-10 flex-1 rounded-xl border border-zinc-200 bg-white text-xs font-semibold text-zinc-700 transition-colors hover:bg-zinc-100 dark:border-white/10 dark:bg-black dark:text-zinc-300 dark:hover:bg-white/10"
+                >
+                  Back
+                </button>
+                <button
+                  type="submit"
+                  disabled={unlockBusy}
+                  className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-tr from-[#7C3AED] via-[#8B5CF6] to-[#C026D3] px-3 text-xs font-semibold text-white shadow-sm transition-all hover:brightness-110 disabled:opacity-60"
+                >
+                  {unlockBusy ? (
+                    <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <KeyRound className="size-3.5" aria-hidden="true" />
+                  )}
+                  <span>Unlock &amp; Reset</span>
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      </section>
+    )
+  }
+
   return (
     <section
       id="campus-chat"
@@ -5053,6 +5429,17 @@ export function CampusMessenger({
             </div>
 
             <div className="flex shrink-0 items-center gap-1">
+              {isChatLockActive && (
+                <button
+                  type="button"
+                  onClick={handleLockChatNow}
+                  title="Lock Chat"
+                  aria-label="Lock Chat Now"
+                  className="flex size-10 shrink-0 items-center justify-center rounded-full text-violet-600 transition-colors hover:bg-violet-500/10 dark:text-violet-400 dark:hover:bg-violet-500/15"
+                >
+                  <Lock className="size-[19px]" aria-hidden="true" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -8458,6 +8845,7 @@ export function CampusMessenger({
         settingsChatNameInput={settingsChatNameInput}
         starredCount={allStarredItems.length}
         chatSettings={chatSettings}
+        chatLockConfig={chatLockConfig}
         settingsToast={settingsToast}
         storageStats={messengerStorageStats}
         roomTitleLookup={roomTitleLookup}
@@ -8472,6 +8860,8 @@ export function CampusMessenger({
           setShowStarredModal(true)
         }}
         onUpdateChatSetting={updateChatSetting}
+        onSaveChatLockConfig={handleSaveChatLockConfig}
+        onLockChatNow={handleLockChatNow}
         onClearRoomMedia={(roomId) => {
           void handleClearRoomCachedMedia(roomId)
         }}

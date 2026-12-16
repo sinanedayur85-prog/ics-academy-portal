@@ -1,6 +1,6 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   CheckCheck,
   ChevronRight,
@@ -8,12 +8,16 @@ import {
   CornerDownLeft,
   Download,
   Eye,
+  EyeOff,
   HardDrive,
+  KeyRound,
   Laptop,
   Loader2,
+  Lock,
   RefreshCw,
   Search,
   Settings,
+  ShieldCheck,
   Smartphone,
   Star,
   Trash2,
@@ -29,6 +33,7 @@ import {
 } from '@/components/dashboard/data'
 import { ThemeSelect } from '@/components/ui/theme-select'
 import { cn } from '@/lib/utils'
+import { hashPassword, verifyPasswordHash } from '@/lib/password-hash'
 import {
   formatMessengerDisplayName,
   formatMessengerStudentName,
@@ -43,7 +48,11 @@ import {
   CLOUD_MEDIA_RETENTION_DAYS,
   CLOUD_TEXT_RETENTION_DAYS,
 } from '@/components/dashboard/messenger/cloud-retention'
-import type { ChatUserSettings, MessengerRole } from '@/components/dashboard/messenger/types'
+import type {
+  ChatLockConfig,
+  ChatUserSettings,
+  MessengerRole,
+} from '@/components/dashboard/messenger/types'
 
 const VIOLET_GRADIENT_BTN =
   'bg-gradient-to-tr from-[#7C3AED] via-[#8B5CF6] to-[#C026D3] text-white shadow-sm shadow-violet-600/20 hover:brightness-110 active:scale-[0.98]'
@@ -286,6 +295,7 @@ export function ChatSettingsModal({
   settingsChatNameInput,
   starredCount,
   chatSettings,
+  chatLockConfig,
   settingsToast,
   storageStats,
   roomTitleLookup,
@@ -297,6 +307,8 @@ export function ChatSettingsModal({
   onSaveOwnChatDisplayName,
   onOpenStarred,
   onUpdateChatSetting,
+  onSaveChatLockConfig,
+  onLockChatNow,
   onClearRoomMedia,
   onClearAllCachedMedia,
   onRunCloudCleanupNow,
@@ -315,6 +327,7 @@ export function ChatSettingsModal({
   settingsChatNameInput: string
   starredCount: number
   chatSettings: ChatUserSettings
+  chatLockConfig: ChatLockConfig
   settingsToast: string | null
   storageStats?: MessengerStorageStats
   roomTitleLookup?: Record<string, string>
@@ -329,6 +342,8 @@ export function ChatSettingsModal({
     key: K,
     value: ChatUserSettings[K],
   ) => void
+  onSaveChatLockConfig: (next: ChatLockConfig, toastMessage?: string) => void
+  onLockChatNow?: () => void
   onClearRoomMedia?: (roomId: string) => void
   onClearAllCachedMedia?: () => void
   onRunCloudCleanupNow?: () => void
@@ -342,7 +357,141 @@ export function ChatSettingsModal({
   void actorId
   const [includeMediaInTransfer, setIncludeMediaInTransfer] = useState(true)
   const backupFileInputRef = useRef<HTMLInputElement | null>(null)
+
+  const [lockFormMode, setLockFormMode] = useState<'idle' | 'setup' | 'change' | 'disable'>('idle')
+  const [lockCurrentPasscode, setLockCurrentPasscode] = useState('')
+  const [lockNewPasscode, setLockNewPasscode] = useState('')
+  const [lockConfirmPasscode, setLockConfirmPasscode] = useState('')
+  const [showLockCurrentPasscode, setShowLockCurrentPasscode] = useState(false)
+  const [showLockNewPasscode, setShowLockNewPasscode] = useState(false)
+  const [showLockConfirmPasscode, setShowLockConfirmPasscode] = useState(false)
+  const [lockBusy, setLockBusy] = useState(false)
+  const [lockFeedback, setLockFeedback] = useState<{ kind: 'error' | 'success'; text: string } | null>(
+    null,
+  )
+
+  const resetLockForm = () => {
+    setLockFormMode('idle')
+    setLockCurrentPasscode('')
+    setLockNewPasscode('')
+    setLockConfirmPasscode('')
+    setShowLockCurrentPasscode(false)
+    setShowLockNewPasscode(false)
+    setShowLockConfirmPasscode(false)
+    setLockBusy(false)
+    setLockFeedback(null)
+  }
+
+  useEffect(() => {
+    if (!open) {
+      resetLockForm()
+    }
+  }, [open])
+
   if (!open) return null
+
+  const isChatLockEnabled = Boolean(chatLockConfig.enabled && chatLockConfig.passcodeHash)
+
+  const handleEnableOrChangeChatLock = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (lockBusy) return
+    setLockFeedback(null)
+    const cleanNew = lockNewPasscode.trim()
+    const cleanConfirm = lockConfirmPasscode.trim()
+
+    if (lockFormMode === 'change') {
+      const cleanCurrent = lockCurrentPasscode.trim()
+      if (!cleanCurrent) {
+        setLockFeedback({ kind: 'error', text: 'Enter your current Chat Lock passcode.' })
+        return
+      }
+      setLockBusy(true)
+      try {
+        const res = await verifyPasswordHash(cleanCurrent, chatLockConfig.passcodeHash)
+        if (!res.matched) {
+          setLockFeedback({ kind: 'error', text: 'Current passcode is incorrect.' })
+          return
+        }
+      } finally {
+        setLockBusy(false)
+      }
+    }
+
+    if (cleanNew.length < 4 || cleanNew.length > 32) {
+      setLockFeedback({
+        kind: 'error',
+        text: 'Passcode must be between 4 and 32 characters/digits.',
+      })
+      return
+    }
+    if (cleanNew !== cleanConfirm) {
+      setLockFeedback({ kind: 'error', text: 'New passcodes do not match.' })
+      return
+    }
+
+    setLockBusy(true)
+    try {
+      const hashed = await hashPassword(cleanNew)
+      const nextConfig: ChatLockConfig = {
+        enabled: true,
+        passcodeHash: hashed,
+        autoLockOnLeave: chatLockConfig.autoLockOnLeave ?? true,
+        updatedAtMs: Date.now(),
+      }
+      onSaveChatLockConfig(
+        nextConfig,
+        lockFormMode === 'change'
+          ? 'Chat Lock passcode updated.'
+          : 'Chat Lock enabled. Only Campus Chat is protected.',
+      )
+      resetLockForm()
+      setLockFeedback({
+        kind: 'success',
+        text:
+          lockFormMode === 'change'
+            ? 'Passcode updated.'
+            : 'Chat Lock is now active for Campus Chat.',
+      })
+    } catch {
+      setLockFeedback({ kind: 'error', text: 'Could not save passcode. Please try again.' })
+    } finally {
+      setLockBusy(false)
+    }
+  }
+
+  const handleDisableChatLock = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (lockBusy) return
+    setLockFeedback(null)
+    const cleanCurrent = lockCurrentPasscode.trim()
+    if (!cleanCurrent) {
+      setLockFeedback({ kind: 'error', text: 'Enter your Chat Lock passcode to turn off.' })
+      return
+    }
+    setLockBusy(true)
+    try {
+      const res = await verifyPasswordHash(cleanCurrent, chatLockConfig.passcodeHash)
+      if (!res.matched) {
+        setLockFeedback({ kind: 'error', text: 'Incorrect passcode. Chat Lock stays active.' })
+        return
+      }
+      onSaveChatLockConfig(
+        {
+          enabled: false,
+          passcodeHash: '',
+          autoLockOnLeave: true,
+          updatedAtMs: Date.now(),
+        },
+        'Chat Lock turned off.',
+      )
+      resetLockForm()
+      setLockFeedback({ kind: 'success', text: 'Chat Lock removed.' })
+    } catch {
+      setLockFeedback({ kind: 'error', text: 'Verification failed. Please try again.' })
+    } finally {
+      setLockBusy(false)
+    }
+  }
 
   const topMediaRooms = (storageStats?.rooms ?? []).filter((r) => r.mediaBytes > 0).slice(0, 6)
 
@@ -456,11 +605,321 @@ export function ChatSettingsModal({
             </span>
           </button>
 
-          {/* 1. Privacy & Presence */}
+          {/* 1. Privacy, Chat Lock & Presence */}
           <section className="space-y-2.5">
             <h4 className="px-1 text-xs font-semibold text-zinc-500 dark:text-zinc-400">
-              Privacy &amp; Presence
+              Chat Lock &amp; Privacy
             </h4>
+
+            {/* Chat-Only App Lock Card */}
+            <div className="space-y-3 rounded-2xl border border-zinc-200/80 bg-zinc-50/90 p-4 dark:border-white/[0.07] dark:bg-[#111116]">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex min-w-0 items-center gap-3">
+                  <span
+                    className={cn(
+                      'flex size-9 shrink-0 items-center justify-center rounded-xl',
+                      isChatLockEnabled
+                        ? 'bg-gradient-to-tr from-[#7C3AED] via-[#8B5CF6] to-[#C026D3] text-white shadow-sm shadow-violet-600/20'
+                        : 'bg-zinc-200/75 text-zinc-700 dark:bg-white/[0.07] dark:text-zinc-300',
+                    )}
+                  >
+                    {isChatLockEnabled ? (
+                      <ShieldCheck className="size-4" aria-hidden="true" />
+                    ) : (
+                      <Lock className="size-4" aria-hidden="true" />
+                    )}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-[13px] font-semibold text-zinc-950 dark:text-white">
+                        Chat Lock
+                      </p>
+                      <span
+                        className={cn(
+                          'rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider',
+                          isChatLockEnabled
+                            ? 'bg-violet-500/15 text-violet-700 dark:bg-violet-500/25 dark:text-violet-300'
+                            : 'bg-zinc-200/80 text-zinc-600 dark:bg-white/10 dark:text-zinc-400',
+                        )}
+                      >
+                        {isChatLockEnabled ? 'Protected' : 'Off'}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[11.5px] leading-snug text-zinc-500 dark:text-zinc-400">
+                      Lock only Campus Chat with a passcode. Notices, Attendance &amp; other tabs stay open.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {isChatLockEnabled && (
+                <div
+                  onClick={() =>
+                    onSaveChatLockConfig({
+                      ...chatLockConfig,
+                      autoLockOnLeave: !chatLockConfig.autoLockOnLeave,
+                      updatedAtMs: Date.now(),
+                    })
+                  }
+                  className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-zinc-200/70 bg-white px-3 py-2.5 transition-colors hover:bg-zinc-50 dark:border-white/[0.07] dark:bg-black dark:hover:bg-white/[0.04]"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                      Auto-lock when leaving Chat
+                    </p>
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                      Ask passcode again after switching to another tab
+                    </p>
+                  </div>
+                  <MessengerSwitch
+                    checked={chatLockConfig.autoLockOnLeave !== false}
+                    onChange={(next) =>
+                      onSaveChatLockConfig({
+                        ...chatLockConfig,
+                        autoLockOnLeave: next,
+                        updatedAtMs: Date.now(),
+                      })
+                    }
+                    ariaLabel="Auto-lock when leaving Chat"
+                  />
+                </div>
+              )}
+
+              {lockFormMode === 'idle' && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {!isChatLockEnabled ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLockFeedback(null)
+                        setLockFormMode('setup')
+                      }}
+                      className={cn(
+                        'inline-flex h-9 items-center gap-1.5 rounded-xl px-4 text-xs font-semibold transition-all whitespace-nowrap',
+                        VIOLET_GRADIENT_BTN,
+                      )}
+                    >
+                      <Lock className="size-3.5" aria-hidden="true" />
+                      <span>Set Chat Passcode</span>
+                    </button>
+                  ) : (
+                    <>
+                      {onLockChatNow && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose()
+                            onLockChatNow()
+                          }}
+                          className={cn(
+                            'inline-flex h-9 items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold transition-all whitespace-nowrap',
+                            VIOLET_GRADIENT_BTN,
+                          )}
+                        >
+                          <Lock className="size-3.5" aria-hidden="true" />
+                          <span>Lock Now</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLockFeedback(null)
+                          setLockCurrentPasscode('')
+                          setLockNewPasscode('')
+                          setLockConfirmPasscode('')
+                          setLockFormMode('change')
+                        }}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3.5 text-xs font-semibold text-zinc-800 transition-colors hover:bg-zinc-100 dark:border-white/12 dark:bg-black dark:text-zinc-200 dark:hover:bg-white/[0.08]"
+                      >
+                        <KeyRound className="size-3.5 text-violet-600 dark:text-violet-400" aria-hidden="true" />
+                        <span>Change Passcode</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLockFeedback(null)
+                          setLockCurrentPasscode('')
+                          setLockFormMode('disable')
+                        }}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-rose-500/25 bg-rose-500/10 px-3.5 text-xs font-semibold text-rose-600 transition-colors hover:bg-rose-500/18 dark:text-rose-400"
+                      >
+                        <span>Turn Off</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {(lockFormMode === 'setup' || lockFormMode === 'change') && (
+                <form
+                  onSubmit={(e) => void handleEnableOrChangeChatLock(e)}
+                  className="space-y-2.5 rounded-xl border border-zinc-200/80 bg-white p-3 dark:border-white/10 dark:bg-black"
+                >
+                  <p className="text-xs font-semibold text-zinc-900 dark:text-white">
+                    {lockFormMode === 'change' ? 'Change Chat Passcode' : 'Create Chat Passcode'}
+                  </p>
+
+                  {lockFormMode === 'change' && (
+                    <div className="relative">
+                      <input
+                        type={showLockCurrentPasscode ? 'text' : 'password'}
+                        value={lockCurrentPasscode}
+                        onChange={(e) => setLockCurrentPasscode(e.target.value)}
+                        placeholder="Current passcode"
+                        autoComplete="off"
+                        className="h-9 w-full rounded-xl border border-zinc-200 bg-zinc-50 pl-3 pr-9 text-xs text-zinc-950 placeholder:text-zinc-400 focus:border-violet-500/70 focus:outline-none focus:ring-2 focus:ring-violet-500/25 dark:border-white/10 dark:bg-[#111116] dark:text-white dark:placeholder:text-zinc-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowLockCurrentPasscode((v) => !v)}
+                        aria-label={showLockCurrentPasscode ? 'Hide current passcode' : 'Show current passcode'}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+                      >
+                        {showLockCurrentPasscode ? (
+                          <EyeOff className="size-3.5" aria-hidden="true" />
+                        ) : (
+                          <Eye className="size-3.5" aria-hidden="true" />
+                        )}
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="relative">
+                    <input
+                      type={showLockNewPasscode ? 'text' : 'password'}
+                      value={lockNewPasscode}
+                      onChange={(e) => setLockNewPasscode(e.target.value)}
+                      placeholder="New passcode / PIN (min 4 chars)"
+                      maxLength={32}
+                      autoComplete="new-password"
+                      className="h-9 w-full rounded-xl border border-zinc-200 bg-zinc-50 pl-3 pr-9 text-xs text-zinc-950 placeholder:text-zinc-400 focus:border-violet-500/70 focus:outline-none focus:ring-2 focus:ring-violet-500/25 dark:border-white/10 dark:bg-[#111116] dark:text-white dark:placeholder:text-zinc-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowLockNewPasscode((v) => !v)}
+                      aria-label={showLockNewPasscode ? 'Hide new passcode' : 'Show new passcode'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+                    >
+                      {showLockNewPasscode ? (
+                        <EyeOff className="size-3.5" aria-hidden="true" />
+                      ) : (
+                        <Eye className="size-3.5" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
+
+                  <div className="relative">
+                    <input
+                      type={showLockConfirmPasscode ? 'text' : 'password'}
+                      value={lockConfirmPasscode}
+                      onChange={(e) => setLockConfirmPasscode(e.target.value)}
+                      placeholder="Confirm passcode"
+                      maxLength={32}
+                      autoComplete="new-password"
+                      className="h-9 w-full rounded-xl border border-zinc-200 bg-zinc-50 pl-3 pr-9 text-xs text-zinc-950 placeholder:text-zinc-400 focus:border-violet-500/70 focus:outline-none focus:ring-2 focus:ring-violet-500/25 dark:border-white/10 dark:bg-[#111116] dark:text-white dark:placeholder:text-zinc-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowLockConfirmPasscode((v) => !v)}
+                      aria-label={showLockConfirmPasscode ? 'Hide confirm passcode' : 'Show confirm passcode'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+                    >
+                      {showLockConfirmPasscode ? (
+                        <EyeOff className="size-3.5" aria-hidden="true" />
+                      ) : (
+                        <Eye className="size-3.5" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={resetLockForm}
+                      disabled={lockBusy}
+                      className="h-8 rounded-lg px-3 text-xs font-semibold text-zinc-600 transition-colors hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-white/10"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={lockBusy}
+                      className={cn(
+                        'inline-flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-all disabled:opacity-60',
+                        VIOLET_GRADIENT_BTN,
+                      )}
+                    >
+                      {lockBusy && <Loader2 className="size-3 animate-spin" aria-hidden="true" />}
+                      <span>{lockFormMode === 'change' ? 'Update Passcode' : 'Enable Lock'}</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {lockFormMode === 'disable' && (
+                <form
+                  onSubmit={(e) => void handleDisableChatLock(e)}
+                  className="space-y-2.5 rounded-xl border border-rose-500/25 bg-white p-3 dark:bg-black"
+                >
+                  <p className="text-xs font-semibold text-zinc-900 dark:text-white">
+                    Verify passcode to turn off Chat Lock
+                  </p>
+                  <div className="relative">
+                    <input
+                      type={showLockCurrentPasscode ? 'text' : 'password'}
+                      value={lockCurrentPasscode}
+                      onChange={(e) => setLockCurrentPasscode(e.target.value)}
+                      placeholder="Enter current Chat Lock passcode"
+                      autoComplete="off"
+                      className="h-9 w-full rounded-xl border border-zinc-200 bg-zinc-50 pl-3 pr-9 text-xs text-zinc-950 placeholder:text-zinc-400 focus:border-rose-500/60 focus:outline-none focus:ring-2 focus:ring-rose-500/20 dark:border-white/10 dark:bg-[#111116] dark:text-white dark:placeholder:text-zinc-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowLockCurrentPasscode((v) => !v)}
+                      aria-label={showLockCurrentPasscode ? 'Hide current passcode' : 'Show current passcode'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+                    >
+                      {showLockCurrentPasscode ? (
+                        <EyeOff className="size-3.5" aria-hidden="true" />
+                      ) : (
+                        <Eye className="size-3.5" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={resetLockForm}
+                      disabled={lockBusy}
+                      className="h-8 rounded-lg px-3 text-xs font-semibold text-zinc-600 transition-colors hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-white/10"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={lockBusy}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-rose-700 disabled:opacity-60"
+                    >
+                      {lockBusy && <Loader2 className="size-3 animate-spin" aria-hidden="true" />}
+                      <span>Turn Off Lock</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {lockFeedback && (
+                <p
+                  className={cn(
+                    'rounded-xl px-3 py-2 text-[11.5px] font-medium',
+                    lockFeedback.kind === 'error'
+                      ? 'border border-rose-500/25 bg-rose-500/10 text-rose-600 dark:text-rose-400'
+                      : 'border border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+                  )}
+                >
+                  {lockFeedback.text}
+                </p>
+              )}
+            </div>
 
             <div
               onClick={() => onUpdateChatSetting('showOnlineStatus', !chatSettings.showOnlineStatus)}

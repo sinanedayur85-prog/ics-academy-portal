@@ -11,7 +11,13 @@ import {
   planCloudRetentionPurge,
 } from '../../components/dashboard/messenger/cloud-retention'
 import { buildEphemeralSyncChunks } from '../../components/dashboard/messenger/device-sync'
+import {
+  loadChatLockConfig,
+  sanitizeChatLockConfig,
+  saveChatLockConfig,
+} from '../../components/dashboard/messenger/helpers'
 import type { ChatMessage } from '../../components/dashboard/messenger/types'
+import { hashPassword, verifyPasswordHash } from '../../lib/password-hash'
 import { runTestSuite } from './test-env'
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -208,6 +214,37 @@ export async function runMessengerHybridStorageTests(): Promise<number> {
         const newMsg = allSyncedMsgs.find((m) => m.id === 'new-p')
         assert.equal(oldMsg?.mediaUrl, undefined)
         assert.equal(newMsg?.mediaUrl, newerPhoto)
+      },
+    },
+    {
+      name: 'Chat Lock config isolates per-actor hashed passcodes and rejects enabled lock without valid hash',
+      fn: async () => {
+        const invalidEnabled = sanitizeChatLockConfig({
+          enabled: true,
+          passcodeHash: '',
+          autoLockOnLeave: false,
+        })
+        assert.equal(invalidEnabled.enabled, false)
+        assert.equal(invalidEnabled.passcodeHash, '')
+
+        const passcodeHash = await hashPassword('2580')
+        saveChatLockConfig('student-lock-a', {
+          enabled: true,
+          passcodeHash,
+          autoLockOnLeave: true,
+          updatedAtMs: 123456,
+        })
+
+        const loadedA = loadChatLockConfig('student-lock-a')
+        const loadedB = loadChatLockConfig('student-lock-b')
+        assert.equal(loadedA.enabled, true)
+        assert.equal(loadedA.autoLockOnLeave, true)
+        assert.equal(loadedB.enabled, false)
+
+        const goodCheck = await verifyPasswordHash('2580', loadedA.passcodeHash)
+        const badCheck = await verifyPasswordHash('0000', loadedA.passcodeHash)
+        assert.equal(goodCheck.matched, true)
+        assert.equal(badCheck.matched, false)
       },
     },
   ])

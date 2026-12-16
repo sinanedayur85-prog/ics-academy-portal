@@ -117,6 +117,13 @@ export interface ChatUserSettings {
   defaultImageQuality: 'standard' | 'hd'
 }
 
+export interface ChatLockConfig {
+  enabled: boolean
+  passcodeHash: string
+  autoLockOnLeave: boolean
+  updatedAtMs?: number
+}
+
 export interface ChatTypingEntry {
   actorId: string
   actorName: string

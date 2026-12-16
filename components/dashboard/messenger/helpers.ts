@@ -8,6 +8,7 @@ import {
 } from '@/components/dashboard/data'
 import { sanitizeRtdbKey } from '@/src/lib/firebase'
 import type {
+  ChatLockConfig,
   ChatMessage,
   ChatRoomMeta,
   ChatUserSettings,
@@ -18,6 +19,57 @@ export const LOCAL_CHAT_MESSAGES_KEY = 'ics_campus_messenger_messages_v2'
 export const LOCAL_CHAT_META_KEY = 'ics_campus_messenger_meta_v2'
 export const LOCAL_CHAT_SETTINGS_KEY = 'ics_campus_chat_settings_v1'
 export const QUICK_REACTIONS = ['👍', '❤️', '🤲', '📚', '✅', '🌟'] as const
+
+export const DEFAULT_CHAT_LOCK_CONFIG: ChatLockConfig = {
+  enabled: false,
+  passcodeHash: '',
+  autoLockOnLeave: true,
+  updatedAtMs: 0,
+}
+
+export function getChatLockStorageKey(actorId: string): string {
+  return `ics_chat_lock_v1_${String(actorId || '').trim()}`
+}
+
+export function sanitizeChatLockConfig(raw: unknown): ChatLockConfig {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_CHAT_LOCK_CONFIG }
+  const obj = raw as Partial<ChatLockConfig>
+  const passcodeHash = typeof obj.passcodeHash === 'string' ? obj.passcodeHash.trim() : ''
+  const enabled = Boolean(obj.enabled && passcodeHash)
+  const autoLockOnLeave =
+    typeof obj.autoLockOnLeave === 'boolean' ? obj.autoLockOnLeave : true
+  const updatedAtMs =
+    typeof obj.updatedAtMs === 'number' && Number.isFinite(obj.updatedAtMs)
+      ? Math.max(0, Math.floor(obj.updatedAtMs))
+      : 0
+  return {
+    enabled,
+    passcodeHash: enabled ? passcodeHash : '',
+    autoLockOnLeave,
+    updatedAtMs,
+  }
+}
+
+export function loadChatLockConfig(actorId: string): ChatLockConfig {
+  if (typeof window === 'undefined' || !actorId) return { ...DEFAULT_CHAT_LOCK_CONFIG }
+  try {
+    const raw = window.localStorage.getItem(getChatLockStorageKey(actorId))
+    if (!raw) return { ...DEFAULT_CHAT_LOCK_CONFIG }
+    return sanitizeChatLockConfig(JSON.parse(raw))
+  } catch {
+    return { ...DEFAULT_CHAT_LOCK_CONFIG }
+  }
+}
+
+export function saveChatLockConfig(actorId: string, config: ChatLockConfig): void {
+  if (typeof window === 'undefined' || !actorId) return
+  try {
+    const clean = sanitizeChatLockConfig(config)
+    window.localStorage.setItem(getChatLockStorageKey(actorId), JSON.stringify(clean))
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 export const DEFAULT_CHAT_SETTINGS: ChatUserSettings = {
   showOnlineStatus: true,
