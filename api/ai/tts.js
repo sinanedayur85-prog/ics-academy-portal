@@ -137,6 +137,18 @@ async function synthesizeWithGeminiSdk(apiKey, modelName, language, text) {
 }
 
 const memoryCache = new Map()
+const ttsModelKeyCooldownUntil = new Map()
+
+function isModelKeyCoolingDown(modelName, apiKey) {
+  const until = ttsModelKeyCooldownUntil.get(`${modelName}:${apiKey}`) || 0
+  return Date.now() < until
+}
+
+function markModelKeyQuotaCoolingDown(modelName, apiKey, msg) {
+  const isDailyLimit = /per\s+day|daily|Free\s*Tier/i.test(msg || '')
+  const ttlMs = isDailyLimit ? 15 * 60_000 : 60_000
+  ttsModelKeyCooldownUntil.set(`${modelName}:${apiKey}`, Date.now() + ttlMs)
+}
 
 export default async function handler(req, res) {
   const originAllowed = applyCampusCors(req, res, { permissionsPolicy: true })
@@ -185,6 +197,11 @@ export default async function handler(req, res) {
       }
       for (const modelName of ORBIT_TTS_MODELS) {
         for (const apiKey of apiKeys) {
+          if (isModelKeyCoolingDown(modelName, apiKey)) {
+            sawQuotaError = true
+            lastErrorMsg = `429 Quota cooling down for ${modelName}`
+            continue
+          }
           try {
             const payload = await synthesizeWithGeminiSdk(
               apiKey,
@@ -205,6 +222,7 @@ export default async function handler(req, res) {
             lastErrorMsg = msg
             if (/429|RESOURCE_EXHAUSTED|quota/i.test(msg)) {
               sawQuotaError = true
+              markModelKeyQuotaCoolingDown(modelName, apiKey, msg)
             }
             if (/API_KEY_INVALID|API key not valid|PERMISSION_DENIED/i.test(msg)) {
               markGeminiKeyInvalid(apiKey)

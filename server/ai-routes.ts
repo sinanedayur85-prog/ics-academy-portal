@@ -1791,6 +1791,7 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
   })
 
   const ttsCache = new Map<string, { audioBase64: string; mimeType: string }>()
+  const ttsModelKeyCooldownUntil = new Map<string, number>()
 
   function transformToMaleVoiceMp3(inputMp3: Buffer): Promise<Buffer> {
     return new Promise((resolve) => {
@@ -1912,6 +1913,11 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
 
       for (const modelName of orbitModels) {
         for (const apiKey of candidateKeys) {
+          const coolKey = `${modelName}:${apiKey}`
+          if (Date.now() < (ttsModelKeyCooldownUntil.get(coolKey) || 0)) {
+            sawQuotaError = true
+            continue
+          }
           try {
             const ttsAi = getTtsAiClientForKey(apiKey)
             let rawAudioBase64 = ''
@@ -2016,6 +2022,11 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
             const errMsg = err instanceof Error ? err.message : String(err)
             if (/429|RESOURCE_EXHAUSTED|quota/i.test(errMsg)) {
               sawQuotaError = true
+              const isDaily = /per\s+day|daily|Free\s*Tier/i.test(errMsg)
+              ttsModelKeyCooldownUntil.set(
+                coolKey,
+                Date.now() + (isDaily ? 15 * 60_000 : 60_000),
+              )
             }
             if (/API_KEY_INVALID|API key not valid|PERMISSION_DENIED/i.test(errMsg)) {
               invalidGeminiTtsKeysUntil.set(apiKey, Date.now() + 5 * 60 * 1000)

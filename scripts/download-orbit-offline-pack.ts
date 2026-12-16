@@ -11,7 +11,6 @@
  *   (or without GEMINI_API_KEY, calls https://ics-academy-manhappatta.vercel.app/api/ai/tts)
  */
 
-import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import { spawnSync } from 'child_process'
@@ -21,6 +20,7 @@ import {
   GUIDE_CHAPTERS_BY_ROLE,
 } from '../components/dashboard/app-video-guide-data'
 import { CLASS_SEMESTER_SCHEDULES } from '../components/dashboard/campus-timetable-data'
+import { getBundledOrbitAlarmFilename } from '../lib/orbit-offline-cache'
 
 const GUIDE_OUT_DIR = path.resolve(process.cwd(), 'public/audio/orbit/guide')
 const ALARM_OUT_DIR = path.resolve(process.cwd(), 'public/audio/orbit/alarm')
@@ -30,10 +30,6 @@ const GENERIC_ARABIC_PHRASE = 'يا مدرس، يرجى تسجيل حضور طل
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms))
-}
-
-function sha256Prefix24(input: string): string {
-  return crypto.createHash('sha256').update(input, 'utf8').digest('hex').slice(0, 24)
 }
 
 function wrapPcm24kToWav(pcmBuf: Buffer): Buffer {
@@ -88,7 +84,7 @@ async function synthesizeOrbit(
   text: string,
   language: 'ml' | 'ar',
   aiClient: GoogleGenAI | null,
-): Promise<{ buf: Buffer; isMp3: boolean } | null> {
+): Promise<{ buf: Buffer; isMp3: boolean; quotaHardExhausted?: boolean } | null> {
   const style =
     language === 'ar'
       ? 'Deep, warm, clear adult male Arabic announcer speaking respectfully and clearly'
@@ -129,38 +125,75 @@ async function synthesizeOrbit(
     }
   }
 
-  try {
-    const res = await fetch(REMOTE_TTS_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Origin: 'https://ics-academy-manhappatta.vercel.app',
-      },
-      body: JSON.stringify({ text, language, voiceName: 'Orbit' }),
-    })
-    if (res.ok) {
-      const json = (await res.json()) as {
-        audioBase64?: string
-        mimeType?: string
-        voiceUsed?: string
-      }
-      if (
-        json.audioBase64 &&
-        json.voiceUsed &&
-        json.voiceUsed.toLowerCase() === 'orbit'
-      ) {
-        const buf = Buffer.from(json.audioBase64, 'base64')
-        const isMp3 = String(json.mimeType || '').includes('mpeg')
-        return { buf, isMp3 }
-      }
-    } else {
-      console.warn(`  [remote] HTTP ${res.status}:`, (await res.text()).slice(0, 140))
+  const backoffMs = [0, 8000, 20000, 45000]
+  for (let attempt = 0; attempt < backoffMs.length; attempt += 1) {
+    if (backoffMs[attempt] > 0) {
+      console.log(`  Waiting ${backoffMs[attempt] / 1000}s before retry #${attempt}...`)
+      await sleep(backoffMs[attempt])
     }
-  } catch (err) {
-    console.warn('  [remote] error:', err instanceof Error ? err.message : err)
+    const controller = new AbortController()
+    const timeoutId = setTimeout(() => controller.abort(), 50000)
+    try {
+      const res = await fetch(REMOTE_TTS_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://ics-academy-manhappatta.vercel.app',
+        },
+        signal: controller.signal,
+        body: JSON.stringify({ text, language, voiceName: 'Orbit' }),
+      })
+      clearTimeout(timeoutId)
+      if (res.ok) {
+        const json = (await res.json()) as {
+          audioBase64?: string
+          mimeType?: string
+          voiceUsed?: string
+        }
+        if (
+          json.audioBase64 &&
+          json.voiceUsed &&
+          json.voiceUsed.toLowerCase() === 'orbit'
+        ) {
+          const buf = Buffer.from(json.audioBase64, 'base64')
+          const isMp3 = String(json.mimeType || '').includes('mpeg')
+          return { buf, isMp3 }
+        }
+      } else {
+        const errText = (await res.text()).slice(0, 260)
+        console.warn(`  [remote] HTTP ${res.status}:`, errText)
+        if (/per\s+day|daily|Free\s*Tier|Quota cooling down/i.test(errText)) {
+          break
+        }
+        if (res.status === 429 || res.status === 503) {
+          continue
+        }
+        break
+      }
+    } catch (err) {
+      clearTimeout(timeoutId)
+      console.warn('  [remote] error:', err instanceof Error ? err.message : err)
+    }
   }
 
   return null
+}
+
+function writeManifest(guideIds: string[], alarmFiles: string[]) {
+  fs.writeFileSync(
+    MANIFEST_PATH,
+    JSON.stringify(
+      {
+        voice: 'Orbit',
+        updatedAt: new Date().toISOString(),
+        guideIds,
+        alarmFiles,
+      },
+      null,
+      2,
+    ),
+    'utf8',
+  )
 }
 
 async function main() {
@@ -183,99 +216,123 @@ async function main() {
       : `Using production Orbit endpoint (${REMOTE_TTS_URL})`,
   )
 
-  const guideIds: string[] = []
-  let downloaded = 0
-  let skipped = 0
-  let failed = 0
-
-  for (const role of ALL_GUIDE_ROLES) {
-    const chapters = GUIDE_CHAPTERS_BY_ROLE[role] ?? []
-    for (const ch of chapters) {
-      const outPath = path.join(GUIDE_OUT_DIR, `${ch.id}.mp3`)
-      if (fs.existsSync(outPath) && fs.statSync(outPath).size > 1500) {
-        guideIds.push(ch.id)
-        skipped += 1
-        continue
-      }
-      console.log(`Downloading guide Orbit clip: ${ch.id} (${role})...`)
-      const audio = await synthesizeOrbit(ch.voiceScript, 'ml', aiClient)
-      if (!audio) {
-        failed += 1
-        console.error(`  FAILED ${ch.id} — stopping to avoid quota exhaustion.`)
-        break
-      }
-      const mp3 = convertBufferToCompactMp3(audio.buf, audio.isMp3)
-      fs.writeFileSync(outPath, mp3)
-      guideIds.push(ch.id)
-      downloaded += 1
-      console.log(`  Saved ${ch.id}.mp3 (${(mp3.length / 1024).toFixed(1)} KB)`)
-      await sleep(750)
-    }
-    if (failed > 0) break
+  type PackJob = {
+    label: string
+    outPath: string
+    minBytes: number
+    text: string
+    language: 'ml' | 'ar'
   }
 
-  // Also download generic Arabic +10m Orbit alarm phrase + top timetable subjects
+  const allGuideChapters = ALL_GUIDE_ROLES.flatMap((role) =>
+    (GUIDE_CHAPTERS_BY_ROLE[role] ?? []).map((ch) => ({ role, ch })),
+  )
+
   const alarmPhrases: { file: string; phrase: string }[] = [
-    { file: 'generic.mp3', phrase: GENERIC_ARABIC_PHRASE },
+    { file: getBundledOrbitAlarmFilename(GENERIC_ARABIC_PHRASE), phrase: GENERIC_ARABIC_PHRASE },
   ]
-  const seenSubjects = new Set<string>()
+  const seenFiles = new Set<string>([alarmPhrases[0].file])
   for (const sched of Object.values(CLASS_SEMESTER_SCHEDULES)) {
     const allSlots = [...(sched.semester1 || []), ...(sched.semester2 || [])]
     for (const slot of allSlots) {
       const subject = String(slot.subject || '').trim()
-      if (!subject || seenSubjects.has(subject)) continue
-      seenSubjects.add(subject)
+      if (!subject) continue
       const phrase = `يا مدرس، يرجى تسجيل حضور طلاب فصل ${subject} اليوم.`
-      alarmPhrases.push({
-        file: `orbit_${sha256Prefix24(phrase)}.mp3`,
-        phrase,
-      })
+      const file = getBundledOrbitAlarmFilename(phrase)
+      if (seenFiles.has(file)) continue
+      seenFiles.add(file)
+      alarmPhrases.push({ file, phrase })
     }
   }
 
-  const alarmFiles: string[] = []
-  if (failed === 0) {
-    for (const item of alarmPhrases) {
-      const outPath = path.join(ALARM_OUT_DIR, item.file)
-      if (fs.existsSync(outPath) && fs.statSync(outPath).size > 1200) {
-        alarmFiles.push(item.file)
-        skipped += 1
-        continue
-      }
-      console.log(`Downloading alarm Orbit clip: ${item.file}...`)
-      const audio = await synthesizeOrbit(item.phrase, 'ar', aiClient)
+  const jobs: PackJob[] = []
+  let skipped = 0
+
+  for (const { role, ch } of allGuideChapters) {
+    const outPath = path.join(GUIDE_OUT_DIR, `${ch.id}.mp3`)
+    if (fs.existsSync(outPath) && fs.statSync(outPath).size > 1500) {
+      skipped += 1
+      continue
+    }
+    jobs.push({
+      label: `guide:${ch.id} (${role})`,
+      outPath,
+      minBytes: 1500,
+      text: ch.voiceScript,
+      language: 'ml',
+    })
+  }
+
+  for (const item of alarmPhrases) {
+    const outPath = path.join(ALARM_OUT_DIR, item.file)
+    if (fs.existsSync(outPath) && fs.statSync(outPath).size > 1200) {
+      skipped += 1
+      continue
+    }
+    jobs.push({
+      label: `alarm:${item.file}`,
+      outPath,
+      minBytes: 1200,
+      text: item.phrase,
+      language: 'ar',
+    })
+  }
+
+  let downloaded = 0
+  let failed = 0
+  let nextIdx = 0
+  let quotaStop = false
+  const CONCURRENCY = 3
+
+  async function runWorker(workerId: number) {
+    await sleep(workerId * 1400)
+    while (!quotaStop) {
+      const idx = nextIdx
+      nextIdx += 1
+      if (idx >= jobs.length) break
+      const job = jobs[idx]
+      console.log(`[w${workerId}] Downloading ${job.label}...`)
+      const audio = await synthesizeOrbit(job.text, job.language, aiClient)
       if (!audio) {
         failed += 1
+        quotaStop = true
+        console.error(`[w${workerId}] FAILED ${job.label} — pausing pack download.`)
         break
       }
       const mp3 = convertBufferToCompactMp3(audio.buf, audio.isMp3)
-      fs.writeFileSync(outPath, mp3)
-      alarmFiles.push(item.file)
+      fs.writeFileSync(job.outPath, mp3)
       downloaded += 1
-      console.log(`  Saved ${item.file} (${(mp3.length / 1024).toFixed(1)} KB)`)
-      await sleep(750)
+      console.log(`[w${workerId}] Saved ${path.basename(job.outPath)} (${(mp3.length / 1024).toFixed(1)} KB)`)
+      await sleep(1200)
     }
   }
 
+  await Promise.all(
+    Array.from({ length: Math.min(CONCURRENCY, Math.max(1, jobs.length)) }, (_, i) =>
+      runWorker(i),
+    ),
+  )
+
+  const guideIds = allGuideChapters
+    .map(({ ch }) => ch.id)
+    .filter((id) => {
+      const p = path.join(GUIDE_OUT_DIR, `${id}.mp3`)
+      return fs.existsSync(p) && fs.statSync(p).size > 1500
+    })
+
+  const alarmFiles = alarmPhrases
+    .map((item) => item.file)
+    .filter((file) => {
+      const p = path.join(ALARM_OUT_DIR, file)
+      return fs.existsSync(p) && fs.statSync(p).size > 1200
+    })
+
   if (guideIds.length > 0 || alarmFiles.length > 0) {
-    fs.writeFileSync(
-      MANIFEST_PATH,
-      JSON.stringify(
-        {
-          voice: 'Orbit',
-          updatedAt: new Date().toISOString(),
-          guideIds,
-          alarmFiles,
-        },
-        null,
-        2,
-      ),
-      'utf8',
-    )
+    writeManifest(guideIds, alarmFiles)
   }
 
   console.log(
-    `\nOrbit Offline Pack summary: downloaded=${downloaded}, skipped=${skipped}, failed=${failed}`,
+    `\nOrbit Offline Pack summary: downloaded=${downloaded}, skipped=${skipped}, failed=${failed}, guideIds=${guideIds.length}/${allGuideChapters.length}, alarmFiles=${alarmFiles.length}/${alarmPhrases.length}`,
   )
 }
 

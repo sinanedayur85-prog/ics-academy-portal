@@ -60,6 +60,20 @@ export function computeOrbitCacheKey(
   return `orbit-text-v1:${language}:${hex}`
 }
 
+export function getBundledOrbitAlarmFilename(phrase: string): string {
+  const clean = phrase.trim()
+  if (clean === 'يا مدرس، يرجى تسجيل حضور طلاب فصل هذه الحصة اليوم.') {
+    return 'generic.mp3'
+  }
+  const key = computeOrbitCacheKey('ar', clean)
+  const hashPart = key.replace(/^orbit-text-v1:ar:/, '')
+  return `orbit_${hashPart}.mp3`
+}
+
+export function getBundledOrbitAlarmStaticUrl(phrase: string): string {
+  return `/audio/orbit/alarm/${getBundledOrbitAlarmFilename(phrase)}`
+}
+
 function uint8ArrayToBase64(bytes: Uint8Array): string {
   const chunkSize = 0x8000
   let binary = ''

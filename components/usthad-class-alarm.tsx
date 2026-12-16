@@ -39,6 +39,7 @@ import {
   type UsthadEffectivePeriodSlot,
 } from '@/components/dashboard/data'
 import { fetchTtsSpeechAudio } from '@/lib/ai-chat-client'
+import { getBundledOrbitAlarmStaticUrl } from '@/lib/orbit-offline-cache'
 import {
   dispatchNotificationNavigation,
   getNativeAndroidAlarmPermissionStatus,
@@ -430,6 +431,7 @@ async function speakArabicOrbitVoice(
       text,
       language: 'ar',
       voiceName: 'Orbit',
+      staticUrl: getBundledOrbitAlarmStaticUrl(text),
     })
     if (!ttsData?.audioBase64) {
       // Offline failsafe: try generic pre-bundled Arabic Orbit clip if bundled in the app

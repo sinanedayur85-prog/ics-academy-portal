@@ -648,6 +648,13 @@ export async function fetchTtsSpeechAudio(
     if (bundled) {
       clientTtsAudioCache.set(primaryKey, bundled)
       clientTtsAudioCache.set(textKey, bundled)
+      void saveOrbitClipToOfflineDb({
+        key: primaryKey,
+        clipId,
+        language: lang,
+        mimeType: bundled.mimeType,
+        audioBase64: bundled.audioBase64,
+      })
       return bundled
     }
   }
