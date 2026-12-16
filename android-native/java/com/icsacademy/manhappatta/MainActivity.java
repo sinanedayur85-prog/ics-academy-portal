@@ -30,6 +30,7 @@ import android.provider.MediaStore;
 import android.provider.Settings;
 import android.speech.RecognizerIntent;
 import android.util.Base64;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
@@ -38,7 +39,11 @@ import android.webkit.PermissionRequest;
 import android.webkit.WebView;
 import android.widget.Toast;
 
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
+
 import androidx.activity.OnBackPressedCallback;
+import androidx.annotation.RequiresApi;
 import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
@@ -79,6 +84,8 @@ public class MainActivity extends BridgeActivity {
     private int lastStatusBarHeightDp = 28;
     private final ArrayList<String> groupedNotificationLines = new ArrayList<>();
     private OnBackPressedCallback icsBackCallback = null;
+    private Object icsBackInvokedCallback = null;
+    private long lastNativeBackDispatchMs = 0L;
     private long lastFallbackBackTapMs = 0L;
 
     public static boolean isActivityInForeground() {
@@ -444,21 +451,84 @@ public class MainActivity extends BridgeActivity {
 
     private void registerTopBackCallback() {
         try {
-            if (icsBackCallback != null) {
-                icsBackCallback.remove();
+            if (icsBackCallback == null) {
+                icsBackCallback = new OnBackPressedCallback(true) {
+                    @Override
+                    public void handleOnBackPressed() {
+                        handleNativeBackPress();
+                    }
+                };
+                getOnBackPressedDispatcher().addCallback(this, icsBackCallback);
+            } else {
+                icsBackCallback.setEnabled(true);
             }
-            icsBackCallback = new OnBackPressedCallback(true) {
-                @Override
-                public void handleOnBackPressed() {
-                    handleNativeBackPress();
-                }
-            };
-            getOnBackPressedDispatcher().addCallback(this, icsBackCallback);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && icsBackInvokedCallback == null) {
+                icsBackInvokedCallback = registerApi33BackCallback();
+            }
         } catch (Exception ignored) {
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private Object registerApi33BackCallback() {
+        try {
+            OnBackInvokedCallback cb = new OnBackInvokedCallback() {
+                @Override
+                public void onBackInvoked() {
+                    handleNativeBackPress();
+                }
+            };
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_OVERLAY,
+                cb
+            );
+            return cb;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private void unregisterApi33BackCallback(Object cbObj) {
+        try {
+            if (cbObj instanceof OnBackInvokedCallback) {
+                getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback((OnBackInvokedCallback) cbObj);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        handleNativeBackPress();
+    }
+
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_BACK) {
+            event.startTracking();
+            return true;
+        }
+        return super.onKeyDown(keyCode, event);
+    }
+
+    @Override
+    public boolean onKeyUp(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_BACK && event.isTracking() && !event.isCanceled()) {
+            handleNativeBackPress();
+            return true;
+        }
+        return super.onKeyUp(keyCode, event);
+    }
+
     private void handleNativeBackPress() {
+        long dispatchNow = System.currentTimeMillis();
+        if ((dispatchNow - lastNativeBackDispatchMs) < 220L) {
+            return;
+        }
+        lastNativeBackDispatchMs = dispatchNow;
+
         if (bridge != null && bridge.getWebView() != null) {
             final WebView webView = bridge.getWebView();
             webView.post(() -> webView.evaluateJavascript(
@@ -466,7 +536,7 @@ public class MainActivity extends BridgeActivity {
                 result -> {
                     if (result != null && result.contains("fallback")) {
                         long now = System.currentTimeMillis();
-                        if (lastFallbackBackTapMs > 0L && (now - lastFallbackBackTapMs) <= 2200L) {
+                        if (lastFallbackBackTapMs > 0L && (now - lastFallbackBackTapMs) >= 280L && (now - lastFallbackBackTapMs) <= 2200L) {
                             lastFallbackBackTapMs = 0L;
                             moveTaskToBack(true);
                             finish();
@@ -479,7 +549,7 @@ public class MainActivity extends BridgeActivity {
             ));
         } else {
             long now = System.currentTimeMillis();
-            if (lastFallbackBackTapMs > 0L && (now - lastFallbackBackTapMs) <= 2200L) {
+            if (lastFallbackBackTapMs > 0L && (now - lastFallbackBackTapMs) >= 280L && (now - lastFallbackBackTapMs) <= 2200L) {
                 lastFallbackBackTapMs = 0L;
                 moveTaskToBack(true);
                 finish();
@@ -495,7 +565,9 @@ public class MainActivity extends BridgeActivity {
         super.onResume();
         activeInstance = this;
         activityInForeground = true;
-        registerTopBackCallback();
+        if (icsBackCallback != null) {
+            icsBackCallback.setEnabled(true);
+        }
         clearGroupedSystemNotifications();
         CampusFirebaseMessagingService.syncTopicsForIdentity(this);
         CampusFirebaseMessagingService.syncCurrentTokenToServer(this);
@@ -530,6 +602,10 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && icsBackInvokedCallback != null) {
+            unregisterApi33BackCallback(icsBackInvokedCallback);
+            icsBackInvokedCallback = null;
+        }
         if (activeInstance == this) {
             activeInstance = null;
         }

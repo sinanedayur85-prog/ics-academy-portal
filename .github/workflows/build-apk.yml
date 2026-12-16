@@ -507,6 +507,12 @@ jobs:
                 );
               }
             }
+            if (!manifest.includes('android:enableOnBackInvokedCallback')) {
+              manifest = manifest.replace(
+                '<application',
+                '<application\n        android:enableOnBackInvokedCallback="false"'
+              );
+            }
             if (!manifest.includes('CampusBackgroundNotificationService')) {
               manifest = manifest.replace(
                 '</application>',

@@ -132,33 +132,40 @@ export function handleAppBackPress(
 
   // User is on the Home screen with no overlays open -> double-back-to-exit check
   const now = Date.now()
-  if (lastHomeBackTs > 0 && now - lastHomeBackTs <= DOUBLE_BACK_WINDOW_MS) {
-    clearExitPrompt()
-    const nativeBridge = (
-      window as unknown as {
-        ICSNativeBridge?: {
-          exitApp?: () => void
+  if (lastHomeBackTs > 0) {
+    const elapsed = now - lastHomeBackTs
+    // Ignore duplicate/bounced back dispatch from the same physical tap (< 280ms)
+    if (elapsed < 280) {
+      return true
+    }
+    if (elapsed <= DOUBLE_BACK_WINDOW_MS) {
+      clearExitPrompt()
+      const nativeBridge = (
+        window as unknown as {
+          ICSNativeBridge?: {
+            exitApp?: () => void
+          }
         }
-      }
-    ).ICSNativeBridge
+      ).ICSNativeBridge
 
-    if (typeof nativeBridge?.exitApp === 'function') {
-      nativeBridge.exitApp()
+      if (typeof nativeBridge?.exitApp === 'function') {
+        nativeBridge.exitApp()
+        return false
+      }
+
+      if (source === 'web') {
+        allowNextWebExit = true
+        const st = poppedState as { icsBackGuard?: boolean; activated?: boolean } | null | undefined
+        if (st?.icsBackGuard && !st?.activated) {
+          window.history.go(-2)
+        } else {
+          window.history.back()
+        }
+        return false
+      }
+
       return false
     }
-
-    if (source === 'web') {
-      allowNextWebExit = true
-      const st = poppedState as { icsBackGuard?: boolean; activated?: boolean } | null | undefined
-      if (st?.icsBackGuard && !st?.activated) {
-        window.history.go(-2)
-      } else {
-        window.history.back()
-      }
-      return false
-    }
-
-    return false
   }
 
   // First back tap on Home -> keep app open and show "Tap again to exit" bar
