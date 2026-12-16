@@ -172,6 +172,7 @@ public class CampusBackgroundNotificationService extends JobService {
         long cutoffMs = lastActiveMs > 0L ? Math.max(nowMs - (12L * 60L * 60L * 1000L), lastActiveMs - 30_000L) : (nowMs - (12L * 60L * 60L * 1000L));
         ArrayList<String> newTitles = new ArrayList<>();
         ArrayList<String> newMessages = new ArrayList<>();
+        ArrayList<Long> newTimestamps = new ArrayList<>();
         String latestTargetHref = "#notices";
 
         try {
@@ -197,8 +198,10 @@ public class CampusBackgroundNotificationService extends JobService {
                     seenChanged = true;
                     String t = n.optString("title", "ICS Academy");
                     String m = n.optString("message", "");
+                    long clampedTs = (createdAtMs > 1_500_000_000_000L) ? Math.min(createdAtMs, nowMs) : nowMs;
                     newTitles.add(t);
                     newMessages.add(m);
+                    newTimestamps.add(clampedTs);
                     String safeHref = MainActivity.sanitizeTargetHref(n.optString("href", ""));
                     if (safeHref.isEmpty()) {
                         String nType = n.optString("type", "notice");
@@ -224,7 +227,7 @@ public class CampusBackgroundNotificationService extends JobService {
         }
 
         if (!newTitles.isEmpty()) {
-            postNativeBackgroundNotification(newTitles, newMessages, latestTargetHref);
+            postNativeBackgroundNotification(newTitles, newMessages, newTimestamps, latestTargetHref);
         }
     }
 
@@ -299,7 +302,23 @@ public class CampusBackgroundNotificationService extends JobService {
         return true;
     }
 
-    private void postNativeBackgroundNotification(ArrayList<String> titles, ArrayList<String> messages, String targetHref) {
+    private static String formatCompactRelativeAge(long eventMs, long nowMs) {
+        long diffMs = nowMs - eventMs;
+        if (diffMs < 60_000L) return "";
+        long mins = diffMs / 60_000L;
+        if (mins < 60L) return mins + "m";
+        long hrs = mins / 60L;
+        if (hrs < 24L) return hrs + "h";
+        long days = hrs / 24L;
+        return days + "d";
+    }
+
+    private void postNativeBackgroundNotification(
+        ArrayList<String> titles,
+        ArrayList<String> messages,
+        ArrayList<Long> timestamps,
+        String targetHref
+    ) {
         try {
             NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (manager == null) return;
@@ -325,6 +344,18 @@ public class CampusBackgroundNotificationService extends JobService {
             PendingIntent pendingIntent = PendingIntent.getActivity(this, BG_NOTIFICATION_ID, intent, flags);
 
             int count = titles.size();
+            long nowMs = System.currentTimeMillis();
+            long latestEventTs = 0L;
+            if (timestamps != null) {
+                for (int i = 0; i < timestamps.size(); i++) {
+                    long ts = timestamps.get(i);
+                    if (ts > 1_500_000_000_000L && ts <= nowMs && ts > latestEventTs) {
+                        latestEventTs = ts;
+                    }
+                }
+            }
+            if (latestEventTs <= 0L) latestEventTs = nowMs;
+
             String firstCleanTitle = MainActivity.cleanNotificationTitle(titles.get(0));
             String lastCleanTitle = MainActivity.cleanNotificationTitle(titles.get(count - 1));
             String headerTitle = count == 1 ? firstCleanTitle : ("ICS Academy • " + count + " New Updates");
@@ -341,7 +372,8 @@ public class CampusBackgroundNotificationService extends JobService {
                     "",
                     "",
                     "",
-                    ""
+                    "",
+                    latestEventTs
                 );
                 return;
             }
@@ -350,8 +382,10 @@ public class CampusBackgroundNotificationService extends JobService {
             int start = Math.max(0, count - 8);
             for (int i = start; i < count; i++) {
                 String cleanItemTitle = MainActivity.cleanNotificationTitle(titles.get(i));
-                String line = messages.get(i).isEmpty() ? cleanItemTitle : (cleanItemTitle + ": " + messages.get(i));
-                inbox.addLine(line);
+                long itemTs = (timestamps != null && i < timestamps.size()) ? timestamps.get(i) : latestEventTs;
+                String ageHint = count > 1 ? formatCompactRelativeAge(itemTs, nowMs) : "";
+                String baseLine = messages.get(i).isEmpty() ? cleanItemTitle : (cleanItemTitle + ": " + messages.get(i));
+                inbox.addLine(ageHint.isEmpty() ? baseLine : (baseLine + " · " + ageHint));
             }
 
             Bitmap icsLogoBmp = BitmapFactory.decodeResource(getResources(), R.mipmap.ic_launcher);
@@ -363,6 +397,8 @@ public class CampusBackgroundNotificationService extends JobService {
                 .setContentText(preview)
                 .setStyle(inbox)
                 .setGroup(CampusFirebaseMessagingService.ICS_NOTIF_GROUP_KEY)
+                .setWhen(latestEventTs)
+                .setShowWhen(true)
                 .setNumber(count)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setAutoCancel(true)

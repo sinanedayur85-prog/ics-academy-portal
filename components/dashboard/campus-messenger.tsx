@@ -3217,6 +3217,7 @@ export function CampusMessenger({
             actorName: senderChatName,
             actorAvatarUrl: shortActorAvatar,
             href: roomDeepLinkHref,
+            createdAtMs: newMsg.createdAtMs,
           })
         }
         // 2. Class Batch Group Chat (WhatsApp-style: Group Name as title, "Sender: message" as body)
@@ -3230,6 +3231,7 @@ export function CampusMessenger({
             actorId: actor.id,
             actorName: senderChatName,
             href: roomDeepLinkHref,
+            createdAtMs: newMsg.createdAtMs,
           })
         }
         // 3. Staff Room Group Chat (WhatsApp-style: "Staff Room" as title, "Sender: message" as body)
@@ -3243,6 +3245,7 @@ export function CampusMessenger({
             actorId: actor.id,
             actorName: senderChatName,
             href: roomDeepLinkHref,
+            createdAtMs: newMsg.createdAtMs,
           })
         }
       }

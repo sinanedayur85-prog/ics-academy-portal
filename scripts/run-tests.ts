@@ -5,6 +5,7 @@ import { runPasswordSecurityTests } from './tests/password-security.test'
 import { runTurathIntegrationTests } from './tests/turath-integration.test'
 import { runSyllabusWorkflowTests } from './tests/syllabus-workflow.test'
 import { runMessengerHybridStorageTests } from './tests/messenger-hybrid-storage.test'
+import { runNotificationTimestampTests } from './tests/notification-timestamps.test'
 
 async function main() {
   const startedAt = Date.now()
@@ -23,6 +24,7 @@ async function main() {
   const turathPassed = await runTurathIntegrationTests()
   const syllabusPassed = await runSyllabusWorkflowTests()
   const messengerHybridPassed = await runMessengerHybridStorageTests()
+  const notifTimestampPassed = await runNotificationTimestampTests()
 
   const flowTotal =
     attendancePassed +
@@ -31,7 +33,8 @@ async function main() {
     passwordSecurityPassed +
     turathPassed +
     syllabusPassed +
-    messengerHybridPassed
+    messengerHybridPassed +
+    notifTimestampPassed
   const elapsedMs = Date.now() - startedAt
 
   console.log('\n============================================================')

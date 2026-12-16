@@ -1,5 +1,5 @@
 // ICS Academy Service Worker for Instant Black Launch, Offline Support & Real-Time Web Push (Android + iOS Home Screen PWA)
-const CACHE_NAME = 'ics-academy-pwa-v43';
+const CACHE_NAME = 'ics-academy-pwa-v44';
 const RTDB_BASE_URL = 'https://ics-academy-push-default-rtdb.asia-southeast1.firebasedatabase.app';
 const PRECACHE_URLS = [
   '/',
@@ -21,6 +21,26 @@ const PRECACHE_URLS = [
 
 function sanitizeRtdbKey(raw) {
   return String(raw || '').trim().replace(/[.$#[\]/]/g, '_').slice(0, 160);
+}
+
+function resolveEventTimestampMs(rawTs) {
+  const nowMs = Date.now();
+  const num = Number(rawTs);
+  if (Number.isFinite(num) && num > 1500000000000) {
+    return Math.min(Math.floor(num), nowMs);
+  }
+  return nowMs;
+}
+
+function formatCompactRelativeAge(eventMs, nowMs = Date.now()) {
+  const diffMs = nowMs - eventMs;
+  if (!Number.isFinite(diffMs) || diffMs < 60000) return '';
+  const mins = Math.floor(diffMs / 60000);
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h`;
+  const days = Math.floor(hrs / 24);
+  return `${days}d`;
 }
 
 async function ackChatDeliveryInRtdb(messageId, recipientId) {
@@ -264,10 +284,7 @@ self.addEventListener('push', (event) => {
           callerSubtitle: typeof parsed.callerSubtitle === 'string' ? parsed.callerSubtitle.trim() : '',
           roomId: typeof parsed.roomId === 'string' ? parsed.roomId.trim() : '',
           requireInteraction: Boolean(parsed.requireInteraction),
-          createdAtMs:
-            typeof parsed.createdAtMs === 'number' && Number.isFinite(parsed.createdAtMs) && parsed.createdAtMs > 0
-              ? parsed.createdAtMs
-              : Date.now(),
+          createdAtMs: resolveEventTimestampMs(parsed.createdAtMs),
         };
       }
     } catch {
@@ -399,12 +416,20 @@ self.addEventListener('push', (event) => {
 
       const isClassAlarm = payload.type === 'class-alarm';
       const isFivePmArabic = isClassAlarm && payload.alarmKind === 'five-pm-arabic';
+      const nowMs = Date.now();
+      const eventTimestampMs = resolveEventTimestampMs(payload.createdAtMs);
+      const swUa = (self.navigator && self.navigator.userAgent) || '';
+      const isAppleOrIos = isApplePushEndpoint || /iPad|iPhone|iPod/i.test(swUa);
+      const iosAgeBadge = isAppleOrIos ? formatCompactRelativeAge(eventTimestampMs, nowMs) : '';
+      const baseTitle = (payload.title || 'ICS Academy').trim() || 'ICS Academy';
+      const displayTitle = iosAgeBadge ? `${baseTitle} · ${iosAgeBadge}` : baseTitle;
+
       const notifOptions = {
         body: payload.body || 'Open ICS Academy to view details.',
         icon: payload.icon || '/icons/icon-192.png',
         badge: '/images/ics-mark-transparent.png',
         tag: payload.tag || `ics-push-${payload.notificationId || Date.now()}`,
-        timestamp: payload.createdAtMs || Date.now(),
+        timestamp: eventTimestampMs,
         renotify: true,
         silent: false,
         requireInteraction: payload.requireInteraction || payload.type === 'call' || isClassAlarm,
@@ -428,7 +453,7 @@ self.addEventListener('push', (event) => {
           body: payload.body,
           callId: payload.callId,
           roomId: payload.roomId,
-          createdAtMs: payload.createdAtMs || Date.now(),
+          createdAtMs: eventTimestampMs,
         },
       };
 
@@ -450,12 +475,13 @@ self.addEventListener('push', (event) => {
       }
 
       try {
-        await self.registration.showNotification(payload.title, notifOptions);
+        await self.registration.showNotification(displayTitle, notifOptions);
       } catch {
         // Ultra-safe WebKit fallback (iPhone iOS Home Screen PWA)
-        await self.registration.showNotification(payload.title || 'ICS Academy', {
+        await self.registration.showNotification(displayTitle, {
           body: payload.body || 'Open ICS Academy to view details.',
           icon: '/icons/icon-192.png',
+          timestamp: eventTimestampMs,
           data: {
             href: payload.href,
             hrefYes: payload.hrefYes || payload.href,
@@ -472,6 +498,7 @@ self.addEventListener('push', (event) => {
             body: payload.body,
             callId: payload.callId,
             roomId: payload.roomId,
+            createdAtMs: eventTimestampMs,
           },
         });
       }

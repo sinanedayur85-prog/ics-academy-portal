@@ -13,12 +13,26 @@ export interface ICSNativeBridgeInterface {
   clearWebCacheAndReload?: () => void;
   showNotification?: (title: string, message: string) => void;
   showNotificationWithHref?: (title: string, message: string, href: string) => void;
+  showNotificationWithHrefAndTime?: (
+    title: string,
+    message: string,
+    href: string,
+    eventTimestampMs: number
+  ) => void;
   showChatNotification?: (
     title: string,
     message: string,
     href: string,
     senderId: string,
     senderAvatarUrl: string
+  ) => void;
+  showChatNotificationWithTime?: (
+    title: string,
+    message: string,
+    href: string,
+    senderId: string,
+    senderAvatarUrl: string,
+    eventTimestampMs: number
   ) => void;
   clearNotifications?: () => void;
   peekPendingNotificationHref?: () => string;
@@ -804,6 +818,17 @@ export function playWhatsAppStyleNotificationTone(): void {
  * - Subsequent notifications while unread items exist in the list: updates the same single notification card
  *   in-place with a consolidated multi-line list silently (`silent: true`, `renotify: false`).
  */
+export function formatCompactRelativeAge(eventMs: number, nowMs = Date.now()): string {
+  const diffMs = nowMs - eventMs;
+  if (!Number.isFinite(diffMs) || diffMs < 60_000) return '';
+  const mins = Math.floor(diffMs / 60_000);
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h`;
+  const days = Math.floor(hrs / 24);
+  return `${days}d`;
+}
+
 export function triggerSystemNotification(
   title: string,
   message: string,
@@ -825,10 +850,13 @@ export function triggerSystemNotification(
   const safeHref = href || '#notices';
   const actorId = typeof meta?.actorId === 'string' ? meta.actorId.trim() : '';
   const rawAvatar = typeof meta?.actorAvatarUrl === 'string' ? meta.actorAvatarUrl.trim() : '';
+  const nowMs = Date.now();
   const effectiveTimestamp =
-    typeof meta?.timestamp === 'number' && Number.isFinite(meta.timestamp) && meta.timestamp > 0
-      ? meta.timestamp
-      : Date.now();
+    typeof meta?.timestamp === 'number' &&
+    Number.isFinite(meta.timestamp) &&
+    meta.timestamp > 1_500_000_000_000
+      ? Math.min(Math.floor(meta.timestamp), nowMs)
+      : nowMs;
   const safeAvatarUrl =
     rawAvatar &&
     rawAvatar.length <= 240 &&
@@ -851,7 +879,22 @@ export function triggerSystemNotification(
   ].slice(-10);
   saveQueuedPhoneNotifications(nextQueue);
 
-  // 1. Native Android APK WhatsApp-style chat notification with real sender profile photo
+  // 1. Native Android APK WhatsApp-style chat notification with real sender profile photo & real event time
+  if (safeHref.startsWith('#campus-chat') && window.ICSNativeBridge?.showChatNotificationWithTime) {
+    try {
+      window.ICSNativeBridge.showChatNotificationWithTime(
+        cleanTitle,
+        cleanMessage,
+        safeHref,
+        actorId,
+        safeAvatarUrl,
+        effectiveTimestamp,
+      );
+      return;
+    } catch {
+      // Fallback below
+    }
+  }
   if (safeHref.startsWith('#campus-chat') && window.ICSNativeBridge?.showChatNotification) {
     try {
       window.ICSNativeBridge.showChatNotification(
@@ -860,6 +903,19 @@ export function triggerSystemNotification(
         safeHref,
         actorId,
         safeAvatarUrl,
+      );
+      return;
+    } catch {
+      // Fallback below
+    }
+  }
+  if (window.ICSNativeBridge?.showNotificationWithHrefAndTime) {
+    try {
+      window.ICSNativeBridge.showNotificationWithHrefAndTime(
+        cleanTitle,
+        cleanMessage,
+        safeHref,
+        effectiveTimestamp,
       );
       return;
     } catch {
@@ -885,16 +941,38 @@ export function triggerSystemNotification(
 
   // 2. Web Notification API / Service Worker notification (Android Chrome, iOS Home Screen PWA, Mobile Browser)
   if ('Notification' in window && Notification.permission === 'granted') {
-    const groupedTitle =
+    const latestQueueTimestamp = nextQueue.reduce(
+      (maxTs, item) =>
+        typeof item.timestamp === 'number' &&
+        item.timestamp > 1_500_000_000_000 &&
+        item.timestamp > maxTs
+          ? Math.min(item.timestamp, nowMs)
+          : maxTs,
+      effectiveTimestamp,
+    );
+
+    const ua = navigator.userAgent || '';
+    const isIosDevice =
+      /iPad|iPhone|iPod/i.test(ua) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const titleAgeBadge = isIosDevice ? formatCompactRelativeAge(latestQueueTimestamp, nowMs) : '';
+
+    const baseTitle =
       nextQueue.length === 1
         ? cleanTitle
         : `ICS Academy • ${nextQueue.length} New Updates`;
+    const groupedTitle = titleAgeBadge ? `${baseTitle} · ${titleAgeBadge}` : baseTitle;
 
     const groupedBody =
       nextQueue.length === 1
         ? cleanMessage
         : nextQueue
-            .map((item) => `• ${item.title}: ${item.message}`)
+            .map((item) => {
+              const itemAge = isIosDevice ? formatCompactRelativeAge(item.timestamp, nowMs) : '';
+              return itemAge
+                ? `• ${item.title} (${itemAge}): ${item.message}`
+                : `• ${item.title}: ${item.message}`;
+            })
             .join('\n');
 
     const latestHref = nextQueue[nextQueue.length - 1]?.href || safeHref;
@@ -911,8 +989,8 @@ export function triggerSystemNotification(
       tag: GROUPED_NOTIFICATION_TAG,
       renotify: isFirstInGroup,
       silent: !isFirstInGroup,
-      timestamp: effectiveTimestamp,
-      data: { href: latestHref, timestamp: effectiveTimestamp },
+      timestamp: latestQueueTimestamp,
+      data: { href: latestHref, timestamp: latestQueueTimestamp },
     };
 
     try {

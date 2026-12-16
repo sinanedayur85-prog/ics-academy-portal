@@ -333,6 +333,13 @@ async function sendFcmV1Message(creds, accessToken, target, payload, ttlSeconds)
         callerSubtitle: payload.callerSubtitle || '',
         roomId: payload.roomId || '',
         callAction: payload.callAction || '',
+        createdAtMs: String(
+          typeof payload.createdAtMs === 'number' &&
+            Number.isFinite(payload.createdAtMs) &&
+            payload.createdAtMs > 0
+            ? Math.floor(payload.createdAtMs)
+            : Date.now(),
+        ),
       },
       android: {
         priority: 'HIGH',
@@ -480,6 +487,12 @@ export default async function handler(req, res) {
         roomId: safeCallRoom,
         callAction,
         requireInteraction: callAction !== 'cancel',
+        createdAtMs:
+          typeof call.createdAtMs === 'number' &&
+          Number.isFinite(call.createdAtMs) &&
+          call.createdAtMs > 0
+            ? Math.floor(call.createdAtMs)
+            : Date.now(),
       }
       webPushFilter = {
         type: 'call',
@@ -544,6 +557,10 @@ export default async function handler(req, res) {
         roomId: extractedRoomId,
         messageId: derivedChatMsgId,
         requireInteraction: false,
+        createdAtMs:
+          Number.isFinite(Number(n.createdAtMs)) && Number(n.createdAtMs) > 0
+            ? Math.floor(Number(n.createdAtMs))
+            : Date.now(),
       }
       webPushFilter = {
         type: safeType,

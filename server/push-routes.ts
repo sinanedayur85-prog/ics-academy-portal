@@ -375,6 +375,7 @@ export function registerPushRoutes(
       timeRange?: string
       durationSeconds?: number
       requireInteraction?: boolean
+      createdAtMs?: number
     },
     urgency: 'normal' | 'high' = 'normal',
   ): Promise<boolean> {
@@ -451,6 +452,7 @@ export function registerPushRoutes(
       senderName?: string
       senderAvatarUrl?: string
       roomId?: string
+      createdAtMs?: number
     },
     urgency: 'normal' | 'high' = 'high',
   ): Promise<void> {
@@ -481,6 +483,13 @@ export function registerPushRoutes(
             senderName: payloadObj.senderName || '',
             senderAvatarUrl: sanitizeShortAvatarUrl(payloadObj.senderAvatarUrl),
             roomId: payloadObj.roomId || extractRoomIdFromHref(payloadObj.href),
+            createdAtMs: String(
+              typeof payloadObj.createdAtMs === 'number' &&
+                Number.isFinite(payloadObj.createdAtMs) &&
+                payloadObj.createdAtMs > 0
+                ? Math.floor(payloadObj.createdAtMs)
+                : Date.now(),
+            ),
           },
           android: {
             priority: 'high',
@@ -532,6 +541,10 @@ export function registerPushRoutes(
       icon: safeAvatarUrl || '/icons/icon-192.png',
       roomId: extractRoomIdFromHref(hrefVal),
       requireInteraction: false,
+      createdAtMs:
+        Number.isFinite(Number(notif.createdAtMs)) && Number(notif.createdAtMs) > 0
+          ? Math.floor(Number(notif.createdAtMs))
+          : Date.now(),
     }
     const urgency: 'normal' | 'high' =
       notif.type === 'chat' || notif.type === 'leave' || notif.type === 'attendance'
@@ -580,6 +593,7 @@ export function registerPushRoutes(
       notificationId: `call_${record.id}`,
       type: 'call',
       requireInteraction: true,
+      createdAtMs: Date.now(),
     }
 
     if (hasWebSubs) {
@@ -717,6 +731,7 @@ export function registerPushRoutes(
       senderName?: string
       senderAvatarUrl?: string
       roomId?: string
+      createdAtMs?: number
     },
     ttlMs: number,
   ): Promise<{ sent: number; failed: number }> {
@@ -736,6 +751,13 @@ export function registerPushRoutes(
             senderName: payload.senderName || '',
             senderAvatarUrl: sanitizeShortAvatarUrl(payload.senderAvatarUrl),
             roomId: payload.roomId || extractRoomIdFromHref(payload.href),
+            createdAtMs: String(
+              typeof payload.createdAtMs === 'number' &&
+                Number.isFinite(payload.createdAtMs) &&
+                payload.createdAtMs > 0
+                ? Math.floor(payload.createdAtMs)
+                : Date.now(),
+            ),
           },
           android: {
             priority: 'high',
@@ -824,6 +846,10 @@ export function registerPushRoutes(
             senderName: typeof n.actorName === 'string' ? n.actorName.trim().slice(0, 80) : '',
             senderAvatarUrl: sanitizeShortAvatarUrl(n.actorAvatarUrl),
             roomId: extractRoomIdFromHref(safeHref),
+            createdAtMs:
+              Number.isFinite(Number(n.createdAtMs)) && Number(n.createdAtMs) > 0
+                ? Math.floor(Number(n.createdAtMs))
+                : Date.now(),
           },
           safeType === 'chat' || safeType === 'leave' || safeType === 'attendance'
             ? 30 * 60 * 1000

@@ -83,6 +83,7 @@ public class MainActivity extends BridgeActivity {
     private static volatile long pendingNotificationTsMs = 0L;
     private int lastStatusBarHeightDp = 28;
     private final ArrayList<String> groupedNotificationLines = new ArrayList<>();
+    private long groupedNotificationLatestTs = 0L;
     private OnBackPressedCallback icsBackCallback = null;
     private Object icsBackInvokedCallback = null;
     private long lastNativeBackDispatchMs = 0L;
@@ -615,6 +616,7 @@ public class MainActivity extends BridgeActivity {
     private void clearGroupedSystemNotifications() {
         synchronized (groupedNotificationLines) {
             groupedNotificationLines.clear();
+            groupedNotificationLatestTs = 0L;
         }
         try {
             NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
@@ -985,6 +987,18 @@ public class MainActivity extends BridgeActivity {
             final String senderId,
             final String senderAvatarUrl
         ) {
+            showChatNotificationWithTime(title, message, href, senderId, senderAvatarUrl, 0L);
+        }
+
+        @JavascriptInterface
+        public void showChatNotificationWithTime(
+            final String title,
+            final String message,
+            final String href,
+            final String senderId,
+            final String senderAvatarUrl,
+            final long eventTimestampMs
+        ) {
             final String safeTitle = cleanNotificationTitle(title);
             final String safeMessage = (message != null) ? message.trim() : "";
             final String rawSafeHref = sanitizeTargetHref(href);
@@ -1000,15 +1014,26 @@ public class MainActivity extends BridgeActivity {
                 "",
                 "",
                 finalSenderId,
-                finalSenderAvatar
+                finalSenderAvatar,
+                eventTimestampMs
             )).start();
         }
 
         @JavascriptInterface
         public void showNotificationWithHref(final String title, final String message, final String href) {
+            showNotificationWithHrefAndTime(title, message, href, 0L);
+        }
+
+        @JavascriptInterface
+        public void showNotificationWithHrefAndTime(
+            final String title,
+            final String message,
+            final String href,
+            final long eventTimestampMs
+        ) {
             String preHref = sanitizeTargetHref(href);
             if (preHref.startsWith("#campus-chat")) {
-                showChatNotification(title, message, preHref, "", "");
+                showChatNotificationWithTime(title, message, preHref, "", "", eventTimestampMs);
                 return;
             }
             runOnUiThread(() -> {
@@ -1018,15 +1043,27 @@ public class MainActivity extends BridgeActivity {
                     String safeHref = sanitizeTargetHref(href);
                     if (safeHref.isEmpty()) safeHref = "#notices";
 
+                    long nowMs = System.currentTimeMillis();
+                    long resolvedTs = (eventTimestampMs > 1_500_000_000_000L)
+                        ? Math.min(eventTimestampMs, nowMs)
+                        : nowMs;
+
                     String combinedLine = safeMessage.isEmpty() ? safeTitle : (safeTitle + ": " + safeMessage);
 
                     int totalCount;
+                    long effectiveGroupTs;
                     ArrayList<String> snapshotLines;
                     synchronized (groupedNotificationLines) {
                         groupedNotificationLines.add(combinedLine);
                         while (groupedNotificationLines.size() > 10) {
                             groupedNotificationLines.remove(0);
                         }
+                        if (resolvedTs > groupedNotificationLatestTs) {
+                            groupedNotificationLatestTs = resolvedTs;
+                        }
+                        effectiveGroupTs = groupedNotificationLatestTs > 1_500_000_000_000L
+                            ? groupedNotificationLatestTs
+                            : nowMs;
                         totalCount = groupedNotificationLines.size();
                         snapshotLines = new ArrayList<>(groupedNotificationLines);
                     }
@@ -1064,6 +1101,8 @@ public class MainActivity extends BridgeActivity {
                         .setContentText(contentPreview)
                         .setStyle(inboxStyle)
                         .setGroup(CampusFirebaseMessagingService.ICS_NOTIF_GROUP_KEY)
+                        .setWhen(effectiveGroupTs)
+                        .setShowWhen(true)
                         .setNumber(totalCount)
                         .setOnlyAlertOnce(true)
                         .setPriority(NotificationCompat.PRIORITY_HIGH)

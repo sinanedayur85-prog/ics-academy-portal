@@ -393,6 +393,13 @@ public class CampusFirebaseMessagingService extends FirebaseMessagingService {
         return buildCircularIcsLogoBitmap(context);
     }
 
+    private static long resolveSafeEventTimestamp(long rawTs, long nowMs) {
+        if (rawTs > 1_500_000_000_000L) {
+            return Math.min(rawTs, nowMs);
+        }
+        return nowMs;
+    }
+
     public static synchronized void postWhatsAppChatNotification(
         Context context,
         String rawTitle,
@@ -403,6 +410,32 @@ public class CampusFirebaseMessagingService extends FirebaseMessagingService {
         String notifId,
         String rawSenderId,
         String rawSenderAvatarUrl
+    ) {
+        postWhatsAppChatNotification(
+            context,
+            rawTitle,
+            rawBody,
+            safeHref,
+            rawRoomId,
+            rawSenderName,
+            notifId,
+            rawSenderId,
+            rawSenderAvatarUrl,
+            0L
+        );
+    }
+
+    public static synchronized void postWhatsAppChatNotification(
+        Context context,
+        String rawTitle,
+        String rawBody,
+        String safeHref,
+        String rawRoomId,
+        String rawSenderName,
+        String notifId,
+        String rawSenderId,
+        String rawSenderAvatarUrl,
+        long rawEventTimestampMs
     ) {
         if (context == null) return;
         try {
@@ -475,6 +508,7 @@ public class CampusFirebaseMessagingService extends FirebaseMessagingService {
                 : ("conv_" + conversationTitle.toLowerCase(Locale.US));
             int roomNotifyId = computeChatNotifyId(roomKey);
             long nowMs = System.currentTimeMillis();
+            long eventTs = resolveSafeEventTimestamp(rawEventTimestampMs, nowMs);
 
             JSONObject allRooms;
             try {
@@ -488,11 +522,12 @@ public class CampusFirebaseMessagingService extends FirebaseMessagingService {
             if (roomObj == null) {
                 roomObj = new JSONObject();
             }
+            long prevUpdatedAt = roomObj.optLong("updatedAt", 0L);
             roomObj.put("title", conversationTitle);
             roomObj.put("isGroup", isGroup);
             roomObj.put("href", (safeHref != null && !safeHref.isEmpty()) ? safeHref : "#campus-chat");
             roomObj.put("notifyId", roomNotifyId);
-            roomObj.put("updatedAt", nowMs);
+            roomObj.put("updatedAt", Math.max(prevUpdatedAt, eventTs));
             if (!resolvedSenderId.isEmpty()) {
                 roomObj.put("senderId", resolvedSenderId);
             }
@@ -514,7 +549,7 @@ public class CampusFirebaseMessagingService extends FirebaseMessagingService {
                 JSONObject entry = new JSONObject();
                 entry.put("sender", senderDisplay);
                 entry.put("text", messageText);
-                entry.put("ts", nowMs);
+                entry.put("ts", eventTs);
                 entry.put("nid", notifId != null ? notifId.trim() : "");
                 msgArr.put(entry);
                 while (msgArr.length() > 6) {
@@ -593,6 +628,8 @@ public class CampusFirebaseMessagingService extends FirebaseMessagingService {
                 .setStyle(messagingStyle)
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                 .setGroup(ICS_NOTIF_GROUP_KEY)
+                .setWhen(eventTs)
+                .setShowWhen(true)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setDefaults(NotificationCompat.DEFAULT_ALL)
                 .setAutoCancel(true)
@@ -613,10 +650,13 @@ public class CampusFirebaseMessagingService extends FirebaseMessagingService {
 
             int totalMessages = 0;
             int totalRooms = sortedKeys.size();
+            long latestSummaryTs = 0L;
             NotificationCompat.InboxStyle summaryInbox = new NotificationCompat.InboxStyle();
             for (String k : sortedKeys) {
                 JSONObject r = allRooms.optJSONObject(k);
                 if (r == null) continue;
+                long rUpdated = r.optLong("updatedAt", 0L);
+                if (rUpdated > latestSummaryTs) latestSummaryTs = rUpdated;
                 JSONArray rMsgs = r.optJSONArray("messages");
                 int rCount = rMsgs != null ? rMsgs.length() : 0;
                 totalMessages += Math.max(1, rCount);
@@ -629,6 +669,9 @@ public class CampusFirebaseMessagingService extends FirebaseMessagingService {
                     ? (rTitle + "  " + lastSender + ": " + lastText)
                     : (rTitle + "  " + lastText);
                 summaryInbox.addLine(line);
+            }
+            if (latestSummaryTs <= 1_500_000_000_000L) {
+                latestSummaryTs = eventTs;
             }
 
             String summaryTitle = totalRooms <= 1
@@ -655,6 +698,8 @@ public class CampusFirebaseMessagingService extends FirebaseMessagingService {
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                 .setGroup(ICS_NOTIF_GROUP_KEY)
                 .setGroupSummary(true)
+                .setWhen(latestSummaryTs)
+                .setShowWhen(true)
                 .setOnlyAlertOnce(true)
                 .setAutoCancel(true)
                 .setContentIntent(summaryPendingIntent);
@@ -1641,6 +1686,19 @@ public class CampusFirebaseMessagingService extends FirebaseMessagingService {
             if (!"chat".equals(type) || !MainActivity.isActivityInForeground()) {
                 String cleanTitle = MainActivity.cleanNotificationTitle(title);
                 String cleanBody = body.trim();
+                long parsedEventTs = 0L;
+                try {
+                    String rawTs = data.get("createdAtMs");
+                    if (rawTs != null && !rawTs.trim().isEmpty()) {
+                        parsedEventTs = Long.parseLong(rawTs.trim());
+                    }
+                } catch (Exception ignored) {
+                }
+                if (parsedEventTs <= 1_500_000_000_000L && remoteMessage.getSentTime() > 1_500_000_000_000L) {
+                    parsedEventTs = remoteMessage.getSentTime();
+                }
+                long eventTs = resolveSafeEventTimestamp(parsedEventTs, System.currentTimeMillis());
+
                 if ("chat".equals(type)) {
                     postWhatsAppChatNotification(
                         this,
@@ -1651,7 +1709,8 @@ public class CampusFirebaseMessagingService extends FirebaseMessagingService {
                         data.get("senderName"),
                         notifId,
                         senderId,
-                        data.get("senderAvatarUrl")
+                        data.get("senderAvatarUrl"),
+                        eventTs
                     );
                 } else {
                     NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
@@ -1687,6 +1746,8 @@ public class CampusFirebaseMessagingService extends FirebaseMessagingService {
                             .setContentText(cleanBody)
                             .setStyle(new NotificationCompat.BigTextStyle().bigText(cleanBody))
                             .setGroup(ICS_NOTIF_GROUP_KEY)
+                            .setWhen(eventTs)
+                            .setShowWhen(true)
                             .setPriority(NotificationCompat.PRIORITY_HIGH)
                             .setDefaults(NotificationCompat.DEFAULT_ALL)
                             .setAutoCancel(true)

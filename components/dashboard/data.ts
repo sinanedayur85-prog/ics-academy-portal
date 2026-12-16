@@ -3488,8 +3488,15 @@ export function createAndStoreCampusNotification(input: {
   actorName?: string
   actorAvatarUrl?: string
   href?: string
+  createdAtMs?: number
 }): CampusNotification {
-  const now = new Date()
+  const eventMs =
+    typeof input.createdAtMs === 'number' &&
+    Number.isFinite(input.createdAtMs) &&
+    input.createdAtMs > 0
+      ? Math.floor(input.createdAtMs)
+      : Date.now()
+  const now = new Date(eventMs)
   const session = getCurrentSessionIdentity()
   const rawAvatar = typeof input.actorAvatarUrl === 'string' ? input.actorAvatarUrl.trim() : ''
   const safeShortAvatar =
@@ -3503,7 +3510,7 @@ export function createAndStoreCampusNotification(input: {
   const isPrivatePrincipalManager =
     Boolean(input.targetPrincipalAndManagerOnly) || input.category === 'usthad-leave-private'
   const notif: CampusNotification = {
-    id: input.id || `notif_${now.getTime()}_${Math.random().toString(36).slice(2, 7)}`,
+    id: input.id || `notif_${eventMs}_${Math.random().toString(36).slice(2, 7)}`,
     type: input.type,
     title: input.title,
     message: input.message,
@@ -3520,7 +3527,7 @@ export function createAndStoreCampusNotification(input: {
     actorAvatarUrl: safeShortAvatar,
     href: input.href || '#notices',
     createdAt: now.toISOString(),
-    createdAtMs: now.getTime(),
+    createdAtMs: eventMs,
   }
 
   if (typeof window !== 'undefined') {
@@ -3559,6 +3566,7 @@ export function publishCampusNotification(input: {
   actorName?: string
   actorAvatarUrl?: string
   href?: string
+  createdAtMs?: number
 }): CampusNotification {
   const notif = createAndStoreCampusNotification(input)
   void pushCampusSyncToServer({ notification: notif })
