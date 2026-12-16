@@ -8,6 +8,8 @@ import {
   Building2,
   Camera,
   Check,
+  Eye,
+  EyeOff,
   GraduationCap,
   Hash,
   KeyRound,
@@ -130,6 +132,8 @@ export function StudentSwitcher({ student }: StudentSwitcherProps) {
   const [savingPassword, setSavingPassword] = useState(false)
   const [newPasswordInput, setNewPasswordInput] = useState('')
   const [confirmPasswordInput, setConfirmPasswordInput] = useState('')
+  const [showNewPassword, setShowNewPassword] = useState(false)
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [credFeedback, setCredFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
   const [, setConfigVersion] = useState(0)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -160,6 +164,8 @@ export function StudentSwitcher({ student }: StudentSwitcherProps) {
       setSavingPassword(false)
       setNewPasswordInput('')
       setConfirmPasswordInput('')
+      setShowNewPassword(false)
+      setShowConfirmPassword(false)
       setCredFeedback(null)
       return
     }
@@ -196,6 +202,8 @@ export function StudentSwitcher({ student }: StudentSwitcherProps) {
       setEditingPassword(false)
       setNewPasswordInput('')
       setConfirmPasswordInput('')
+      setShowNewPassword(false)
+      setShowConfirmPassword(false)
       setCredFeedback({ kind: 'success', text: 'Password encrypted & updated successfully.' })
     } finally {
       setSavingPassword(false)
@@ -308,6 +316,8 @@ export function StudentSwitcher({ student }: StudentSwitcherProps) {
                     setEditingPassword((v) => !v)
                     setNewPasswordInput('')
                     setConfirmPasswordInput('')
+                    setShowNewPassword(false)
+                    setShowConfirmPassword(false)
                     setCredFeedback(null)
                   }}
                   aria-label="Change password"
@@ -324,31 +334,63 @@ export function StudentSwitcher({ student }: StudentSwitcherProps) {
                 onSubmit={handleSaveStudentPassword}
                 className="flex flex-col gap-2 rounded-xl bg-muted/60 p-2.5"
               >
-                <input
-                  type="password"
-                  required
-                  minLength={4}
-                  maxLength={40}
-                  value={newPasswordInput}
-                  onChange={(e) => setNewPasswordInput(e.target.value)}
-                  placeholder="New password (min 4 chars)"
-                  className="h-8 w-full rounded-lg border border-border/60 bg-background px-2.5 font-mono text-xs text-foreground outline-none focus:border-[#0095F6]"
-                />
-                <input
-                  type="password"
-                  required
-                  minLength={4}
-                  maxLength={40}
-                  value={confirmPasswordInput}
-                  onChange={(e) => setConfirmPasswordInput(e.target.value)}
-                  placeholder="Confirm new password"
-                  className="h-8 w-full rounded-lg border border-border/60 bg-background px-2.5 font-mono text-xs text-foreground outline-none focus:border-[#0095F6]"
-                />
+                <div className="relative">
+                  <input
+                    type={showNewPassword ? 'text' : 'password'}
+                    required
+                    minLength={4}
+                    maxLength={40}
+                    value={newPasswordInput}
+                    onChange={(e) => setNewPasswordInput(e.target.value)}
+                    placeholder="New password (min 4 chars)"
+                    className="h-8 w-full rounded-lg border border-border/60 bg-background pr-8 pl-2.5 font-mono text-xs text-foreground outline-none focus:border-[#0095F6]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPassword((v) => !v)}
+                    aria-label={showNewPassword ? 'Hide new password' : 'Show new password'}
+                    title={showNewPassword ? 'Hide password' : 'Show password'}
+                    className="absolute top-1/2 right-1.5 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground"
+                  >
+                    {showNewPassword ? (
+                      <EyeOff className="size-3.5" aria-hidden="true" />
+                    ) : (
+                      <Eye className="size-3.5" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+                <div className="relative">
+                  <input
+                    type={showConfirmPassword ? 'text' : 'password'}
+                    required
+                    minLength={4}
+                    maxLength={40}
+                    value={confirmPasswordInput}
+                    onChange={(e) => setConfirmPasswordInput(e.target.value)}
+                    placeholder="Confirm new password"
+                    className="h-8 w-full rounded-lg border border-border/60 bg-background pr-8 pl-2.5 font-mono text-xs text-foreground outline-none focus:border-[#0095F6]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmPassword((v) => !v)}
+                    aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+                    title={showConfirmPassword ? 'Hide password' : 'Show password'}
+                    className="absolute top-1/2 right-1.5 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground"
+                  >
+                    {showConfirmPassword ? (
+                      <EyeOff className="size-3.5" aria-hidden="true" />
+                    ) : (
+                      <Eye className="size-3.5" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
                 <div className="flex items-center justify-end gap-1.5">
                   <button
                     type="button"
                     onClick={() => {
                       setEditingPassword(false)
+                      setShowNewPassword(false)
+                      setShowConfirmPassword(false)
                       setCredFeedback(null)
                     }}
                     className="inline-flex h-7 items-center gap-1 rounded-lg bg-background px-2.5 text-[11px] font-medium text-muted-foreground hover:text-foreground"
@@ -462,6 +504,7 @@ export function UsthadSwitcher({ usthad }: { usthad: ClassUsthad }) {
   const [savingCreds, setSavingCreds] = useState(false)
   const [loginIdInput, setLoginIdInput] = useState('')
   const [passwordInput, setPasswordInput] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
   const [credFeedback, setCredFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
   const [, setConfigVersion] = useState(0)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -489,6 +532,7 @@ export function UsthadSwitcher({ usthad }: { usthad: ClassUsthad }) {
     if (!open) {
       setEditingCreds(false)
       setSavingCreds(false)
+      setShowPassword(false)
       setCredFeedback(null)
       return
     }
@@ -524,6 +568,7 @@ export function UsthadSwitcher({ usthad }: { usthad: ClassUsthad }) {
       }
       setEditingCreds(false)
       setPasswordInput('')
+      setShowPassword(false)
       setCredFeedback({
         kind: 'success',
         text: `Updated Login ID (${res.updatedLoginId})${nextPassword ? ' & Encrypted Password' : ''}.`,
@@ -648,6 +693,7 @@ export function UsthadSwitcher({ usthad }: { usthad: ClassUsthad }) {
                     setEditingCreds((v) => !v)
                     setLoginIdInput(liveUsthad.staffId)
                     setPasswordInput('')
+                    setShowPassword(false)
                     setCredFeedback(null)
                   }}
                   className="inline-flex items-center gap-0.5 rounded-lg bg-[#0095F6]/12 px-2 py-0.5 font-sans text-[10.5px] font-semibold text-[#0077CC] transition-colors hover:bg-[#0095F6]/20 dark:text-[#38BDF8]"
@@ -682,21 +728,37 @@ export function UsthadSwitcher({ usthad }: { usthad: ClassUsthad }) {
                   <label className="text-[10.5px] font-medium text-muted-foreground">
                     New Password (optional to keep current)
                   </label>
-                  <input
-                    type="password"
-                    minLength={4}
-                    maxLength={40}
-                    value={passwordInput}
-                    onChange={(e) => setPasswordInput(e.target.value)}
-                    placeholder="Set new password (min 4 chars)"
-                    className="h-8 w-full rounded-lg border border-border/60 bg-background px-2.5 font-mono text-xs text-foreground outline-none focus:border-[#0095F6]"
-                  />
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      minLength={4}
+                      maxLength={40}
+                      value={passwordInput}
+                      onChange={(e) => setPasswordInput(e.target.value)}
+                      placeholder="Set new password (min 4 chars)"
+                      className="h-8 w-full rounded-lg border border-border/60 bg-background pr-8 pl-2.5 font-mono text-xs text-foreground outline-none focus:border-[#0095F6]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      title={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute top-1/2 right-1.5 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground"
+                    >
+                      {showPassword ? (
+                        <EyeOff className="size-3.5" aria-hidden="true" />
+                      ) : (
+                        <Eye className="size-3.5" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
                 </div>
                 <div className="flex items-center justify-end gap-1.5">
                   <button
                     type="button"
                     onClick={() => {
                       setEditingCreds(false)
+                      setShowPassword(false)
                       setCredFeedback(null)
                     }}
                     className="inline-flex h-7 items-center gap-1 rounded-lg bg-background px-2.5 text-[11px] font-medium text-muted-foreground hover:text-foreground"
@@ -870,6 +932,7 @@ export function PrincipalSwitcher({ principal }: { principal: PrincipalProfile }
   const [savingCreds, setSavingCreds] = useState(false)
   const [loginIdInput, setLoginIdInput] = useState('')
   const [passwordInput, setPasswordInput] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
   const [credFeedback, setCredFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
   const [, setConfigVersion] = useState(0)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -899,6 +962,7 @@ export function PrincipalSwitcher({ principal }: { principal: PrincipalProfile }
     if (!open) {
       setEditingCreds(false)
       setSavingCreds(false)
+      setShowPassword(false)
       setCredFeedback(null)
       return
     }
@@ -933,6 +997,7 @@ export function PrincipalSwitcher({ principal }: { principal: PrincipalProfile }
       }
       setEditingCreds(false)
       setPasswordInput('')
+      setShowPassword(false)
       setCredFeedback({
         kind: 'success',
         text: `Updated Principal ID (${res.updatedLoginId})${nextPassword ? ' & Encrypted Password' : ''}.`,
@@ -1057,6 +1122,7 @@ export function PrincipalSwitcher({ principal }: { principal: PrincipalProfile }
                     setEditingCreds((v) => !v)
                     setLoginIdInput(livePrincipalLoginId)
                     setPasswordInput('')
+                    setShowPassword(false)
                     setCredFeedback(null)
                   }}
                   className="inline-flex items-center gap-0.5 rounded-lg bg-[#0095F6]/12 px-2 py-0.5 font-sans text-[10.5px] font-semibold text-[#0077CC] transition-colors hover:bg-[#0095F6]/20 dark:text-[#38BDF8]"
@@ -1091,21 +1157,37 @@ export function PrincipalSwitcher({ principal }: { principal: PrincipalProfile }
                   <label className="text-[10.5px] font-medium text-muted-foreground">
                     New Password (optional to keep current)
                   </label>
-                  <input
-                    type="password"
-                    minLength={4}
-                    maxLength={40}
-                    value={passwordInput}
-                    onChange={(e) => setPasswordInput(e.target.value)}
-                    placeholder="Set new password (min 4 chars)"
-                    className="h-8 w-full rounded-lg border border-border/60 bg-background px-2.5 font-mono text-xs text-foreground outline-none focus:border-[#0095F6]"
-                  />
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      minLength={4}
+                      maxLength={40}
+                      value={passwordInput}
+                      onChange={(e) => setPasswordInput(e.target.value)}
+                      placeholder="Set new password (min 4 chars)"
+                      className="h-8 w-full rounded-lg border border-border/60 bg-background pr-8 pl-2.5 font-mono text-xs text-foreground outline-none focus:border-[#0095F6]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      title={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute top-1/2 right-1.5 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground"
+                    >
+                      {showPassword ? (
+                        <EyeOff className="size-3.5" aria-hidden="true" />
+                      ) : (
+                        <Eye className="size-3.5" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
                 </div>
                 <div className="flex items-center justify-end gap-1.5">
                   <button
                     type="button"
                     onClick={() => {
                       setEditingCreds(false)
+                      setShowPassword(false)
                       setCredFeedback(null)
                     }}
                     className="inline-flex h-7 items-center gap-1 rounded-lg bg-background px-2.5 text-[11px] font-medium text-muted-foreground hover:text-foreground"
@@ -1262,6 +1344,7 @@ export function InstitutionManagerSwitcher({ onSignOut }: { onSignOut: () => voi
   const [savingCreds, setSavingCreds] = useState(false)
   const [loginIdInput, setLoginIdInput] = useState('')
   const [passwordInput, setPasswordInput] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
   const [credFeedback, setCredFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
   const [, setConfigVersion] = useState(0)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -1301,6 +1384,7 @@ export function InstitutionManagerSwitcher({ onSignOut }: { onSignOut: () => voi
     if (!open) {
       setEditingCreds(false)
       setSavingCreds(false)
+      setShowPassword(false)
       setCredFeedback(null)
       return
     }
@@ -1344,6 +1428,7 @@ export function InstitutionManagerSwitcher({ onSignOut }: { onSignOut: () => voi
       }
       setEditingCreds(false)
       setPasswordInput('')
+      setShowPassword(false)
       setCredFeedback({
         kind: 'success',
         text: `Updated ${isAssistant ? 'Assistant Manager' : 'Manager'} ID (${res.updatedLoginId})${nextPassword ? ' & Encrypted Password' : ''}.`,
@@ -1469,6 +1554,7 @@ export function InstitutionManagerSwitcher({ onSignOut }: { onSignOut: () => voi
                     setEditingCreds((v) => !v)
                     setLoginIdInput(liveManagerId)
                     setPasswordInput('')
+                    setShowPassword(false)
                     setCredFeedback(null)
                   }}
                   className="inline-flex items-center gap-0.5 rounded-lg bg-amber-500/15 px-2 py-0.5 font-sans text-[10.5px] font-semibold text-amber-700 transition-colors hover:bg-amber-500/25 dark:text-amber-400"
@@ -1503,21 +1589,37 @@ export function InstitutionManagerSwitcher({ onSignOut }: { onSignOut: () => voi
                   <label className="text-[10.5px] font-medium text-muted-foreground">
                     New Password (optional to keep current)
                   </label>
-                  <input
-                    type="password"
-                    minLength={4}
-                    maxLength={40}
-                    value={passwordInput}
-                    onChange={(e) => setPasswordInput(e.target.value)}
-                    placeholder="Set new password (min 4 chars)"
-                    className="h-8 w-full rounded-lg border border-border/60 bg-background px-2.5 font-mono text-xs text-foreground outline-none focus:border-amber-500"
-                  />
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      minLength={4}
+                      maxLength={40}
+                      value={passwordInput}
+                      onChange={(e) => setPasswordInput(e.target.value)}
+                      placeholder="Set new password (min 4 chars)"
+                      className="h-8 w-full rounded-lg border border-border/60 bg-background pr-8 pl-2.5 font-mono text-xs text-foreground outline-none focus:border-amber-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      title={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute top-1/2 right-1.5 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground"
+                    >
+                      {showPassword ? (
+                        <EyeOff className="size-3.5" aria-hidden="true" />
+                      ) : (
+                        <Eye className="size-3.5" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
                 </div>
                 <div className="flex items-center justify-end gap-1.5">
                   <button
                     type="button"
                     onClick={() => {
                       setEditingCreds(false)
+                      setShowPassword(false)
                       setCredFeedback(null)
                     }}
                     className="inline-flex h-7 items-center gap-1 rounded-lg bg-background px-2.5 text-[11px] font-medium text-muted-foreground hover:text-foreground"

@@ -12,6 +12,8 @@ import {
   CheckCircle2,
   ChevronDown,
   Crown,
+  Eye,
+  EyeOff,
   GraduationCap,
   Smartphone,
   Trash2,
@@ -198,6 +200,10 @@ export function LoginPortal({
     'usthad' | 'student' | 'class-leader' | 'principal' | 'institution'
   >('usthad')
   const [ownerIdInput, setOwnerIdInput] = useState('')
+  const [ownerPasswordInput, setOwnerPasswordInput] = useState('')
+  const [showOwnerPassword, setShowOwnerPassword] = useState(false)
+  const [ownerSaving, setOwnerSaving] = useState(false)
+  const [showRolePassword, setShowRolePassword] = useState(false)
   const [ownerFeedback, setOwnerFeedback] = useState<{
     kind: 'success' | 'error'
     text: string
@@ -277,201 +283,261 @@ export function LoginPortal({
     }
   }, [id, portalScope, refreshOwnerAndPush])
 
-  function handleSavePhoneOwner(event: FormEvent<HTMLFormElement>) {
+  async function handleSavePhoneOwner(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (ownerSaving) return
     const cleanId = ownerIdInput.trim()
+    const cleanPassword = ownerPasswordInput.trim()
     if (!cleanId) {
       setOwnerFeedback({ kind: 'error', text: 'Please enter a valid Academy ID.' })
       return
     }
-
-    if (ownerRoleInput === 'usthad') {
-      const matched =
-        findUsthadByStaffId(cleanId) ??
-        (cleanId.toUpperCase() === 'TCH-0217' ? CLASS_USTHADS[0] : undefined)
-      if (!matched) {
-        setOwnerFeedback({
-          kind: 'error',
-          text: 'Usthad not found. Enter a valid Staff ID (e.g. UST-09, UST-14) or name.',
-        })
-        return
-      }
-      const canonicalUsthadId = getCanonicalUsthadId(matched.id)
-      const isPrin = canonicalUsthadId === getCanonicalUsthadId(ACADEMY_PRINCIPAL.usthadId)
-      bindDeviceNotificationIdentity(
-        {
-          role: 'usthad',
-          actorId: canonicalUsthadId,
-          actorName: matched.name,
-          className: matched.className,
-          assignedClasses: isPrin
-            ? ACADEMY_PRINCIPAL.assignedClasses || ['BS 3', 'BS 1']
-            : matched.teachingBatches && matched.teachingBatches.length > 0
-              ? [...matched.teachingBatches]
-              : [matched.className],
-          isStaff: true,
-          isPrincipal: isPrin,
-          identifierHint: matched.staffId,
-        },
-        { forceOverwritePrimaryOwner: true },
-      )
-      setPrimaryOwner(getPrimaryDeviceOwnerIdentity())
-      setOwnerEditorOpen(false)
-      setOwnerIdInput('')
-      setOwnerFeedback({
-        kind: 'success',
-        text: `${matched.name} is now set as this phone's Owner. All notifications & 30s class alarms will arrive even while logged out.`,
-      })
-      return
-    }
-
-    if (ownerRoleInput === 'principal') {
-      const matched = findPrincipalByIdentifier(cleanId)
-      if (!matched) {
-        setOwnerFeedback({
-          kind: 'error',
-          text: 'Principal ID not recognized. Use your official Principal ID (e.g. ADM-001).',
-        })
-        return
-      }
-      bindDeviceNotificationIdentity(
-        {
-          role: 'principal',
-          actorId: getCanonicalUsthadId(ACADEMY_PRINCIPAL.usthadId),
-          actorName: ACADEMY_PRINCIPAL.name,
-          className: ACADEMY_PRINCIPAL.assignedClassName || 'BS 3',
-          assignedClasses: ACADEMY_PRINCIPAL.assignedClasses || ['BS 3', 'BS 1'],
-          isStaff: true,
-          isPrincipal: true,
-          identifierHint: ACADEMY_PRINCIPAL.staffId,
-        },
-        { forceOverwritePrimaryOwner: true },
-      )
-      setPrimaryOwner(getPrimaryDeviceOwnerIdentity())
-      setOwnerEditorOpen(false)
-      setOwnerIdInput('')
-      setOwnerFeedback({
-        kind: 'success',
-        text: `${ACADEMY_PRINCIPAL.name} (Principal) is now set as this phone's Owner.`,
-      })
-      return
-    }
-
-    if (ownerRoleInput === 'institution') {
-      const cleanedMgr = normalizeAdmissionKey(cleanId)
-      const activeMgrKey = normalizeAdmissionKey(ACADEMY_MANAGER.staffId || 'MGR-001')
-      const liveAssistant = getLiveAssistantManagerProfile()
-      const activeAssistantKey = normalizeAdmissionKey(liveAssistant.staffId || 'UST-08')
-      const matchesManager =
-        cleanedMgr === activeMgrKey ||
-        (activeMgrKey === 'MGR001' &&
-          (cleanedMgr === 'MGR001' ||
-            cleanedMgr === 'MGR1' ||
-            cleanedMgr === 'INST001' ||
-            cleanedMgr === 'MANAGER' ||
-            cleanId.toLowerCase().includes('naeem')))
-      const matchesAssistantManager =
-        cleanedMgr === activeAssistantKey ||
-        cleanedMgr === 'UST08' ||
-        cleanedMgr === 'UST8' ||
-        cleanedMgr === 'AMGR001' ||
-        cleanedMgr === 'AMGR1' ||
-        cleanedMgr === 'MGR002' ||
-        cleanedMgr === 'MGR2' ||
-        cleanedMgr === 'ASSISTANTMANAGER' ||
-        cleanId.toLowerCase().includes('alavudheen')
-      if (!matchesManager && !matchesAssistantManager) {
-        setOwnerFeedback({
-          kind: 'error',
-          text: `Manager ID not recognized. Enter Manager ID (${ACADEMY_MANAGER.staffId}) or Assistant Manager ID (${liveAssistant.staffId}).`,
-        })
-        return
-      }
-      const chosenMgr = matchesAssistantManager ? liveAssistant : ACADEMY_MANAGER
-      bindDeviceNotificationIdentity(
-        {
-          role: 'institution',
-          actorId: chosenMgr.usthadId || chosenMgr.id,
-          actorName: chosenMgr.name,
-          className: 'Institution',
-          assignedClasses: [...ALL_ACADEMY_CLASS_NAMES],
-          isStaff: true,
-          isPrincipal: true,
-          identifierHint: chosenMgr.staffId,
-        },
-        { forceOverwritePrimaryOwner: true },
-      )
-      setPrimaryOwner(getPrimaryDeviceOwnerIdentity())
-      setOwnerEditorOpen(false)
-      setOwnerIdInput('')
-      setOwnerFeedback({
-        kind: 'success',
-        text: `${chosenMgr.name} (${chosenMgr.isAssistantManager ? 'Assistant Manager' : 'Institution Manager'}) is now set as this phone's Owner.`,
-      })
-      return
-    }
-
-    if (ownerRoleInput === 'class-leader') {
-      const matched = findClassLeaderByIdentifier(cleanId)
-      if (!matched) {
-        setOwnerFeedback({
-          kind: 'error',
-          text: 'Class Leader ID not found. Enter a valid Leader ID (e.g. CL-14-01) or Student ID.',
-        })
-        return
-      }
-      bindDeviceNotificationIdentity(
-        {
-          role: 'class-leader',
-          actorId: matched.student.id,
-          actorName: matched.student.name,
-          className: matched.student.className,
-          assignedClasses: [matched.student.className],
-          isStaff: false,
-          isPrincipal: false,
-          identifierHint: matched.leaderId,
-        },
-        { forceOverwritePrimaryOwner: true },
-      )
-      setPrimaryOwner(getPrimaryDeviceOwnerIdentity())
-      setOwnerEditorOpen(false)
-      setOwnerIdInput('')
-      setOwnerFeedback({
-        kind: 'success',
-        text: `${matched.student.name} (${matched.student.className}) is now set as this phone's Owner.`,
-      })
-      return
-    }
-
-    // Student
-    const matchedStudent = findStudentByAdmissionNo(cleanId)
-    if (!matchedStudent) {
+    if (!cleanPassword) {
       setOwnerFeedback({
         kind: 'error',
-        text: 'Student not found. Enter a valid Admission ID (e.g. ICS2K261401).',
+        text: 'Please enter your account password to verify and set Phone Owner.',
       })
       return
     }
-    bindDeviceNotificationIdentity(
-      {
-        role: 'student',
-        actorId: matchedStudent.id,
-        actorName: matchedStudent.name,
-        className: matchedStudent.className,
-        assignedClasses: [matchedStudent.className],
-        isStaff: false,
-        isPrincipal: false,
-        identifierHint: matchedStudent.admissionNo,
-      },
-      { forceOverwritePrimaryOwner: true },
-    )
-    setPrimaryOwner(getPrimaryDeviceOwnerIdentity())
-    setOwnerEditorOpen(false)
-    setOwnerIdInput('')
-    setOwnerFeedback({
-      kind: 'success',
-      text: `${matchedStudent.name} (${matchedStudent.className}) is now set as this phone's Owner.`,
-    })
+
+    setOwnerSaving(true)
+    setOwnerFeedback(null)
+    try {
+      if (ownerRoleInput === 'usthad') {
+        const matched =
+          findUsthadByStaffId(cleanId) ??
+          (cleanId.toUpperCase() === 'TCH-0217' ? CLASS_USTHADS[0] : undefined)
+        if (!matched) {
+          setOwnerFeedback({
+            kind: 'error',
+            text: 'Usthad not found. Enter a valid Staff ID (e.g. UST-09, UST-14) or name.',
+          })
+          return
+        }
+        const canonicalUsthadId = getCanonicalUsthadId(matched.id)
+        if (!(await verifyAccountPassword(canonicalUsthadId, cleanPassword))) {
+          setOwnerFeedback({
+            kind: 'error',
+            text: 'Incorrect password. Please enter your Usthad password to set Phone Owner.',
+          })
+          return
+        }
+        const isPrin = canonicalUsthadId === getCanonicalUsthadId(ACADEMY_PRINCIPAL.usthadId)
+        bindDeviceNotificationIdentity(
+          {
+            role: 'usthad',
+            actorId: canonicalUsthadId,
+            actorName: matched.name,
+            className: matched.className,
+            assignedClasses: isPrin
+              ? ACADEMY_PRINCIPAL.assignedClasses || ['BS 3', 'BS 1']
+              : matched.teachingBatches && matched.teachingBatches.length > 0
+                ? [...matched.teachingBatches]
+                : [matched.className],
+            isStaff: true,
+            isPrincipal: isPrin,
+            identifierHint: matched.staffId,
+          },
+          { forceOverwritePrimaryOwner: true },
+        )
+        setPrimaryOwner(getPrimaryDeviceOwnerIdentity())
+        setOwnerEditorOpen(false)
+        setOwnerIdInput('')
+        setOwnerPasswordInput('')
+        setShowOwnerPassword(false)
+        setOwnerFeedback({
+          kind: 'success',
+          text: `${matched.name} is now set as this phone's Owner. All notifications & 30s class alarms will arrive even while logged out.`,
+        })
+        return
+      }
+
+      if (ownerRoleInput === 'principal') {
+        const matched = findPrincipalByIdentifier(cleanId)
+        if (!matched) {
+          setOwnerFeedback({
+            kind: 'error',
+            text: 'Principal ID not recognized. Use your official Principal ID (e.g. ADM-001).',
+          })
+          return
+        }
+        if (!(await verifyAccountPassword('principal', cleanPassword))) {
+          setOwnerFeedback({
+            kind: 'error',
+            text: 'Incorrect password. Please enter the Principal password to set Phone Owner.',
+          })
+          return
+        }
+        bindDeviceNotificationIdentity(
+          {
+            role: 'principal',
+            actorId: getCanonicalUsthadId(ACADEMY_PRINCIPAL.usthadId),
+            actorName: ACADEMY_PRINCIPAL.name,
+            className: ACADEMY_PRINCIPAL.assignedClassName || 'BS 3',
+            assignedClasses: ACADEMY_PRINCIPAL.assignedClasses || ['BS 3', 'BS 1'],
+            isStaff: true,
+            isPrincipal: true,
+            identifierHint: ACADEMY_PRINCIPAL.staffId,
+          },
+          { forceOverwritePrimaryOwner: true },
+        )
+        setPrimaryOwner(getPrimaryDeviceOwnerIdentity())
+        setOwnerEditorOpen(false)
+        setOwnerIdInput('')
+        setOwnerPasswordInput('')
+        setShowOwnerPassword(false)
+        setOwnerFeedback({
+          kind: 'success',
+          text: `${ACADEMY_PRINCIPAL.name} (Principal) is now set as this phone's Owner.`,
+        })
+        return
+      }
+
+      if (ownerRoleInput === 'institution') {
+        const cleanedMgr = normalizeAdmissionKey(cleanId)
+        const activeMgrKey = normalizeAdmissionKey(ACADEMY_MANAGER.staffId || 'MGR-001')
+        const liveAssistant = getLiveAssistantManagerProfile()
+        const activeAssistantKey = normalizeAdmissionKey(liveAssistant.staffId || 'UST-08')
+        const matchesManager =
+          cleanedMgr === activeMgrKey ||
+          (activeMgrKey === 'MGR001' &&
+            (cleanedMgr === 'MGR001' ||
+              cleanedMgr === 'MGR1' ||
+              cleanedMgr === 'INST001' ||
+              cleanedMgr === 'MANAGER' ||
+              cleanId.toLowerCase().includes('naeem')))
+        const matchesAssistantManager =
+          cleanedMgr === activeAssistantKey ||
+          cleanedMgr === 'UST08' ||
+          cleanedMgr === 'UST8' ||
+          cleanedMgr === 'AMGR001' ||
+          cleanedMgr === 'AMGR1' ||
+          cleanedMgr === 'MGR002' ||
+          cleanedMgr === 'MGR2' ||
+          cleanedMgr === 'ASSISTANTMANAGER' ||
+          cleanId.toLowerCase().includes('alavudheen')
+        if (!matchesManager && !matchesAssistantManager) {
+          setOwnerFeedback({
+            kind: 'error',
+            text: `Manager ID not recognized. Enter Manager ID (${ACADEMY_MANAGER.staffId}) or Assistant Manager ID (${liveAssistant.staffId}).`,
+          })
+          return
+        }
+        const chosenMgr = await authenticateInstitutionManager(cleanId, cleanPassword)
+        if (!chosenMgr) {
+          setOwnerFeedback({
+            kind: 'error',
+            text: 'Incorrect password. Please enter the Institution Manager / Assistant Manager password to set Phone Owner.',
+          })
+          return
+        }
+        bindDeviceNotificationIdentity(
+          {
+            role: 'institution',
+            actorId: chosenMgr.usthadId || chosenMgr.id,
+            actorName: chosenMgr.name,
+            className: 'Institution',
+            assignedClasses: [...ALL_ACADEMY_CLASS_NAMES],
+            isStaff: true,
+            isPrincipal: true,
+            identifierHint: chosenMgr.staffId,
+          },
+          { forceOverwritePrimaryOwner: true },
+        )
+        setPrimaryOwner(getPrimaryDeviceOwnerIdentity())
+        setOwnerEditorOpen(false)
+        setOwnerIdInput('')
+        setOwnerPasswordInput('')
+        setShowOwnerPassword(false)
+        setOwnerFeedback({
+          kind: 'success',
+          text: `${chosenMgr.name} (${chosenMgr.isAssistantManager ? 'Assistant Manager' : 'Institution Manager'}) is now set as this phone's Owner.`,
+        })
+        return
+      }
+
+      if (ownerRoleInput === 'class-leader') {
+        const matched = findClassLeaderByIdentifier(cleanId)
+        if (!matched) {
+          setOwnerFeedback({
+            kind: 'error',
+            text: 'Class Leader ID not found. Enter a valid Leader ID (e.g. CL-14-01) or Student ID.',
+          })
+          return
+        }
+        if (!(await verifyAccountPassword(matched.student.id, cleanPassword))) {
+          setOwnerFeedback({
+            kind: 'error',
+            text: 'Incorrect password. Please enter your Class Leader password to set Phone Owner.',
+          })
+          return
+        }
+        bindDeviceNotificationIdentity(
+          {
+            role: 'class-leader',
+            actorId: matched.student.id,
+            actorName: matched.student.name,
+            className: matched.student.className,
+            assignedClasses: [matched.student.className],
+            isStaff: false,
+            isPrincipal: false,
+            identifierHint: matched.leaderId,
+          },
+          { forceOverwritePrimaryOwner: true },
+        )
+        setPrimaryOwner(getPrimaryDeviceOwnerIdentity())
+        setOwnerEditorOpen(false)
+        setOwnerIdInput('')
+        setOwnerPasswordInput('')
+        setShowOwnerPassword(false)
+        setOwnerFeedback({
+          kind: 'success',
+          text: `${matched.student.name} (${matched.student.className}) is now set as this phone's Owner.`,
+        })
+        return
+      }
+
+      // Student
+      const matchedStudent = findStudentByAdmissionNo(cleanId)
+      if (!matchedStudent) {
+        setOwnerFeedback({
+          kind: 'error',
+          text: 'Student not found. Enter a valid Admission ID (e.g. ICS2K261401).',
+        })
+        return
+      }
+      if (!(await verifyAccountPassword(matchedStudent.id, cleanPassword))) {
+        setOwnerFeedback({
+          kind: 'error',
+          text: 'Incorrect password. Please enter your Student password to set Phone Owner.',
+        })
+        return
+      }
+      bindDeviceNotificationIdentity(
+        {
+          role: 'student',
+          actorId: matchedStudent.id,
+          actorName: matchedStudent.name,
+          className: matchedStudent.className,
+          assignedClasses: [matchedStudent.className],
+          isStaff: false,
+          isPrincipal: false,
+          identifierHint: matchedStudent.admissionNo,
+        },
+        { forceOverwritePrimaryOwner: true },
+      )
+      setPrimaryOwner(getPrimaryDeviceOwnerIdentity())
+      setOwnerEditorOpen(false)
+      setOwnerIdInput('')
+      setOwnerPasswordInput('')
+      setShowOwnerPassword(false)
+      setOwnerFeedback({
+        kind: 'success',
+        text: `${matchedStudent.name} (${matchedStudent.className}) is now set as this phone's Owner.`,
+      })
+    } finally {
+      setOwnerSaving(false)
+    }
   }
 
   async function handleEnableOwnerNotifications() {
@@ -759,6 +825,8 @@ export function LoginPortal({
                   type="button"
                   onClick={() => {
                     setOwnerEditorOpen((prev) => !prev)
+                    setOwnerPasswordInput('')
+                    setShowOwnerPassword(false)
                     setOwnerFeedback(null)
                     if (primaryOwner) {
                       setOwnerRoleInput(primaryOwner.role)
@@ -850,6 +918,8 @@ export function LoginPortal({
                       <Input
                         value={ownerIdInput}
                         onChange={(e) => setOwnerIdInput(e.target.value)}
+                        required
+                        autoComplete="username"
                         placeholder={
                           ownerRoleInput === 'usthad'
                             ? 'Enter Staff ID (e.g. UST-09 or UST-14)'
@@ -863,11 +933,36 @@ export function LoginPortal({
                         }
                         className="h-11 flex-1 rounded-2xl bg-background font-mono dark:bg-black"
                       />
+                      <div className="relative flex-1">
+                        <Input
+                          type={showOwnerPassword ? 'text' : 'password'}
+                          value={ownerPasswordInput}
+                          onChange={(e) => setOwnerPasswordInput(e.target.value)}
+                          required
+                          autoComplete="current-password"
+                          placeholder="Enter account password"
+                          className="h-11 w-full rounded-2xl bg-background pr-10 font-mono dark:bg-black"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowOwnerPassword((v) => !v)}
+                          aria-label={showOwnerPassword ? 'Hide password' : 'Show password'}
+                          title={showOwnerPassword ? 'Hide password' : 'Show password'}
+                          className="absolute top-1/2 right-2 flex size-8 -translate-y-1/2 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:text-foreground"
+                        >
+                          {showOwnerPassword ? (
+                            <EyeOff className="size-4" aria-hidden="true" />
+                          ) : (
+                            <Eye className="size-4" aria-hidden="true" />
+                          )}
+                        </button>
+                      </div>
                       <Button
                         type="submit"
+                        disabled={ownerSaving}
                         className="h-11 shrink-0 rounded-2xl px-6 text-xs font-semibold"
                       >
-                        Save Phone Owner
+                        {ownerSaving ? 'Verifying…' : 'Save Phone Owner'}
                       </Button>
                     </div>
                   </form>
@@ -914,6 +1009,7 @@ export function LoginPortal({
                     setSelectedId((prev) => (prev === role.id ? null : role.id))
                     setInvalidRoleId(null)
                     setErrorMessage(null)
+                    setShowRolePassword(false)
                   }}
                   className="flex w-full cursor-pointer flex-col gap-5 rounded-3xl p-6 text-left outline-none active:scale-[0.985] transition-transform duration-150"
                 >
@@ -1029,18 +1125,33 @@ export function LoginPortal({
                             <Label htmlFor={`${id}-${role.id}-password`}>
                               Password
                             </Label>
-                            <Input
-                              id={`${id}-${role.id}-password`}
-                              name="password"
-                              type="password"
-                              required
-                              autoComplete="current-password"
-                              placeholder="Enter your password"
-                              onChange={() => {
-                                if (isInvalid) setInvalidRoleId(null)
-                              }}
-                              className="h-11 rounded-2xl bg-background dark:bg-black"
-                            />
+                            <div className="relative">
+                              <Input
+                                id={`${id}-${role.id}-password`}
+                                name="password"
+                                type={showRolePassword ? 'text' : 'password'}
+                                required
+                                autoComplete="current-password"
+                                placeholder="Enter your password"
+                                onChange={() => {
+                                  if (isInvalid) setInvalidRoleId(null)
+                                }}
+                                className="h-11 rounded-2xl bg-background pr-10 dark:bg-black"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setShowRolePassword((v) => !v)}
+                                aria-label={showRolePassword ? 'Hide password' : 'Show password'}
+                                title={showRolePassword ? 'Hide password' : 'Show password'}
+                                className="absolute top-1/2 right-2 flex size-8 -translate-y-1/2 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:text-foreground"
+                              >
+                                {showRolePassword ? (
+                                  <EyeOff className="size-4" aria-hidden="true" />
+                                ) : (
+                                  <Eye className="size-4" aria-hidden="true" />
+                                )}
+                              </button>
+                            </div>
                           </div>
 
                           <Button
