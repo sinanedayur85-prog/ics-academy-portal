@@ -615,10 +615,7 @@ export function ParentReportModal({
       pdf.text('Campus Status:', 108.5, 63.6)
 
       setFont('bold', 7.8)
-      if (isAcademyClosedNow) {
-        pdf.setTextColor(180, 83, 9)
-        pdf.text('ACADEMY CLOSED', 190.5, 63.6, { align: 'right' })
-      } else if (isCurrentlyOnLeave) {
+      if (isAcademyClosedNow || isCurrentlyOnLeave) {
         pdf.setTextColor(220, 38, 38)
         pdf.text('ON LEAVE', 190.5, 63.6, { align: 'right' })
       } else {
@@ -1317,14 +1314,12 @@ export function ParentReportModal({
                     <span
                       className={cn(
                         'text-[10.5px] font-bold uppercase',
-                        isAcademyClosedNow
-                          ? 'text-amber-700'
-                          : isCurrentlyOnLeave
-                            ? 'text-red-600'
-                            : 'text-emerald-700',
+                        isAcademyClosedNow || isCurrentlyOnLeave
+                          ? 'text-red-600'
+                          : 'text-emerald-700',
                       )}
                     >
-                      {isAcademyClosedNow ? 'Academy Closed' : isCurrentlyOnLeave ? 'On Leave' : 'At Academy'}
+                      {isAcademyClosedNow || isCurrentlyOnLeave ? 'On Leave' : 'At Academy'}
                     </span>
                   </div>
                 </div>

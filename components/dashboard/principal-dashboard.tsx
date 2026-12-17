@@ -284,6 +284,7 @@ export function PrincipalDashboard() {
   const [librarySubTab, setLibrarySubTab] = useState<PrincipalLibrarySubTab>('library')
   const [selectedDate, setSelectedDate] = useState<string>(getTodayDateString)
   const [configVersion, setConfigVersion] = useState<number>(0)
+  const [clockTick, setClockTick] = useState<number>(() => Date.now())
 
   const { badges: navBadges, markSectionSeen } = useNavBadges({
     actorId: getCanonicalUsthadId(principal.usthadId || 'usthad-07'),
@@ -660,6 +661,7 @@ export function PrincipalDashboard() {
     ensureUsthadLeavesRtdbSync()
     refreshAllCampusData()
     syncExistingLocalCampusDataToFirestore()
+    const timer = window.setInterval(() => setClockTick(Date.now()), 60_000)
     window.addEventListener('ics-period-attendance-updated', refreshAllCampusData)
     window.addEventListener('ics-attendance-updated', refreshAllCampusData)
     window.addEventListener('ics-notices-updated', refreshAllCampusData)
@@ -668,6 +670,7 @@ export function PrincipalDashboard() {
     window.addEventListener(USTHAD_LEAVE_RECORDS_UPDATED_EVENT, refreshAllCampusData)
     window.addEventListener('storage', refreshAllCampusData)
     return () => {
+      window.clearInterval(timer)
       window.removeEventListener('ics-period-attendance-updated', refreshAllCampusData)
       window.removeEventListener('ics-attendance-updated', refreshAllCampusData)
       window.removeEventListener('ics-notices-updated', refreshAllCampusData)
@@ -821,7 +824,7 @@ export function PrincipalDashboard() {
       const leaveEntries = campusLeaveMap[st.id] ?? []
       const latestEntry = leaveEntries[0] ?? null
       const manualOnLeave = latestEntry?.recordType === 'application'
-      const holidayStatus = isClassOnOfficialHolidayNowOrDate(st.className, undefined, customNotices)
+      const holidayStatus = isClassOnOfficialHolidayNowOrDate(st.className, undefined, customNotices, clockTick)
       const isOnLeave = manualOnLeave || holidayStatus.isHoliday
       return {
         student: st,
@@ -833,7 +836,7 @@ export function PrincipalDashboard() {
         activeLeaveEntry: manualOnLeave ? latestEntry : null,
       }
     })
-  }, [attendanceOverrides, customNotices, campusLeaveMap, configVersion])
+  }, [attendanceOverrides, customNotices, campusLeaveMap, configVersion, clockTick])
 
   // Selected class students & representative leader for ClassLeaderAttendanceCard
   const selectedClassUsthad = useMemo(
@@ -879,8 +882,8 @@ export function PrincipalDashboard() {
   )
 
   const campusClosureStatus = useMemo(
-    () => getActiveAcademyClosure(customNotices),
-    [customNotices],
+    () => getActiveAcademyClosure(customNotices, undefined, clockTick),
+    [customNotices, clockTick],
   )
 
   useEffect(() => {
@@ -2262,11 +2265,11 @@ export function PrincipalDashboard() {
                 Principal Dashboard
               </p>
               {campusClosureStatus.isClosed ? (
-                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
-                  <span className="size-1.5 rounded-full bg-amber-500 animate-pulse" aria-hidden="true" />
+                <span className="inline-flex items-center gap-1 rounded-full bg-red-500/15 px-2 py-0.5 text-[10px] font-bold text-red-600 dark:bg-red-500/20 dark:text-red-400">
+                  <span className="size-1.5 rounded-full bg-red-500 animate-pulse" aria-hidden="true" />
                   {campusClosureStatus.isAllClasses
-                    ? 'Academy Closed'
-                    : `Closed (${campusClosureStatus.affectedClasses.join(', ')})`}
+                    ? 'All Classes On Leave'
+                    : `On Leave (${campusClosureStatus.affectedClasses.join(', ')})`}
                 </span>
               ) : null}
             </div>

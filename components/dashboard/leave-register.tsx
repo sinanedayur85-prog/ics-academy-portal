@@ -771,89 +771,104 @@ export function LeaveRegister({
           <span
             className={cn(
               'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold tracking-wide',
-              isAcademyClosed
-                ? 'bg-amber-500/15 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300'
-                : isOnLeave
-                  ? 'bg-red-500/15 text-red-600 dark:bg-red-500/20 dark:text-red-400'
-                  : 'bg-emerald-500/15 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-400',
+              isAcademyClosed || isOnLeave
+                ? 'bg-red-500/15 text-red-600 dark:bg-red-500/20 dark:text-red-400'
+                : 'bg-emerald-500/15 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-400',
             )}
           >
             <span
               className={cn(
                 'size-2 rounded-full',
-                isAcademyClosed
-                  ? 'bg-amber-500 animate-pulse'
-                  : isOnLeave
-                    ? 'bg-red-500 animate-pulse'
-                    : 'bg-emerald-500',
+                isAcademyClosed || isOnLeave
+                  ? 'bg-red-500 animate-pulse'
+                  : 'bg-emerald-500',
               )}
               aria-hidden="true"
             />
-            {isAcademyClosed ? 'Academy Closed' : isOnLeave ? 'On Leave' : 'At Academy'}
+            {isAcademyClosed || isOnLeave ? 'On Leave' : 'At Academy'}
           </span>
         </div>
       }
     >
       {/* 1. CURRENT ACTIVE LEAVE STATUS & REASON BANNER */}
-      <div
-        className={cn(
-          'mb-5 flex flex-col justify-between gap-3 rounded-2xl p-4 sm:flex-row sm:items-center',
-          isOnLeave && activeLeaveEntry
-            ? 'bg-red-500/10'
-            : 'bg-emerald-500/10',
-        )}
-      >
-        <div className="flex items-start gap-3">
-          <span
+      {(() => {
+        const effectiveOnLeave = isAcademyClosed || isOnLeave
+        const activeHolidayNotice = closureStatus.primaryNotice ?? holidayStatus.notice
+        const activeHolidayRange =
+          holidayStatus.scheduleLabel ||
+          (closureStatus.returnLabel ? `Until ${closureStatus.returnLabel}` : '')
+        return (
+          <div
             className={cn(
-              'mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl',
-              isOnLeave
-                ? 'bg-red-500/20 text-red-600 dark:text-red-400'
-                : 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-400',
+              'mb-5 flex flex-col justify-between gap-3 rounded-2xl p-4 sm:flex-row sm:items-center',
+              effectiveOnLeave ? 'bg-red-500/10' : 'bg-emerald-500/10',
             )}
           >
-            <CalendarClock className="size-5" aria-hidden="true" />
-          </span>
-          <div className="space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[11px] font-bold tracking-wider uppercase text-muted-foreground">
-                Current Campus Status
-              </span>
+            <div className="flex items-start gap-3">
               <span
                 className={cn(
-                  'rounded-full px-2 py-0.5 text-[11px] font-bold',
-                  isOnLeave
-                    ? 'bg-red-500/20 text-red-700 dark:text-red-300'
-                    : 'bg-emerald-500/20 text-emerald-800 dark:text-emerald-400',
+                  'mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl',
+                  effectiveOnLeave
+                    ? 'bg-red-500/20 text-red-600 dark:text-red-400'
+                    : 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-400',
                 )}
               >
-                {isOnLeave ? 'Currently On Leave' : 'Present At Academy'}
+                <CalendarClock className="size-5" aria-hidden="true" />
               </span>
-            </div>
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-bold tracking-wider uppercase text-muted-foreground">
+                    Current Campus Status
+                  </span>
+                  <span
+                    className={cn(
+                      'rounded-full px-2 py-0.5 text-[11px] font-bold',
+                      effectiveOnLeave
+                        ? 'bg-red-500/20 text-red-700 dark:text-red-300'
+                        : 'bg-emerald-500/20 text-emerald-800 dark:text-emerald-400',
+                    )}
+                  >
+                    {effectiveOnLeave ? 'Currently On Leave' : 'Present At Academy'}
+                  </span>
+                </div>
 
-            {isOnLeave && activeLeaveEntry ? (
-              <div className="text-xs leading-relaxed text-foreground">
-                <p className="text-sm font-semibold text-red-700 dark:text-red-300">
-                  Active Leave Reason: <span className="underline decoration-red-500/40 underline-offset-4">{activeLeaveEntry.reason}</span>
-                </p>
-                <p className="mt-0.5 text-muted-foreground">
-                  Departed on{' '}
-                  <strong className="font-mono text-foreground">{activeLeaveEntry.dateString}</strong> at{' '}
-                  <strong className="font-mono text-foreground">{activeLeaveEntry.timeString}</strong>
-                  {activeLeaveEntry.details ? ` • Note: ${activeLeaveEntry.details}` : ''}
-                </p>
+                {isOnLeave && activeLeaveEntry ? (
+                  <div className="text-xs leading-relaxed text-foreground">
+                    <p className="text-sm font-semibold text-red-700 dark:text-red-300">
+                      Active Leave Reason: <span className="underline decoration-red-500/40 underline-offset-4">{activeLeaveEntry.reason}</span>
+                    </p>
+                    <p className="mt-0.5 text-muted-foreground">
+                      Departed on{' '}
+                      <strong className="font-mono text-foreground">{activeLeaveEntry.dateString}</strong> at{' '}
+                      <strong className="font-mono text-foreground">{activeLeaveEntry.timeString}</strong>
+                      {activeLeaveEntry.details ? ` • Note: ${activeLeaveEntry.details}` : ''}
+                    </p>
+                  </div>
+                ) : isAcademyClosed ? (
+                  <div className="text-xs leading-relaxed text-foreground">
+                    <p className="text-sm font-semibold text-red-700 dark:text-red-300">
+                      Official Holiday Leave:{' '}
+                      <span>{activeHolidayNotice?.title || 'Academy Holiday'}</span>
+                    </p>
+                    <p className="mt-0.5 text-muted-foreground">
+                      {activeHolidayRange
+                        ? `Leave window: ${activeHolidayRange}. Students revert to At Academy after return time unless marked On Leave in Roll-Call.`
+                        : `Class ${student.className} is currently within an Open-Days official holiday leave window.`}
+                    </p>
+                  </div>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    {student.name} is currently at the academy campus.
+                    {latestReturnEntry
+                      ? ` Last returned on ${latestReturnEntry.dateString} at ${latestReturnEntry.timeString}.`
+                      : ' No active personal leave outpass is currently open.'}
+                  </p>
+                )}
               </div>
-            ) : (
-              <p className="text-xs text-muted-foreground">
-                {student.name} is currently at the academy campus.
-                {latestReturnEntry
-                  ? ` Last returned on ${latestReturnEntry.dateString} at ${latestReturnEntry.timeString}.`
-                  : ' No active personal leave outpass is currently open.'}
-              </p>
-            )}
+            </div>
           </div>
-        </div>
-      </div>
+        )
+      })()}
 
       {/* 1.5 OFFICIAL ACADEMY HOLIDAY LOCKOUT BANNER (WHEN LIVE) */}
       {isAcademyClosed ? (

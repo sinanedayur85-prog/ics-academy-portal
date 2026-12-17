@@ -167,6 +167,7 @@ import {
   type UsthadEffectivePeriodSlot,
 } from '@/components/dashboard/data'
 import { LeavePermissionControls } from '@/components/dashboard/leave-permission-controls'
+import { OpenDaysReturnRollCallCard } from '@/components/dashboard/open-days-return-rollcall-card'
 import { ClassLeaderAttendanceCard } from '@/components/dashboard/class-leader-attendance-card'
 import { StaffSecretaryPanel } from '@/components/dashboard/staff-secretary-panel'
 import {
@@ -276,6 +277,7 @@ export function UsthadDashboard() {
   })
 
   const [configVersion, setConfigVersion] = useState(0)
+  const [clockTick, setClockTick] = useState(() => Date.now())
 
   const liveBaseUsthad = useMemo<ClassUsthad>(() => {
     void configVersion
@@ -304,9 +306,11 @@ export function UsthadDashboard() {
     ensureLiveCampusFirestoreSync()
     syncExistingLocalCampusDataToFirestore()
     const syncConfig = () => setConfigVersion((v) => v + 1)
+    const timer = window.setInterval(() => setClockTick(Date.now()), 60_000)
     window.addEventListener('ics-academy-config-updated', syncConfig)
     window.addEventListener('storage', syncConfig)
     return () => {
+      window.clearInterval(timer)
       window.removeEventListener('ics-academy-config-updated', syncConfig)
       window.removeEventListener('storage', syncConfig)
     }
@@ -1373,8 +1377,8 @@ export function UsthadDashboard() {
   const [noticeActionBusyKey, setNoticeActionBusyKey] = useState<string | null>(null)
 
   const myHolidayStatus = useMemo(
-    () => getUsthadOfficialHolidayStatus(liveBaseUsthad, undefined, customNotices),
-    [liveBaseUsthad, customNotices],
+    () => getUsthadOfficialHolidayStatus(liveBaseUsthad, undefined, customNotices, clockTick),
+    [liveBaseUsthad, customNotices, clockTick],
   )
 
   const activeOnLeaveUsthadsMap = useMemo(() => {
@@ -1466,8 +1470,8 @@ export function UsthadDashboard() {
   )
 
   const classClosureStatus = useMemo(
-    () => getActiveAcademyClosure(customNotices, activeClassName),
-    [customNotices, activeClassName],
+    () => getActiveAcademyClosure(customNotices, activeClassName, clockTick),
+    [customNotices, activeClassName, clockTick],
   )
 
   // Keep the editor numeric inputs synced with the currently selected student & month
@@ -1493,7 +1497,7 @@ export function UsthadDashboard() {
       const leaveEntries = classLeaveMap[st.id] ?? []
       const latestEntry = leaveEntries[0] ?? null
       const manualOnLeave = latestEntry?.recordType === 'application'
-      const holidayStatus = isClassOnOfficialHolidayNowOrDate(st.className, undefined, customNotices)
+      const holidayStatus = isClassOnOfficialHolidayNowOrDate(st.className, undefined, customNotices, clockTick)
       const isOnLeave = manualOnLeave || holidayStatus.isHoliday
       return {
         student: st,
@@ -1505,7 +1509,7 @@ export function UsthadDashboard() {
         activeLeaveEntry: manualOnLeave ? latestEntry : null,
       }
     })
-  }, [classStudents, attendanceOverrides, customNotices, classLeaveMap])
+  }, [classStudents, attendanceOverrides, customNotices, classLeaveMap, clockTick])
 
   const studentsCurrentlyOnLeave = useMemo(
     () =>
@@ -1554,7 +1558,7 @@ export function UsthadDashboard() {
         const leaveEntries = classLeaveMap[st.id] ?? []
         const latestEntry = leaveEntries[0] ?? null
         const manualOnLeave = latestEntry?.recordType === 'application'
-        const holidayStatus = isClassOnOfficialHolidayNowOrDate(st.className, undefined, customNotices)
+        const holidayStatus = isClassOnOfficialHolidayNowOrDate(st.className, undefined, customNotices, clockTick)
         const isOnLeave = manualOnLeave || holidayStatus.isHoliday
         return {
           student: st,
@@ -1572,7 +1576,7 @@ export function UsthadDashboard() {
         if (bMs !== aMs) return bMs - aMs
         return (b.activeLeaveEntry?.createdAtMs ?? 0) - (a.activeLeaveEntry?.createdAtMs ?? 0)
       })
-  }, [filteredLeaveScopeStudents, classLeaveMap, customNotices])
+  }, [filteredLeaveScopeStudents, classLeaveMap, customNotices, clockTick])
 
   const allClassLeaveLogs = useMemo(() => {
     const all: SavedLeaveEntry[] = []
@@ -2550,9 +2554,9 @@ export function UsthadDashboard() {
                 ID <span className="font-mono font-medium tabular-nums text-foreground">{usthad.staffId}</span>
               </p>
               {classClosureStatus.isClosed ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-bold text-amber-700 dark:text-amber-300">
-                  <span className="size-2 rounded-full bg-amber-500 animate-pulse" aria-hidden="true" />
-                  Academy Closed
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-red-500/15 px-2.5 py-0.5 text-xs font-bold text-red-600 dark:bg-red-500/20 dark:text-red-400">
+                  <span className="size-2 rounded-full bg-red-500 animate-pulse" aria-hidden="true" />
+                  Class On Leave
                 </span>
               ) : null}
             </div>
@@ -4137,7 +4141,7 @@ export function UsthadDashboard() {
                 null
               : null
             const targetStudentHoliday = targetGrantStudent
-              ? isClassOnOfficialHolidayNowOrDate(targetGrantStudent.className, undefined, customNotices)
+              ? isClassOnOfficialHolidayNowOrDate(targetGrantStudent.className, undefined, customNotices, clockTick)
               : { isHoliday: false, notice: null }
             const selectedDateStr = `${leaveDate.day} ${leaveDate.month} ${leaveDate.year}`
             const selectedTimeStr = `${leaveTime.hour}:${leaveTime.minute} ${leaveTime.period}`
@@ -4153,6 +4157,25 @@ export function UsthadDashboard() {
 
             return (
             <div className="flex min-w-0 flex-col gap-5">
+              {hasStudentLeaveAuthority ? (
+                <OpenDaysReturnRollCallCard
+                  eligibleClasses={leaveAuthorizedClasses}
+                  actorId={baseUsthad.staffId}
+                  actorName={baseUsthad.name}
+                  actorRole={
+                    liveBaseUsthad.isPrincipalRole
+                      ? 'Principal'
+                      : isStaffSecretary
+                        ? 'Staff Secretary'
+                        : isUsthadSwadr(liveBaseUsthad)
+                          ? 'Swadr Usthad'
+                          : 'Class Usthad'
+                  }
+                  customNotices={customNotices}
+                  defaultClassFilter={leaveClassFilter}
+                  onApplied={() => refreshClassLeaves()}
+                />
+              ) : null}
               {hasStudentLeaveAuthority ? (
                 <form
                   id="usthad-leave-form"
@@ -4980,9 +5003,9 @@ export function UsthadDashboard() {
                 <p className="mt-1.5 text-muted-foreground dark:text-foreground/80">
                   {myWeekendExemption.scheduleNote}
                 </p>
-                {myHolidayStatus.closedClasses.length > 0 && myHolidayStatus.openClasses.length > 0 ? (
+                {myHolidayStatus.closedClasses.length > 0 ? (
                   <p className="mt-1.5 rounded-xl bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-medium text-amber-800 dark:text-amber-300">
-                    Holiday notice covers {myHolidayStatus.closedClasses.join(', ')}, but you remain active in academy for {myHolidayStatus.openClasses.join(', ')}.
+                    Open-Days notice leave is active for students of {myHolidayStatus.closedClasses.join(', ')}; faculty Usthads remain In Academy unless personal leave is registered.
                   </p>
                 ) : null}
               </div>

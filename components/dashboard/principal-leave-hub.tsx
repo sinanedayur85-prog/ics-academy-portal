@@ -47,6 +47,7 @@ import {
   type LeaveCycleEditPatch,
 } from '@/components/dashboard/edit-leave-modal'
 import { LeavePermissionControls } from '@/components/dashboard/leave-permission-controls'
+import { OpenDaysReturnRollCallCard } from '@/components/dashboard/open-days-return-rollcall-card'
 import {
   DateSelectGroup,
   TimeSelectGroup,
@@ -168,6 +169,7 @@ export function PrincipalLeaveHub({
   const [leaveSubTab, setLeaveSubTab] = useState<PrincipalLeaveSubTab>('grant')
   const [leaveClassFilter, setLeaveClassFilter] = useState<string>('ALL')
   const [usthadLeaveVersion, setUsthadLeaveVersion] = useState(0)
+  const [clockTick, setClockTick] = useState(() => Date.now())
   const [editingLeaveTarget, setEditingLeaveTarget] = useState<
     | {
         kind: 'usthad'
@@ -494,13 +496,18 @@ export function PrincipalLeaveHub({
     }, 80)
   }
 
+  useEffect(() => {
+    const timer = window.setInterval(() => setClockTick(Date.now()), 60_000)
+    return () => window.clearInterval(timer)
+  }, [])
+
   const targetGrantStudent = leaveStudentId
     ? filteredStudents.find((s) => s.id === leaveStudentId) ??
       students.find((s) => s.id === leaveStudentId) ??
       null
     : null
   const targetStudentHoliday = targetGrantStudent
-    ? isClassOnOfficialHolidayNowOrDate(targetGrantStudent.className, undefined, customNotices)
+    ? isClassOnOfficialHolidayNowOrDate(targetGrantStudent.className, undefined, customNotices, clockTick)
     : { isHoliday: false, notice: null }
   const selectedDateStr = `${leaveDate.day} ${leaveDate.month} ${leaveDate.year}`
   const selectedTimeStr = `${leaveTime.hour}:${leaveTime.minute} ${leaveTime.period}`
@@ -866,6 +873,14 @@ export function PrincipalLeaveHub({
       {/* TAB 1: DIRECT STUDENT LEAVE / RETURN FORM + CURRENTLY ON LEAVE + LOG */}
       {leaveSubTab === 'grant' && (
         <div className="flex min-w-0 flex-col gap-5">
+          <OpenDaysReturnRollCallCard
+            eligibleClasses={[...ALL_ACADEMY_CLASS_NAMES]}
+            actorId={principal.staffId}
+            actorName={principal.name}
+            actorRole="Principal"
+            customNotices={customNotices}
+            defaultClassFilter={leaveClassFilter}
+          />
           <form
             id="principal-leave-form"
             onSubmit={onSubmitLeaveForm}

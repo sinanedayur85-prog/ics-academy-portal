@@ -531,36 +531,32 @@ export function DashboardShell({ isClassLeader = false }: DashboardShellProps) {
                 </a>
               )}
               <a
-                href={isAcademyClosed ? '#notices' : '#leave'}
+                href="#leave"
                 onClick={(e) => {
                   if (window.innerWidth < 1024) {
                     e.preventDefault()
-                    setMobileTab(isAcademyClosed ? 'home' : 'leave')
+                    setMobileTab('leave')
                   }
                 }}
                 role="status"
                 aria-live="polite"
                 className={cn(
                   'inline-flex items-center gap-1.5 rounded-full px-3 py-0.5 text-xs font-semibold tracking-wide transition-colors duration-200',
-                  isAcademyClosed
-                    ? 'bg-amber-500/15 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300'
-                    : isOnLeave
-                      ? 'bg-red-500/15 text-red-600 dark:bg-red-500/20 dark:text-red-400'
-                      : 'bg-emerald-500/15 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-400',
+                  isAcademyClosed || isOnLeave
+                    ? 'bg-red-500/15 text-red-600 dark:bg-red-500/20 dark:text-red-400'
+                    : 'bg-emerald-500/15 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-400',
                 )}
               >
                 <span
                   className={cn(
                     'size-2 rounded-full',
-                    isAcademyClosed
-                      ? 'bg-amber-500 animate-pulse'
-                      : isOnLeave
-                        ? 'bg-red-500 animate-pulse'
-                        : 'bg-emerald-500',
+                    isAcademyClosed || isOnLeave
+                      ? 'bg-red-500 animate-pulse'
+                      : 'bg-emerald-500',
                   )}
                   aria-hidden="true"
                 />
-                {isAcademyClosed ? 'Academy Closed' : isOnLeave ? 'On Leave' : 'At Academy'}
+                {isAcademyClosed || isOnLeave ? 'On Leave' : 'At Academy'}
               </a>
             </div>
             <div className="mt-2 flex items-center gap-3.5">
@@ -611,17 +607,17 @@ export function DashboardShell({ isClassLeader = false }: DashboardShellProps) {
             <p
               className={cn(
                 'mt-1 truncate font-display text-base font-bold sm:text-lg',
-                isAcademyClosed
-                  ? 'text-amber-600 dark:text-amber-400'
-                  : isOnLeave
-                    ? 'text-red-500'
-                    : 'text-emerald-600 dark:text-emerald-400',
+                isAcademyClosed || isOnLeave
+                  ? 'text-red-500'
+                  : 'text-emerald-600 dark:text-emerald-400',
               )}
             >
-              {isAcademyClosed ? 'Holiday' : isOnLeave ? 'On Leave' : 'At Academy'}
+              {isAcademyClosed || isOnLeave ? 'On Leave' : 'At Academy'}
             </p>
             <p className="mt-0.5 truncate text-[10.5px] text-muted-foreground">
-              Tap to open Leave
+              {isAcademyClosed && closureStatus.returnLabel
+                ? `Until ${closureStatus.returnLabel}`
+                : 'Tap to open Leave'}
             </p>
           </button>
 
@@ -991,11 +987,9 @@ export function DashboardShell({ isClassLeader = false }: DashboardShellProps) {
                 <span
                   className={cn(
                     'absolute top-1 right-2 size-2 rounded-full',
-                    isAcademyClosed
-                      ? 'bg-amber-500 animate-pulse'
-                      : isOnLeave
-                        ? 'bg-red-500 animate-pulse'
-                        : 'bg-emerald-500',
+                    isAcademyClosed || isOnLeave
+                      ? 'bg-red-500 animate-pulse'
+                      : 'bg-emerald-500',
                   )}
                 />
               )}
