@@ -901,8 +901,8 @@ export function PrincipalDashboard() {
   const activeOnLeaveUsthads = useMemo(() => {
     void configVersion
     void periodSubmissions
-    return loadActiveOnLeaveUsthads(undefined, customNotices)
-  }, [configVersion, periodSubmissions, customNotices])
+    return loadActiveOnLeaveUsthads(undefined, customNotices, clockTick)
+  }, [configVersion, periodSubmissions, customNotices, clockTick])
 
   // Build 11-Class Matrix for `selectedDate`
   const classMatrixRows = useMemo(() => {

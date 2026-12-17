@@ -48,6 +48,7 @@ import {
 } from '@/components/dashboard/edit-leave-modal'
 import { LeavePermissionControls } from '@/components/dashboard/leave-permission-controls'
 import { OpenDaysReturnRollCallCard } from '@/components/dashboard/open-days-return-rollcall-card'
+import { OpenDaysUsthadReturnRollCallCard } from '@/components/dashboard/open-days-usthad-return-rollcall-card'
 import {
   DateSelectGroup,
   TimeSelectGroup,
@@ -298,8 +299,8 @@ export function PrincipalLeaveHub({
   const activeOnLeaveUsthadsMap = useMemo(() => {
     void configVersion
     void usthadLeaveVersion
-    return loadActiveOnLeaveUsthads(undefined, customNotices)
-  }, [configVersion, usthadLeaveVersion, customNotices])
+    return loadActiveOnLeaveUsthads(undefined, customNotices, clockTick)
+  }, [configVersion, usthadLeaveVersion, customNotices, clockTick])
 
   const activeOnLeaveUsthadsList = useMemo(() => {
     return Object.values(activeOnLeaveUsthadsMap).sort((a, b) => {
@@ -327,7 +328,7 @@ export function PrincipalLeaveHub({
     ? activeOnLeaveUsthadsMap[targetUsthadCanonicalId] ?? null
     : null
   const targetUsthadHoliday = targetUsthad
-    ? getUsthadOfficialHolidayStatus(targetUsthad, undefined, customNotices)
+    ? getUsthadOfficialHolidayStatus(targetUsthad, undefined, customNotices, clockTick)
     : { isOnHolidayLeave: false, holidayTitle: '', closedClasses: [] as string[] }
   const usthadDateStr = `${usthadLeaveDate.day} ${usthadLeaveDate.month} ${usthadLeaveDate.year}`
   const usthadTimeStr = `${usthadLeaveTime.hour}:${usthadLeaveTime.minute} ${usthadLeaveTime.period}`
@@ -1146,6 +1147,13 @@ export function PrincipalLeaveHub({
       {/* TAB 4: USTHADS LEAVE REGISTRATION, CURRENTLY ON LEAVE & FACULTY LOG */}
       {leaveSubTab === 'usthads' && (
         <div className="flex min-w-0 flex-col gap-5">
+          <OpenDaysUsthadReturnRollCallCard
+            actorId={principal.staffId}
+            actorName={principal.name}
+            actorRole="Principal"
+            customNotices={customNotices}
+            onApplied={() => setUsthadLeaveVersion((v) => v + 1)}
+          />
           {/* Direct Usthad Leave / Return Registration Form (All Usthads excluding Institution Manager) */}
           <form
             id="principal-usthad-leave-form"
@@ -1409,7 +1417,7 @@ export function PrincipalLeaveHub({
                         <div className="flex flex-wrap items-center gap-2">
                           <p className="text-sm font-bold text-foreground">{info.usthadName}</p>
                           <span className="inline-flex shrink-0 items-center rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold text-white">
-                            {info.isHolidayAuto ? 'Holiday' : 'On Leave'}
+                            On Leave
                           </span>
                         </div>
                         <p className="font-mono text-[11px] text-muted-foreground">

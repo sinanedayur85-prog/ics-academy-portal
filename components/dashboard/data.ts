@@ -138,6 +138,8 @@ export type OfficialHolidayMeta = {
   targetClasses?: string[]
   /** Per-class return roll-call clearance keyed by canonical className (e.g. 'BS 1'). */
   returnRollCalls?: Record<string, HolidayClassReturnRollCall>
+  /** Usthad return roll-call clearance for this notice (independent of per-class student roll-calls). */
+  usthadReturnRollCall?: HolidayUsthadReturnRollCall
 }
 
 export interface HolidayClassReturnRollCall {
@@ -146,6 +148,14 @@ export interface HolidayClassReturnRollCall {
   recordedByName: string
   recordedByRole: string
   unreturnedStudentIds: string[]
+}
+
+export interface HolidayUsthadReturnRollCall {
+  recordedAtMs: number
+  recordedById: string
+  recordedByName: string
+  recordedByRole: string
+  unreturnedUsthadIds: string[]
 }
 
 export function resolveHolidayDeductionScope(
@@ -8789,10 +8799,25 @@ export function isClassOnOfficialHolidayNowOrDate(
   }
 }
 
+function getUsthadTeachingClassesSet(usthad: ClassUsthad): Set<string> {
+  const teachingClassesSet = new Set<string>()
+  const scheduledSlots = getUsthadScheduledPeriodsAcrossClasses(usthad, getActiveSemester())
+  for (const s of scheduledSlots) {
+    if (s.className) teachingClassesSet.add(normalizeClassName(s.className))
+  }
+  for (const assigned of getAssignedClassesForUsthad(usthad)) {
+    if (assigned) teachingClassesSet.add(normalizeClassName(assigned))
+  }
+  if (teachingClassesSet.size === 0 && usthad.className) {
+    teachingClassesSet.add(normalizeClassName(usthad.className))
+  }
+  return teachingClassesSet
+}
+
 /**
- * Inspects which classes an Usthad teaches are covered by an Open-Days Official Holiday.
- * Per institution policy, Notice Board Open-Days Leave puts ONLY Students On Leave on dashboards;
- * Usthads remain "In Academy" unless they have a registered personal Usthad Leave.
+ * Inspects whether an Usthad is covered by an active Open-Days Official Holiday.
+ * Strictly obeys [departureMs, returnMs] (same as students) and clears immediately once
+ * Principal, Swadr, or Staff Secretary submits Usthad Return Roll-Call on the notice.
  */
 export function getUsthadOfficialHolidayStatus(
   usthad: ClassUsthad,
@@ -8816,19 +8841,9 @@ export function getUsthadOfficialHolidayStatus(
     istNow.getUTCDate(),
   )
   const effectiveDate = targetDateIso || todayIso
+  const isLiveNowQuery = !targetDateIso || effectiveDate === todayIso
 
-  const teachingClassesSet = new Set<string>()
-  const scheduledSlots = getUsthadScheduledPeriodsAcrossClasses(usthad, getActiveSemester())
-  for (const s of scheduledSlots) {
-    if (s.className) teachingClassesSet.add(normalizeClassName(s.className))
-  }
-  for (const assigned of getAssignedClassesForUsthad(usthad)) {
-    if (assigned) teachingClassesSet.add(normalizeClassName(assigned))
-  }
-  if (teachingClassesSet.size === 0 && usthad.className) {
-    teachingClassesSet.add(normalizeClassName(usthad.className))
-  }
-
+  const teachingClassesSet = getUsthadTeachingClassesSet(usthad)
   const closedClasses: string[] = []
   const openClasses: string[] = []
   let firstHolidayTitle = ''
@@ -8836,23 +8851,63 @@ export function getUsthadOfficialHolidayStatus(
   let firstSinceTime = ''
   let firstNotice: Notice | null = null
 
-  for (const cls of teachingClassesSet) {
-    const check = isClassOnOfficialHolidayNowOrDate(cls, effectiveDate, notices, nowMs)
-    if (check.isHoliday) {
-      closedClasses.push(cls)
-      if (!firstHolidayTitle) {
-        firstHolidayTitle = check.title
-        firstSinceDate = check.sinceDate
-        firstSinceTime = check.sinceTime
-        firstNotice = check.notice
+  if (isLiveNowQuery) {
+    const activeUsthadNotices = notices.filter((nt) => {
+      if (!nt.holidayMeta?.isOfficialHoliday) return false
+      if (resolveHolidayDeductionScope(nt.holidayMeta) !== 'open-days') return false
+      if (nt.holidayMeta.usthadReturnRollCall?.recordedAtMs) return false
+      const win = parseOfficialHolidayWindow(nt.holidayMeta)
+      if (!win) return false
+      return nowMs >= win.departureMs && nowMs <= win.returnMs
+    })
+
+    for (const cls of teachingClassesSet) {
+      const matchedNotice = activeUsthadNotices.find((nt) => isNoticeVisibleForClass(nt, cls)) ?? null
+      if (matchedNotice) {
+        closedClasses.push(cls)
+        if (!firstHolidayTitle) {
+          firstHolidayTitle = matchedNotice.title || 'Official Holiday'
+          firstSinceDate = matchedNotice.holidayMeta?.departureDate || effectiveDate
+          firstSinceTime = matchedNotice.holidayMeta?.departureTime || 'Official Notice'
+          firstNotice = matchedNotice
+        }
+      } else {
+        openClasses.push(cls)
       }
-    } else {
-      openClasses.push(cls)
+    }
+  } else {
+    for (const cls of teachingClassesSet) {
+      const dayStatus = getAttendanceDayHolidayStatus(effectiveDate, cls, notices)
+      const matchedMeta = dayStatus.notice?.holidayMeta
+      const hasExactWindow = Boolean(matchedMeta && parseOfficialHolidayWindow(matchedMeta))
+      const clearedByUsthadRollCall = Boolean(matchedMeta?.usthadReturnRollCall?.recordedAtMs)
+      if (
+        dayStatus.isHoliday &&
+        dayStatus.kind !== 'friday' &&
+        dayStatus.deductionScope !== 'working-days' &&
+        !clearedByUsthadRollCall &&
+        (!hasExactWindow ||
+          effectiveDate === parseOfficialHolidayWindow(matchedMeta!)?.departureDayKey ||
+          effectiveDate === parseOfficialHolidayWindow(matchedMeta!)?.returnDayKey ||
+          getFullClosedDateKeysForNotice(matchedMeta).includes(effectiveDate))
+      ) {
+        closedClasses.push(cls)
+        if (!firstHolidayTitle) {
+          firstHolidayTitle = dayStatus.title || 'Official Holiday'
+          firstSinceDate = matchedMeta?.departureDate || effectiveDate
+          firstSinceTime = matchedMeta?.departureTime || 'Official Notice'
+          firstNotice = dayStatus.notice
+        }
+      } else {
+        openClasses.push(cls)
+      }
     }
   }
 
+  const isOnHolidayLeave = closedClasses.length > 0 && openClasses.length === 0
+
   return {
-    isOnHolidayLeave: false,
+    isOnHolidayLeave,
     holidayTitle: firstHolidayTitle || 'Official Holiday',
     sinceDate: firstSinceDate || effectiveDate,
     sinceTime: firstSinceTime || 'Official Notice',
@@ -9015,10 +9070,12 @@ export function formatNotificationElapsedTime(
 
 export function loadActiveOnLeaveUsthads(
   targetDateIso?: string,
-  _noticesList?: Notice[],
+  noticesList?: Notice[],
+  nowMs: number = Date.now(),
 ): Record<string, ActiveUsthadLeaveInfo> {
   const result: Record<string, ActiveUsthadLeaveInfo> = {}
   if (typeof window === 'undefined') return result
+  const notices = noticesList ?? loadCustomNotices()
   const seen = new Set<string>()
   for (const u of OFFICIAL_CLASS_USTHADS) {
     const cid = getCanonicalUsthadId(u.id)
@@ -9057,6 +9114,41 @@ export function loadActiveOnLeaveUsthads(
           isHolidayAuto: false,
           entry: latest,
         }
+        continue
+      }
+    }
+
+    const holidayStatus = getUsthadOfficialHolidayStatus(u, targetDateIso, notices, nowMs)
+    if (holidayStatus.isOnHolidayLeave) {
+      const win = parseOfficialHolidayWindow(holidayStatus.notice?.holidayMeta)
+      const detailsText =
+        holidayStatus.closedClasses.length > 0
+          ? `Official Open-Days Holiday (${holidayStatus.closedClasses.join(', ')})`
+          : 'Official Open-Days Holiday'
+      const reasonText = holidayStatus.holidayTitle || 'Official Holiday'
+      const depMs = win?.departureMs ?? nowMs
+      result[cid] = {
+        usthadId: cid,
+        usthadName: u.name,
+        staffId: u.staffId,
+        reason: reasonText,
+        details: detailsText,
+        sinceDate: holidayStatus.sinceDate,
+        sinceTime: holidayStatus.sinceTime,
+        createdAtMs: depMs,
+        isHolidayAuto: true,
+        entry: {
+          id: `usthad_holiday_auto_${cid}_${holidayStatus.notice?.id || 'notice'}`,
+          usthadId: cid,
+          usthadName: u.name,
+          staffId: u.staffId,
+          recordType: 'application',
+          dateString: holidayStatus.sinceDate,
+          timeString: holidayStatus.sinceTime,
+          reason: reasonText,
+          details: detailsText,
+          createdAtMs: depMs,
+        },
       }
     }
   }
@@ -9080,9 +9172,11 @@ export function resolveUsthadProfileByTeacherName(
 export function getUsthadActiveLeaveForDate(
   usthadOrName: ClassUsthad | string | null | undefined,
   targetDateIso?: string,
+  noticesList?: Notice[],
+  nowMs?: number,
 ): ActiveUsthadLeaveInfo | null {
   if (!usthadOrName) return null
-  const activeMap = loadActiveOnLeaveUsthads(targetDateIso)
+  const activeMap = loadActiveOnLeaveUsthads(targetDateIso, noticesList, nowMs)
   if (Object.keys(activeMap).length === 0) return null
 
   if (typeof usthadOrName === 'string') {
@@ -9901,6 +9995,261 @@ export function applyOpenDaysHolidayReturnRollCall(input: {
     returnedCount,
     newlyMarkedOnLeaveCount,
     newlyMarkedAtAcademyCount,
+  }
+}
+
+export interface OpenDaysUsthadRollCallCandidate {
+  notice: Notice
+  title: string
+  departureLabel: string
+  returnLabel: string
+  departureMs: number
+  returnMs: number
+  isActiveWindow: boolean
+  hasEnded: boolean
+  eligibleUsthads: ClassUsthad[]
+  usthadReturnRollCall?: HolidayUsthadReturnRollCall
+}
+
+function getUsthadsCoveredByOpenDaysNotice(nt: Notice): ClassUsthad[] {
+  const rawTargets = getNoticeTargetClasses(nt)
+  const isAllClassesNotice = rawTargets.length === 0
+  const seen = new Set<string>()
+  const covered: ClassUsthad[] = []
+
+  for (const u of OFFICIAL_CLASS_USTHADS) {
+    if (!u.id || u.id.startsWith('manager-')) continue
+    const cid = getCanonicalUsthadId(u.id)
+    if (seen.has(cid)) continue
+    seen.add(cid)
+
+    if (isAllClassesNotice) {
+      covered.push(u)
+      continue
+    }
+
+    const teachingSet = getUsthadTeachingClassesSet(u)
+    if (teachingSet.size === 0) continue
+    let allCovered = true
+    for (const cls of teachingSet) {
+      if (!isNoticeVisibleForClass(nt, cls)) {
+        allCovered = false
+        break
+      }
+    }
+    if (allCovered) {
+      covered.push(u)
+    }
+  }
+
+  return covered
+}
+
+export function getOpenDaysUsthadHolidayRollCallCandidates(
+  noticesList?: Notice[],
+  nowMs: number = Date.now(),
+): OpenDaysUsthadRollCallCandidate[] {
+  const source = noticesList ?? loadCustomNotices()
+  const maxPostReturnWindowMs = 7 * 24 * 60 * 60 * 1000
+  const candidates: OpenDaysUsthadRollCallCandidate[] = []
+
+  for (const nt of source) {
+    if (!nt.holidayMeta?.isOfficialHoliday) continue
+    if (resolveHolidayDeductionScope(nt.holidayMeta) !== 'open-days') continue
+    const win = parseOfficialHolidayWindow(nt.holidayMeta)
+    if (!win) continue
+    if (nowMs < win.departureMs) continue
+    if (nowMs - win.returnMs > maxPostReturnWindowMs) continue
+
+    const eligibleUsthads = getUsthadsCoveredByOpenDaysNotice(nt)
+    if (eligibleUsthads.length === 0) continue
+
+    const meta = nt.holidayMeta
+    candidates.push({
+      notice: nt,
+      title: nt.title || 'Official Holiday',
+      departureLabel: `${meta.departureDate} · ${meta.departureTime}`,
+      returnLabel: `${meta.returnDate} · ${meta.returnTime}`,
+      departureMs: win.departureMs,
+      returnMs: win.returnMs,
+      isActiveWindow: nowMs >= win.departureMs && nowMs <= win.returnMs,
+      hasEnded: nowMs > win.returnMs,
+      eligibleUsthads,
+      usthadReturnRollCall: meta.usthadReturnRollCall,
+    })
+  }
+
+  return candidates.sort((a, b) => b.returnMs - a.returnMs)
+}
+
+export function applyOpenDaysUsthadHolidayReturnRollCall(input: {
+  noticeId: string
+  unreturnedUsthadIds: string[]
+  actorId: string
+  actorName: string
+  actorRole: string
+  customReason?: string
+  nowMs?: number
+}): {
+  ok: boolean
+  noticeTitle: string
+  unreturnedCount: number
+  returnedCount: number
+  newlyMarkedOnLeaveCount: number
+  newlyMarkedInAcademyCount: number
+  error?: string
+} {
+  const noticesList = loadCustomNotices()
+  const targetIdx = noticesList.findIndex((n) => n.id === input.noticeId)
+  if (targetIdx < 0) {
+    return {
+      ok: false,
+      noticeTitle: '',
+      unreturnedCount: 0,
+      returnedCount: 0,
+      newlyMarkedOnLeaveCount: 0,
+      newlyMarkedInAcademyCount: 0,
+      error: 'Selected Open-Days holiday notice was not found.',
+    }
+  }
+
+  const targetNotice = noticesList[targetIdx]
+  if (
+    !targetNotice.holidayMeta?.isOfficialHoliday ||
+    resolveHolidayDeductionScope(targetNotice.holidayMeta) !== 'open-days'
+  ) {
+    return {
+      ok: false,
+      noticeTitle: targetNotice.title || '',
+      unreturnedCount: 0,
+      returnedCount: 0,
+      newlyMarkedOnLeaveCount: 0,
+      newlyMarkedInAcademyCount: 0,
+      error: 'Usthad Return Roll-Call is available only for Open-Days reducing holiday notices.',
+    }
+  }
+
+  const eligibleUsthads = getUsthadsCoveredByOpenDaysNotice(targetNotice)
+  const unreturnedSet = new Set(input.unreturnedUsthadIds.map((id) => getCanonicalUsthadId(id)))
+  const nowMs = typeof input.nowMs === 'number' && Number.isFinite(input.nowMs) ? input.nowMs : Date.now()
+  const d = new Date(nowMs)
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+  const dateString = `${String(d.getDate()).padStart(2, '0')} ${months[d.getMonth()]} ${d.getFullYear()}`
+  const h24 = d.getHours()
+  const mer = h24 >= 12 ? 'PM' : 'AM'
+  const h12 = String(h24 % 12 || 12).padStart(2, '0')
+  const timeString = `${h12}:${String(d.getMinutes()).padStart(2, '0')} ${mer}`
+
+  const cleanActorId = getCanonicalUsthadId(input.actorId || 'staff')
+  const cleanActorName = (input.actorName || 'Principal').trim()
+  const cleanActorRole = (input.actorRole || 'Principal').trim()
+  const cleanReason =
+    (input.customReason || '').trim() || `Late Return — ${targetNotice.title || 'Official Holiday'}`
+
+  let newlyMarkedOnLeaveCount = 0
+  let newlyMarkedInAcademyCount = 0
+  let unreturnedCount = 0
+  let returnedCount = 0
+
+  eligibleUsthads.forEach((usthad, idx) => {
+    const cid = getCanonicalUsthadId(usthad.id)
+    const existing = loadUsthadLeaveRecordsLocal(cid)
+    const sorted = [...existing].sort(
+      (a, b) => (Number(b.createdAtMs ?? 0) || 0) - (Number(a.createdAtMs ?? 0) || 0),
+    )
+    const latest = sorted[0] ?? null
+    const currentlyOnManualLeave = Boolean(latest && latest.recordType === 'application')
+
+    if (unreturnedSet.has(cid)) {
+      unreturnedCount += 1
+      if (!currentlyOnManualLeave) {
+        const entryCreatedMs = nowMs + idx
+        const newEntry: UsthadLeaveEntry = {
+          id: `usthad_leave_rollcall_${cid}_${entryCreatedMs}`,
+          usthadId: cid,
+          usthadName: usthad.name,
+          staffId: usthad.staffId,
+          recordType: 'application',
+          dateString,
+          timeString,
+          reason: cleanReason,
+          details: `Usthad Holiday Return Roll-Call (${targetNotice.title}) — Marked On Leave by ${cleanActorName} (${cleanActorRole}).`,
+          recordedById: cleanActorId,
+          recordedByName: cleanActorName,
+          recordedByRole: cleanActorRole,
+          createdAtMs: entryCreatedMs,
+        }
+        saveUsthadLeaveRecordsLocalAndSync(cid, [newEntry, ...sorted])
+        newlyMarkedOnLeaveCount += 1
+      }
+    } else {
+      returnedCount += 1
+      if (currentlyOnManualLeave && latest) {
+        const entryCreatedMs = Math.max(nowMs + idx, (Number(latest.createdAtMs ?? 0) || 0) + 1)
+        const returnEntry: UsthadLeaveEntry = {
+          id: `usthad_return_rollcall_${cid}_${entryCreatedMs}`,
+          usthadId: cid,
+          usthadName: usthad.name,
+          staffId: usthad.staffId,
+          recordType: 'return',
+          dateString,
+          timeString,
+          reason: 'Returned to Academy Campus',
+          details: `Confirmed In Academy via Usthad Holiday Return Roll-Call (${targetNotice.title}) by ${cleanActorName} (${cleanActorRole}).`,
+          recordedById: cleanActorId,
+          recordedByName: cleanActorName,
+          recordedByRole: cleanActorRole,
+          createdAtMs: entryCreatedMs,
+        }
+        saveUsthadLeaveRecordsLocalAndSync(cid, [returnEntry, ...sorted])
+        newlyMarkedInAcademyCount += 1
+      }
+    }
+  })
+
+  const updatedNotice: Notice = {
+    ...targetNotice,
+    holidayMeta: {
+      ...targetNotice.holidayMeta,
+      usthadReturnRollCall: {
+        recordedAtMs: nowMs,
+        recordedById: cleanActorId,
+        recordedByName: cleanActorName,
+        recordedByRole: cleanActorRole,
+        unreturnedUsthadIds: Array.from(unreturnedSet),
+      },
+    },
+  }
+
+  const nextNotices = noticesList.map((n, i) => (i === targetIdx ? updatedNotice : n))
+  saveCustomNotices(nextNotices)
+
+  const activePrincipalCanonicalId = getCanonicalUsthadId(
+    ACADEMY_PRINCIPAL.usthadId || 'usthad-07',
+  )
+  publishCampusNotification({
+    type: 'leave',
+    category: 'usthad-leave-private',
+    targetPrincipalAndManagerOnly: true,
+    targetRecipientIds: [
+      activePrincipalCanonicalId,
+      'principal-01',
+      ACADEMY_MANAGER.id,
+    ],
+    title: 'Usthad Holiday Return Roll-Call',
+    message: `${targetNotice.title}: ${unreturnedCount} Usthad${unreturnedCount === 1 ? '' : 's'} marked On Leave, ${returnedCount} confirmed In Academy — Recorded by ${cleanActorName}.`,
+    actorId: cleanActorId,
+    actorName: cleanActorName,
+    href: '#usthad-leave',
+  })
+
+  return {
+    ok: true,
+    noticeTitle: targetNotice.title || 'Official Holiday',
+    unreturnedCount,
+    returnedCount,
+    newlyMarkedOnLeaveCount,
+    newlyMarkedInAcademyCount,
   }
 }
 

@@ -168,6 +168,7 @@ import {
 } from '@/components/dashboard/data'
 import { LeavePermissionControls } from '@/components/dashboard/leave-permission-controls'
 import { OpenDaysReturnRollCallCard } from '@/components/dashboard/open-days-return-rollcall-card'
+import { OpenDaysUsthadReturnRollCallCard } from '@/components/dashboard/open-days-usthad-return-rollcall-card'
 import { ClassLeaderAttendanceCard } from '@/components/dashboard/class-leader-attendance-card'
 import { StaffSecretaryPanel } from '@/components/dashboard/staff-secretary-panel'
 import {
@@ -278,6 +279,7 @@ export function UsthadDashboard() {
 
   const [configVersion, setConfigVersion] = useState(0)
   const [clockTick, setClockTick] = useState(() => Date.now())
+  const [customNotices, setCustomNotices] = useState<Notice[]>(() => loadCustomNotices())
 
   const liveBaseUsthad = useMemo<ClassUsthad>(() => {
     void configVersion
@@ -846,8 +848,8 @@ export function UsthadDashboard() {
 
   const myActiveUsthadLeaveToday = useMemo(() => {
     void usthadLeaveVersion
-    return getUsthadActiveLeaveForDate(liveBaseUsthad)
-  }, [liveBaseUsthad, usthadLeaveVersion])
+    return getUsthadActiveLeaveForDate(liveBaseUsthad, undefined, customNotices, clockTick)
+  }, [liveBaseUsthad, usthadLeaveVersion, customNotices, clockTick])
 
   const myTimeStats = useMemo(() => {
     void usthadLeaveVersion
@@ -1082,7 +1084,7 @@ export function UsthadDashboard() {
     void usthadLeaveVersion
     if (canManageAllUsthadLeaves && !selectedFacultyUsthad) return null
     if (!isManagingOtherUsthad) return myActiveUsthadLeaveToday
-    return getUsthadActiveLeaveForDate(effectiveMyLeaveTarget)
+    return getUsthadActiveLeaveForDate(effectiveMyLeaveTarget, undefined, customNotices, clockTick)
   }, [
     canManageAllUsthadLeaves,
     selectedFacultyUsthad,
@@ -1090,6 +1092,8 @@ export function UsthadDashboard() {
     myActiveUsthadLeaveToday,
     effectiveMyLeaveTarget,
     usthadLeaveVersion,
+    customNotices,
+    clockTick,
   ])
 
   const isTargetFormUsthadOnManualLeave = Boolean(
@@ -1100,7 +1104,7 @@ export function UsthadDashboard() {
     event.preventDefault()
     if (canManageAllUsthadLeaves && !selectedFacultyUsthad) return
     const targetHoliday = isManagingOtherUsthad
-      ? getUsthadOfficialHolidayStatus(effectiveMyLeaveTarget, undefined, customNotices)
+      ? getUsthadOfficialHolidayStatus(effectiveMyLeaveTarget, undefined, customNotices, clockTick)
       : myHolidayStatus
     if (targetHoliday.isOnHolidayLeave && !isTargetFormUsthadOnManualLeave) return
     if (myLeaveActionType === 'application' && isTargetFormUsthadOnManualLeave) return
@@ -1315,7 +1319,6 @@ export function UsthadDashboard() {
   }, [isManualMyLeaveDateTime])
 
   // Notice Board Publisher State
-  const [customNotices, setCustomNotices] = useState<Notice[]>(() => loadCustomNotices())
   const [noticeTitle, setNoticeTitle] = useState('')
 
   useEffect(() => {
@@ -1384,8 +1387,8 @@ export function UsthadDashboard() {
   const activeOnLeaveUsthadsMap = useMemo(() => {
     void configVersion
     void usthadLeaveVersion
-    return loadActiveOnLeaveUsthads(undefined, customNotices)
-  }, [configVersion, usthadLeaveVersion, customNotices])
+    return loadActiveOnLeaveUsthads(undefined, customNotices, clockTick)
+  }, [configVersion, usthadLeaveVersion, customNotices, clockTick])
 
   const allActiveOnLeaveUsthads = useMemo(() => {
     return Object.values(activeOnLeaveUsthadsMap).sort((a, b) => {
@@ -4937,7 +4940,7 @@ export function UsthadDashboard() {
             const isUsthadOnLeaveNow = Boolean(myActiveUsthadLeaveToday || myHolidayStatus.isOnHolidayLeave)
             const canViewAllStaffLeaves = canManageAllUsthadLeaves
             const targetFormUsthadHoliday = isManagingOtherUsthad
-              ? getUsthadOfficialHolidayStatus(effectiveMyLeaveTarget, undefined, customNotices)
+              ? getUsthadOfficialHolidayStatus(effectiveMyLeaveTarget, undefined, customNotices, clockTick)
               : myHolidayStatus
             const selfCanonicalId = getCanonicalUsthadId(liveBaseUsthad.id)
             const visibleUsthadLeaveLogEntries = canViewAllStaffLeaves
@@ -4993,36 +4996,32 @@ export function UsthadDashboard() {
                         : 'bg-emerald-600 text-white',
                     )}
                   >
-                    {myHolidayStatus.isOnHolidayLeave
-                      ? 'On Leave · Holiday'
-                      : myActiveUsthadLeaveToday
-                        ? 'On Leave'
-                        : 'In Academy'}
+                    {isUsthadOnLeaveNow ? 'On Leave' : 'In Academy'}
                   </span>
                 </div>
                 <p className="mt-1.5 text-muted-foreground dark:text-foreground/80">
                   {myWeekendExemption.scheduleNote}
                 </p>
-                {myHolidayStatus.closedClasses.length > 0 ? (
+                {myHolidayStatus.closedClasses.length > 0 && myHolidayStatus.openClasses.length > 0 ? (
                   <p className="mt-1.5 rounded-xl bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-medium text-amber-800 dark:text-amber-300">
-                    Open-Days notice leave is active for students of {myHolidayStatus.closedClasses.join(', ')}; faculty Usthads remain In Academy unless personal leave is registered.
+                    Open-Days notice covers {myHolidayStatus.closedClasses.join(', ')}; you remain In Academy for {myHolidayStatus.openClasses.join(', ')}.
                   </p>
                 ) : null}
               </div>
 
               {/* Official Holiday Auto On Leave Banner */}
               {myHolidayStatus.isOnHolidayLeave && (
-                <div className="rounded-2xl bg-muted/45 p-4 text-xs ring-1 ring-inset ring-border/60">
+                <div className="rounded-2xl bg-red-500/10 p-4 text-xs ring-1 ring-inset ring-red-500/25">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="inline-flex items-center rounded-full bg-red-600 px-2.5 py-0.5 text-[10px] font-bold text-white">
                       On Leave
                     </span>
                     <span className="font-semibold text-foreground">
-                      Official Holiday Active ({myHolidayStatus.notice?.title || 'Academy Leave'})
+                      Official Holiday Leave ({myHolidayStatus.notice?.title || 'Academy Leave'})
                     </span>
                   </div>
                   <p className="mt-1.5 leading-relaxed text-muted-foreground">
-                    All of your scheduled classes ({myHolidayStatus.closedClasses.join(', ')}) are on Official Holiday. Manual leave or attendance registration is locked until classes resume.
+                    Your scheduled classes ({myHolidayStatus.closedClasses.join(', ')}) are within an Open-Days official holiday window. You automatically revert to <strong className="text-foreground">In Academy</strong> after return time unless marked On Leave in Usthad Return Roll-Call.
                   </p>
                 </div>
               )}
@@ -5063,6 +5062,16 @@ export function UsthadDashboard() {
                   </Button>
                 </div>
               )}
+
+              {canManageAllUsthadLeaves ? (
+                <OpenDaysUsthadReturnRollCallCard
+                  actorId={baseUsthad.staffId}
+                  actorName={baseUsthad.name}
+                  actorRole={myLeaveAuthorityRoleLabel}
+                  customNotices={customNotices}
+                  onApplied={() => refreshUsthadLeaves()}
+                />
+              ) : null}
 
               {/* Usthad Leave / Return Registration Form (Full Faculty Access for Principal, Swadr & Staff Secretary) */}
               {(canManageAllUsthadLeaves || !myHolidayStatus.isOnHolidayLeave) && (
@@ -5394,7 +5403,7 @@ export function UsthadDashboard() {
                                   {info.usthadName}
                                 </p>
                                 <span className="inline-flex shrink-0 items-center rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold text-white">
-                                  {info.isHolidayAuto ? 'Holiday' : 'On Leave'}
+                                  On Leave
                                 </span>
                               </div>
                               <p className="font-mono text-[11px] text-muted-foreground">

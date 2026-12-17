@@ -3,8 +3,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {
   applyOpenDaysHolidayReturnRollCall,
+  applyOpenDaysUsthadHolidayReturnRollCall,
   getActiveAcademyClosure,
   getOpenDaysHolidayRollCallCandidates,
+  getOpenDaysUsthadHolidayRollCallCandidates,
   getUsthadLeaveAuthorizedClasses,
   getUsthadOfficialHolidayStatus,
   hasInstitutionWideLeaveAuthority,
@@ -12,6 +14,7 @@ import {
   loadActiveOnLeaveUsthads,
   loadCustomNotices,
   loadStudentLeaveRecordsLocal,
+  loadUsthadLeaveRecordsLocal,
   OFFICIAL_CLASS_USTHADS,
   parseOfficialHolidayWindow,
   saveCustomNotices,
@@ -135,7 +138,7 @@ export async function runOpenDaysLeaveRollCallTests(): Promise<number> {
         },
       },
       {
-        name: 'keeps all Usthads In Academy even when their assigned classes are on Open-Days leave',
+        name: 'marks Usthads On Leave strictly inside [departureMs, returnMs] and auto-reverts to In Academy outside hours',
         fn: () => {
           harness.reset()
           const allClassesNotice = buildOpenDaysNotice({
@@ -146,26 +149,111 @@ export async function runOpenDaysLeaveRollCallTests(): Promise<number> {
           const win = parseOfficialHolidayWindow(allClassesNotice.holidayMeta)!
           const midMs = Math.floor((win.departureMs + win.returnMs) / 2)
 
-          const anyUsthad = OFFICIAL_CLASS_USTHADS.find((u) => u.className === 'BS 4')!
-          const usthadHoliday = getUsthadOfficialHolidayStatus(
+          const anyUsthad = OFFICIAL_CLASS_USTHADS.find((u) => u.id === 'usthad-05')!
+
+          // 1. Before departure -> In Academy
+          const beforeStatus = getUsthadOfficialHolidayStatus(
+            anyUsthad,
+            undefined,
+            [allClassesNotice],
+            win.departureMs - 60_000,
+          )
+          assert.equal(beforeStatus.isOnHolidayLeave, false)
+          assert.equal(
+            Object.keys(loadActiveOnLeaveUsthads(undefined, [allClassesNotice], win.departureMs - 60_000)).length,
+            0,
+          )
+
+          // 2. Strictly inside [departureMs, returnMs] -> On Leave
+          const insideStatus = getUsthadOfficialHolidayStatus(
             anyUsthad,
             undefined,
             [allClassesNotice],
             midMs,
           )
-          assert.equal(
-            usthadHoliday.isOnHolidayLeave,
-            false,
-            'Usthads must never be auto-marked On Leave by notice board holidays',
-          )
-          assert.ok(usthadHoliday.closedClasses.length > 0)
+          assert.equal(insideStatus.isOnHolidayLeave, true)
+          const activeInside = loadActiveOnLeaveUsthads(undefined, [allClassesNotice], midMs)
+          assert.ok(activeInside['usthad-05'])
+          assert.equal(activeInside['usthad-05'].isHolidayAuto, true)
 
-          const activeUsthadsMap = loadActiveOnLeaveUsthads(undefined, [allClassesNotice])
-          assert.equal(
-            Object.keys(activeUsthadsMap).length,
-            0,
-            'No Usthad should appear On Leave unless they have personal Usthad leave',
+          // 3. After returnMs -> auto-reverts to In Academy
+          const afterStatus = getUsthadOfficialHolidayStatus(
+            anyUsthad,
+            undefined,
+            [allClassesNotice],
+            win.returnMs + 60_000,
           )
+          assert.equal(afterStatus.isOnHolidayLeave, false)
+          assert.equal(
+            Object.keys(loadActiveOnLeaveUsthads(undefined, [allClassesNotice], win.returnMs + 60_000)).length,
+            0,
+          )
+        },
+      },
+      {
+        name: 'applies one-click Usthad Return Roll-Call: marks selected Usthads On Leave, confirms others In Academy, and supports re-apply',
+        fn: () => {
+          harness.reset()
+          const allNotice = buildOpenDaysNotice({
+            id: 'notice-usthad-rollcall-1',
+            title: 'Monthly Home Leave (All Academy)',
+            targetClasses: [],
+          })
+          saveCustomNotices([allNotice])
+          const win = parseOfficialHolidayWindow(allNotice.holidayMeta)!
+          const rollCallMs = win.returnMs - 10 * 60_000
+
+          const candidatesBefore = getOpenDaysUsthadHolidayRollCallCandidates(undefined, rollCallMs)
+          assert.equal(candidatesBefore.length, 1)
+          assert.ok(candidatesBefore[0].eligibleUsthads.length >= 4)
+
+          const lateUsthad1 = 'usthad-06'
+          const lateUsthad2 = 'usthad-11'
+          const returnedUsthad = 'usthad-12'
+
+          const res = applyOpenDaysUsthadHolidayReturnRollCall({
+            noticeId: allNotice.id,
+            unreturnedUsthadIds: [lateUsthad1, lateUsthad2],
+            actorId: 'UST-07',
+            actorName: 'Usthad Yasir Ahsani',
+            actorRole: 'Principal',
+            nowMs: rollCallMs,
+          })
+
+          assert.equal(res.ok, true)
+          assert.equal(res.unreturnedCount, 2)
+          assert.equal(res.newlyMarkedOnLeaveCount, 2)
+          assert.equal(res.returnedCount, candidatesBefore[0].eligibleUsthads.length - 2)
+
+          // Selected Usthads have official 'application' entries; returned Usthads have none and revert In Academy
+          assert.equal(loadUsthadLeaveRecordsLocal(lateUsthad1)[0]?.recordType, 'application')
+          assert.equal(loadUsthadLeaveRecordsLocal(lateUsthad2)[0]?.recordType, 'application')
+          assert.equal(loadUsthadLeaveRecordsLocal(returnedUsthad).length, 0)
+
+          const updatedNotices = loadCustomNotices()
+          const activeAfter = loadActiveOnLeaveUsthads(undefined, updatedNotices, rollCallMs)
+          assert.ok(activeAfter[lateUsthad1])
+          assert.equal(activeAfter[lateUsthad1].isHolidayAuto, false)
+          assert.ok(activeAfter[lateUsthad2])
+          assert.equal(activeAfter[returnedUsthad], undefined)
+
+          // Independent from student roll-call: students on BS 4 remain in holiday closure until student roll-call runs
+          assert.equal(getActiveAcademyClosure(updatedNotices, 'BS 4', rollCallMs).isClosed, true)
+
+          // Re-apply once lateUsthad2 arrives
+          const res2 = applyOpenDaysUsthadHolidayReturnRollCall({
+            noticeId: allNotice.id,
+            unreturnedUsthadIds: [lateUsthad1],
+            actorId: 'UST-05',
+            actorName: 'Swadr Usthad',
+            actorRole: 'Swadr Usthad',
+            nowMs: rollCallMs + 20 * 60_000,
+          })
+          assert.equal(res2.ok, true)
+          assert.equal(res2.unreturnedCount, 1)
+          assert.equal(res2.newlyMarkedInAcademyCount, 1)
+          assert.equal(loadUsthadLeaveRecordsLocal(lateUsthad2)[0]?.recordType, 'return')
+          assert.equal(loadUsthadLeaveRecordsLocal(lateUsthad1)[0]?.recordType, 'application')
         },
       },
       {
@@ -249,13 +337,18 @@ export async function runOpenDaysLeaveRollCallTests(): Promise<number> {
           assert.ok(getUsthadLeaveAuthorizedClasses(bs3ClassUsthad, 1).includes('BS 3'))
           assert.equal(getUsthadLeaveAuthorizedClasses(subjectOnlyUsthad, 1).length, 0)
 
-          const cardPath = path.join(
+          const studentCardPath = path.join(
             process.cwd(),
             'components/dashboard/open-days-return-rollcall-card.tsx',
           )
-          const cardSrc = fs.readFileSync(cardPath, 'utf8')
+          const usthadCardPath = path.join(
+            process.cwd(),
+            'components/dashboard/open-days-usthad-return-rollcall-card.tsx',
+          )
+          const studentCardSrc = fs.readFileSync(studentCardPath, 'utf8')
+          const usthadCardSrc = fs.readFileSync(usthadCardPath, 'utf8')
           assert.equal(
-            /[\u0D00-\u0D7F]/.test(cardSrc),
+            /[\u0D00-\u0D7F]/.test(studentCardSrc) || /[\u0D00-\u0D7F]/.test(usthadCardSrc),
             false,
             'App UI must contain zero Malayalam characters',
           )
