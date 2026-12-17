@@ -35,16 +35,14 @@ export interface ResolvedOrbitAudio {
 const missingBundledUrlCache = new Set<string>()
 let openDbPromise: Promise<IDBDatabase | null> | null = null
 
-export function computeOrbitCacheKey(
+export const ORBIT_RTDB_CACHE_BASE_URL =
+  'https://ics-academy-push-default-rtdb.asia-southeast1.firebasedatabase.app/campusChatMeta/__orbitTtsCache'
+
+export function computeOrbitFnvHash(
   language: 'ml' | 'en' | 'ar',
   text: string,
-  clipId?: string,
 ): string {
   const cleanText = text.trim()
-  const cleanClip = (clipId || '').trim()
-  if (cleanClip) {
-    return `orbit-clip-v1:${cleanClip}:${language}`
-  }
   // Fast deterministic 64-bit FNV-1a dual-lane hash (works in HTTP & HTTPS contexts)
   let h1 = 0x811c9dc5
   let h2 = 0x9e3779b9
@@ -56,7 +54,27 @@ export function computeOrbitCacheKey(
     h2 ^= ch + (i & 0xff)
     h2 = Math.imul(h2, 0x85ebca6b)
   }
-  const hex = `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`
+  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`
+}
+
+export function getOrbitRtdbCacheNodeId(
+  language: 'ml' | 'en' | 'ar',
+  text: string,
+): string {
+  return `${language}_${computeOrbitFnvHash(language, text)}`
+}
+
+export function computeOrbitCacheKey(
+  language: 'ml' | 'en' | 'ar',
+  text: string,
+  clipId?: string,
+): string {
+  const cleanText = text.trim()
+  const cleanClip = (clipId || '').trim()
+  if (cleanClip) {
+    return `orbit-clip-v1:${cleanClip}:${language}`
+  }
+  const hex = computeOrbitFnvHash(language, cleanText)
   return `orbit-text-v1:${language}:${hex}`
 }
 
@@ -65,9 +83,8 @@ export function getBundledOrbitAlarmFilename(phrase: string): string {
   if (clean === 'يا مدرس، يرجى تسجيل حضور طلاب فصل هذه الحصة اليوم.') {
     return 'generic.mp3'
   }
-  const key = computeOrbitCacheKey('ar', clean)
-  const hashPart = key.replace(/^orbit-text-v1:ar:/, '')
-  return `orbit_${hashPart}.mp3`
+  const hex = computeOrbitFnvHash('ar', clean)
+  return `orbit_${hex}.mp3`
 }
 
 export function getBundledOrbitAlarmStaticUrl(phrase: string): string {

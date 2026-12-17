@@ -20,13 +20,74 @@ import {
   GUIDE_CHAPTERS_BY_ROLE,
 } from '../components/dashboard/app-video-guide-data'
 import { CLASS_SEMESTER_SCHEDULES } from '../components/dashboard/campus-timetable-data'
-import { getBundledOrbitAlarmFilename } from '../lib/orbit-offline-cache'
+import {
+  ORBIT_RTDB_CACHE_BASE_URL,
+  getBundledOrbitAlarmFilename,
+  getOrbitRtdbCacheNodeId,
+} from '../lib/orbit-offline-cache'
 
 const GUIDE_OUT_DIR = path.resolve(process.cwd(), 'public/audio/orbit/guide')
 const ALARM_OUT_DIR = path.resolve(process.cwd(), 'public/audio/orbit/alarm')
 const MANIFEST_PATH = path.resolve(process.cwd(), 'public/audio/orbit/manifest.json')
 const REMOTE_TTS_URL = 'https://ics-academy-manhappatta.vercel.app/api/ai/tts'
 const GENERIC_ARABIC_PHRASE = 'يا مدرس، يرجى تسجيل حضور طلاب فصل هذه الحصة اليوم.'
+
+async function fetchOrbitFromRtdb(
+  text: string,
+  language: 'ml' | 'ar',
+): Promise<{ buf: Buffer; isMp3: boolean } | null> {
+  try {
+    const nodeId = getOrbitRtdbCacheNodeId(language, text)
+    const res = await fetch(`${ORBIT_RTDB_CACHE_BASE_URL}/${encodeURIComponent(nodeId)}.json`, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(3500),
+    })
+    if (!res.ok) return null
+    const data = (await res.json().catch(() => null)) as {
+      audioBase64?: string
+      mimeType?: string
+      voiceUsed?: string
+    } | null
+    if (
+      data?.audioBase64 &&
+      data.audioBase64.length > 500 &&
+      String(data.voiceUsed || '').toLowerCase() === 'orbit'
+    ) {
+      return {
+        buf: Buffer.from(data.audioBase64, 'base64'),
+        isMp3: String(data.mimeType || '').toLowerCase().includes('mpeg'),
+      }
+    }
+  } catch {
+    // Ignore RTDB fetch failure
+  }
+  return null
+}
+
+async function pushCompactMp3ToRtdb(
+  text: string,
+  language: 'ml' | 'ar',
+  mp3Buf: Buffer,
+): Promise<void> {
+  if (mp3Buf.length < 1000) return
+  try {
+    const nodeId = getOrbitRtdbCacheNodeId(language, text)
+    await fetch(`${ORBIT_RTDB_CACHE_BASE_URL}/${encodeURIComponent(nodeId)}.json`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(4500),
+      body: JSON.stringify({
+        voiceUsed: 'Orbit',
+        language,
+        mimeType: 'audio/mpeg',
+        audioBase64: mp3Buf.toString('base64'),
+        updatedAtMs: Date.now(),
+      }),
+    })
+  } catch {
+    // Non-fatal
+  }
+}
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms))
@@ -85,6 +146,11 @@ async function synthesizeOrbit(
   language: 'ml' | 'ar',
   aiClient: GoogleGenAI | null,
 ): Promise<{ buf: Buffer; isMp3: boolean; quotaHardExhausted?: boolean } | null> {
+  const cachedFromRtdb = await fetchOrbitFromRtdb(text, language)
+  if (cachedFromRtdb) {
+    return cachedFromRtdb
+  }
+
   const style =
     language === 'ar'
       ? 'Deep, warm, clear adult male Arabic announcer speaking respectfully and clearly'
@@ -301,6 +367,7 @@ async function main() {
       }
       const mp3 = convertBufferToCompactMp3(audio.buf, audio.isMp3)
       fs.writeFileSync(job.outPath, mp3)
+      await pushCompactMp3ToRtdb(job.text, job.language, mp3)
       downloaded += 1
       console.log(`[w${workerId}] Saved ${path.basename(job.outPath)} (${(mp3.length / 1024).toFixed(1)} KB)`)
       await sleep(1200)

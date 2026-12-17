@@ -52,3 +52,28 @@ export function getGeminiApiKeys(options?: { excludeCoolingDown?: boolean }): st
 export function getGenAiClient(apiKey: string): GoogleGenAI
 export function getTtsAiClient(apiKey: string): GoogleGenAI
 export function wrapPcm24kToWavBuffer(pcmBuffer: Buffer): Buffer
+
+export interface OrbitRtdbCachedAudio {
+  audioBase64: string
+  mimeType: string
+  voiceUsed: 'Orbit'
+}
+
+export function computeOrbitTtsFnvHash(
+  language: 'ml' | 'en' | 'ar',
+  text: string,
+): string
+export function getOrbitRtdbCacheNodeId(
+  language: 'ml' | 'en' | 'ar',
+  text: string,
+): string
+export function getOrbitCachedAudioFromRtdb(
+  language: 'ml' | 'en' | 'ar',
+  text: string,
+): Promise<OrbitRtdbCachedAudio | null>
+export function saveOrbitCachedAudioToRtdb(
+  language: 'ml' | 'en' | 'ar',
+  text: string,
+  payload: OrbitRtdbCachedAudio,
+): Promise<boolean>
+

@@ -52,6 +52,8 @@ public class ClassAlarmService extends Service {
     public static final String ACTION_STOP_ALARM = "com.icsacademy.manhappatta.ACTION_STOP_ALARM_SERVICE";
     private static final String ORBIT_TTS_ENDPOINT = "https://ics-academy-manhappatta.vercel.app/api/ai/tts";
     private static final String ORBIT_TTS_ORIGIN = "https://ics-academy-manhappatta.vercel.app";
+    private static final String ORBIT_RTDB_CACHE_BASE = "https://ics-academy-push-default-rtdb.asia-southeast1.firebasedatabase.app/campusChatMeta/__orbitTtsCache";
+    private static final String GENERIC_ARABIC_PHRASE = "\u064a\u0627 \u0645\u062f\u0631\u0633\u060c \u064a\u0631\u062c\u0649 \u062a\u0633\u062c\u064a\u0644 \u062d\u0636\u0648\u0631 \u0637\u0644\u0627\u0628 \u0641\u0635\u0644 \u0647\u0630\u0647 \u0627\u0644\u062d\u0635\u0629 \u0627\u0644\u064a\u0648\u0645.";
     private static final String ORBIT_CACHE_DIR = "orbit_tts_cache";
     private static final Object ORBIT_CACHE_LOCK = new Object();
 
@@ -462,6 +464,20 @@ public class ClassAlarmService extends Service {
         return "\u064a\u0627 \u0645\u062f\u0631\u0633\u060c \u064a\u0631\u062c\u0649 \u062a\u0633\u062c\u064a\u0644 \u062d\u0636\u0648\u0631 \u0637\u0644\u0627\u0628 \u0641\u0635\u0644 " + label + " \u0627\u0644\u064a\u0648\u0645.";
     }
 
+    public static String fnv1aDualHex(String input) {
+        if (input == null) input = "";
+        int h1 = 0x811c9dc5;
+        int h2 = 0x9e3779b9;
+        for (int i = 0; i < input.length(); i++) {
+            int ch = input.charAt(i);
+            h1 ^= ch;
+            h1 *= 0x01000193;
+            h2 ^= ch + (i & 0xff);
+            h2 *= 0x85ebca6b;
+        }
+        return String.format(Locale.US, "%08x%08x", h1, h2);
+    }
+
     private static String sha256Hex(String input) {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
@@ -492,6 +508,93 @@ public class ClassAlarmService extends Service {
         }
     }
 
+    private static File writeVerifiedOrbitBytes(
+        File cacheDir,
+        File wavFile,
+        File mp3File,
+        String audioB64,
+        String mimeType,
+        String voiceUsed
+    ) {
+        if (audioB64 == null || audioB64.trim().isEmpty()) return null;
+        if (!"Orbit".equalsIgnoreCase(voiceUsed != null ? voiceUsed.trim() : "")) return null;
+        try {
+            byte[] audioBytes = Base64.decode(audioB64.trim(), Base64.DEFAULT);
+            if (audioBytes == null || audioBytes.length <= 1000) return null;
+            String mime = mimeType != null ? mimeType.toLowerCase(Locale.US) : "audio/wav";
+            boolean isMp3 = mime.contains("mpeg") || mime.contains("mp3");
+            File target = isMp3 ? mp3File : wavFile;
+            File tmp = new File(cacheDir, target.getName() + "." + Thread.currentThread().getId() + ".tmp");
+            try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                fos.write(audioBytes);
+            }
+            synchronized (ORBIT_CACHE_LOCK) {
+                if (target.exists() && target.length() > 1000L) {
+                    tmp.delete();
+                    target.setLastModified(System.currentTimeMillis());
+                    return target;
+                }
+                if (tmp.renameTo(target) || (target.exists() && target.length() > 1000L)) {
+                    pruneOrbitCacheDir(cacheDir);
+                    return target;
+                }
+                tmp.delete();
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private static File fetchOrbitFromRtdbAndCache(
+        File cacheDir,
+        String rtdbNodeId,
+        File wavFile,
+        File mp3File
+    ) {
+        if (rtdbNodeId == null || rtdbNodeId.isEmpty()) return null;
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(ORBIT_RTDB_CACHE_BASE + "/" + rtdbNodeId + ".json");
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(3500);
+            conn.setReadTimeout(6000);
+            conn.setRequestProperty("Accept", "application/json");
+            int code = conn.getResponseCode();
+            if (code >= 200 && code < 300) {
+                StringBuilder sb = new StringBuilder();
+                try (InputStream is = conn.getInputStream();
+                     BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        sb.append(line);
+                    }
+                }
+                String raw = sb.toString().trim();
+                if (!raw.isEmpty() && !"null".equals(raw)) {
+                    JSONObject res = new JSONObject(raw);
+                    return writeVerifiedOrbitBytes(
+                        cacheDir,
+                        wavFile,
+                        mp3File,
+                        res.optString("audioBase64", ""),
+                        res.optString("mimeType", "audio/wav"),
+                        res.optString("voiceUsed", "")
+                    );
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (conn != null) {
+                try {
+                    conn.disconnect();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        return null;
+    }
+
     public static File fetchOrLoadCachedOrbitVoiceFile(Context ctx, String phrase) {
         if (ctx == null || phrase == null || phrase.trim().isEmpty()) return null;
         String cleanPhrase = phrase.trim();
@@ -500,29 +603,38 @@ public class ClassAlarmService extends Service {
             if (!cacheDir.exists()) {
                 cacheDir.mkdirs();
             }
-            String hash = sha256Hex(cleanPhrase);
-            String key = "orbit_v4_" + hash;
-            File wavFile = new File(cacheDir, key + ".wav");
-            File mp3File = new File(cacheDir, key + ".mp3");
+            String fnvHash = fnv1aDualHex("ar:" + cleanPhrase);
+            String shaHash = sha256Hex(cleanPhrase);
+            File fnvWavFile = new File(cacheDir, "orbit_fnv_" + fnvHash + ".wav");
+            File fnvMp3File = new File(cacheDir, "orbit_fnv_" + fnvHash + ".mp3");
+            File legacyWavFile = new File(cacheDir, "orbit_v4_" + shaHash + ".wav");
+            File legacyMp3File = new File(cacheDir, "orbit_v4_" + shaHash + ".mp3");
+
             synchronized (ORBIT_CACHE_LOCK) {
-                if (wavFile.exists() && wavFile.length() > 1000L) {
-                    wavFile.setLastModified(System.currentTimeMillis());
-                    return wavFile;
-                }
-                if (mp3File.exists() && mp3File.length() > 1000L) {
-                    mp3File.setLastModified(System.currentTimeMillis());
-                    return mp3File;
+                for (File cached : new File[]{fnvMp3File, fnvWavFile, legacyWavFile, legacyMp3File}) {
+                    if (cached.exists() && cached.length() > 1000L) {
+                        cached.setLastModified(System.currentTimeMillis());
+                        return cached;
+                    }
                 }
             }
 
             // Tier 1: Check pre-bundled offline Orbit MP3 inside APK assets (instant, zero network)
-            String[] assetCandidates = new String[]{
-                "public/audio/orbit/alarm/orbit_" + hash + ".mp3",
-                "public/audio/orbit/alarm/" + hash + ".mp3",
-            };
+            // Primary filename uses FNV-1a dual-lane hash matching lib/orbit-offline-cache.ts & download-orbit-offline-pack.ts
+            String[] assetCandidates = GENERIC_ARABIC_PHRASE.equals(cleanPhrase)
+                ? new String[]{
+                    "public/audio/orbit/alarm/generic.mp3",
+                    "public/audio/orbit/alarm/orbit_" + fnvHash + ".mp3",
+                    "public/audio/orbit/alarm/orbit_" + shaHash + ".mp3",
+                }
+                : new String[]{
+                    "public/audio/orbit/alarm/orbit_" + fnvHash + ".mp3",
+                    "public/audio/orbit/alarm/orbit_" + shaHash + ".mp3",
+                    "public/audio/orbit/alarm/" + shaHash + ".mp3",
+                };
             for (String assetPath : assetCandidates) {
                 try (InputStream assetIn = ctx.getAssets().open(assetPath)) {
-                    File tmp = new File(cacheDir, mp3File.getName() + "." + Thread.currentThread().getId() + ".asset.tmp");
+                    File tmp = new File(cacheDir, fnvMp3File.getName() + "." + Thread.currentThread().getId() + ".asset.tmp");
                     try (FileOutputStream fos = new FileOutputStream(tmp)) {
                         byte[] buf = new byte[8192];
                         int n;
@@ -532,8 +644,8 @@ public class ClassAlarmService extends Service {
                     }
                     if (tmp.exists() && tmp.length() > 1000L) {
                         synchronized (ORBIT_CACHE_LOCK) {
-                            if (tmp.renameTo(mp3File) || (mp3File.exists() && mp3File.length() > 1000L)) {
-                                return mp3File;
+                            if (tmp.renameTo(fnvMp3File) || (fnvMp3File.exists() && fnvMp3File.length() > 1000L)) {
+                                return fnvMp3File;
                             }
                             tmp.delete();
                         }
@@ -542,13 +654,20 @@ public class ClassAlarmService extends Service {
                 }
             }
 
+            // Tier 2a: Direct shared Firebase RTDB Orbit cloud cache (0 Gemini quota, fast across devices)
+            File rtdbFile = fetchOrbitFromRtdbAndCache(cacheDir, "ar_" + fnvHash, fnvWavFile, fnvMp3File);
+            if (rtdbFile != null) {
+                return rtdbFile;
+            }
+
+            // Tier 2b: Production /api/ai/tts endpoint (tight timeouts so playback completes well within 20s window)
             HttpURLConnection conn = null;
             try {
                 URL url = new URL(ORBIT_TTS_ENDPOINT);
                 conn = (HttpURLConnection) url.openConnection();
                 conn.setRequestMethod("POST");
-                conn.setConnectTimeout(8000);
-                conn.setReadTimeout(20000);
+                conn.setConnectTimeout(5000);
+                conn.setReadTimeout(12000);
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
                 conn.setRequestProperty("Accept", "application/json");
@@ -574,34 +693,16 @@ public class ClassAlarmService extends Service {
                         }
                     }
                     JSONObject res = new JSONObject(sb.toString());
-                    String audioB64 = res.optString("audioBase64", "").trim();
-                    String mimeType = res.optString("mimeType", "audio/wav").toLowerCase(Locale.US);
-                    String voiceUsed = res.optString("voiceUsed", "").trim();
-                    if (!audioB64.isEmpty()) {
-                        byte[] audioBytes = Base64.decode(audioB64, Base64.DEFAULT);
-                        if (audioBytes != null && audioBytes.length > 1000) {
-                            boolean isMp3 = mimeType.contains("mpeg") || mimeType.contains("mp3");
-                            boolean isVerifiedOrbit = "Orbit".equalsIgnoreCase(voiceUsed);
-                            if (isVerifiedOrbit) {
-                                File target = isMp3 ? mp3File : wavFile;
-                                File tmp = new File(cacheDir, target.getName() + "." + Thread.currentThread().getId() + ".tmp");
-                                try (FileOutputStream fos = new FileOutputStream(tmp)) {
-                                    fos.write(audioBytes);
-                                }
-                                synchronized (ORBIT_CACHE_LOCK) {
-                                    if (target.exists() && target.length() > 1000L) {
-                                        tmp.delete();
-                                        target.setLastModified(System.currentTimeMillis());
-                                        return target;
-                                    }
-                                    if (tmp.renameTo(target) || (target.exists() && target.length() > 1000L)) {
-                                        pruneOrbitCacheDir(cacheDir);
-                                        return target;
-                                    }
-                                    tmp.delete();
-                                }
-                            }
-                        }
+                    File saved = writeVerifiedOrbitBytes(
+                        cacheDir,
+                        fnvWavFile,
+                        fnvMp3File,
+                        res.optString("audioBase64", ""),
+                        res.optString("mimeType", "audio/wav"),
+                        res.optString("voiceUsed", "")
+                    );
+                    if (saved != null) {
+                        return saved;
                     }
                 }
             } finally {
@@ -613,28 +714,42 @@ public class ClassAlarmService extends Service {
                 }
             }
 
-            // Offline failsafe: if network failed, try generic pre-bundled Arabic Orbit clip if present in APK
-            try (InputStream genericIn = ctx.getAssets().open("public/audio/orbit/alarm/generic.mp3")) {
-                File genericFile = new File(cacheDir, "orbit_generic_ar.mp3");
-                if (!genericFile.exists() || genericFile.length() <= 1000L) {
-                    File tmp = new File(cacheDir, "orbit_generic_ar." + Thread.currentThread().getId() + ".tmp");
-                    try (FileOutputStream fos = new FileOutputStream(tmp)) {
-                        byte[] buf = new byte[8192];
-                        int n;
-                        while ((n = genericIn.read(buf)) > 0) {
-                            fos.write(buf, 0, n);
-                        }
-                    }
-                    synchronized (ORBIT_CACHE_LOCK) {
-                        if (!tmp.renameTo(genericFile) && tmp.exists()) {
-                            tmp.delete();
-                        }
+            // Tier 3: Generic Arabic Orbit failsafe (check local cache -> bundled generic.mp3 -> RTDB generic clip)
+            File genericMp3 = new File(cacheDir, "orbit_generic_ar.mp3");
+            File genericWav = new File(cacheDir, "orbit_generic_ar.wav");
+            synchronized (ORBIT_CACHE_LOCK) {
+                for (File g : new File[]{genericMp3, genericWav}) {
+                    if (g.exists() && g.length() > 1000L) {
+                        g.setLastModified(System.currentTimeMillis());
+                        return g;
                     }
                 }
-                if (genericFile.exists() && genericFile.length() > 1000L) {
-                    return genericFile;
+            }
+            try (InputStream genericIn = ctx.getAssets().open("public/audio/orbit/alarm/generic.mp3")) {
+                File tmp = new File(cacheDir, "orbit_generic_ar." + Thread.currentThread().getId() + ".tmp");
+                try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = genericIn.read(buf)) > 0) {
+                        fos.write(buf, 0, n);
+                    }
+                }
+                synchronized (ORBIT_CACHE_LOCK) {
+                    if (!tmp.renameTo(genericMp3) && tmp.exists()) {
+                        tmp.delete();
+                    }
+                }
+                if (genericMp3.exists() && genericMp3.length() > 1000L) {
+                    return genericMp3;
                 }
             } catch (Exception ignored) {
+            }
+            if (!GENERIC_ARABIC_PHRASE.equals(cleanPhrase)) {
+                String genericNodeId = "ar_" + fnv1aDualHex("ar:" + GENERIC_ARABIC_PHRASE);
+                File rtdbGeneric = fetchOrbitFromRtdbAndCache(cacheDir, genericNodeId, genericWav, genericMp3);
+                if (rtdbGeneric != null) {
+                    return rtdbGeneric;
+                }
             }
         } catch (Exception ignored) {
         }
@@ -660,6 +775,7 @@ public class ClassAlarmService extends Service {
                 }
             }
         }
+        phrases.add(GENERIC_ARABIC_PHRASE);
         phrases.add(buildArabicTenMinOrbitPhrase("\u0641\u062a\u062d \u0627\u0644\u0645\u0639\u064a\u0646", "BS 3"));
         new Thread(() -> {
             for (String p : phrases) {
@@ -683,9 +799,9 @@ public class ClassAlarmService extends Service {
         boolean isTenMin = "ten-min-reminder".equals(alarmKind);
         if (soundEnabled) {
             if (isTenMin) {
-                // +10m Reminder uses ONLY the real Arabic Orbit voice (never the looping chime bell)
+                // +10m Reminder uses ONLY the real Arabic Orbit voice (falling back to a crisp single Academy Chime only if Orbit cannot be loaded)
                 String orbitPhrase = buildArabicTenMinOrbitPhrase(subject, classLabel);
-                playRealArabicOrbitVoiceAsync(orbitPhrase);
+                playRealArabicOrbitVoiceAsync(orbitPhrase, ringtoneStyle);
             } else {
                 try {
                     int sampleRate = 44100;
@@ -735,7 +851,7 @@ public class ClassAlarmService extends Service {
         }
     }
 
-    private void playRealArabicOrbitVoiceAsync(final String phrase) {
+    private void playRealArabicOrbitVoiceAsync(final String phrase, final String ringtoneStyle) {
         final int sessionToken = ++orbitPlaySessionToken;
         final Context appCtx = getApplicationContext() != null ? getApplicationContext() : this;
         new Thread(() -> {
@@ -745,7 +861,7 @@ public class ClassAlarmService extends Service {
                 if (audioFile != null && audioFile.exists() && audioFile.length() > 1000L) {
                     playOrbitAudioFileOnAlarmStream(audioFile, sessionToken, 0);
                 } else {
-                    speakArabicFallbackTtsAsync(phrase, sessionToken);
+                    speakArabicFallbackTtsAsync(phrase, sessionToken, ringtoneStyle);
                 }
             });
         }, "ics-orbit-play").start();
@@ -813,8 +929,34 @@ public class ClassAlarmService extends Service {
         }
     }
 
-    private void speakArabicFallbackTtsAsync(final String phrase, final int sessionToken) {
+    private void speakArabicFallbackTtsAsync(final String phrase, final int sessionToken, final String ringtoneStyle) {
         // Strictly Orbit male voice only — never fall back to device TextToSpeech (which defaults to female voice on Android).
+        // Play a single respectful Academy Chime alert so +10m reminders are never dead-silent if Orbit cannot be reached.
+        if (!servicePlaying || sessionToken != orbitPlaySessionToken) return;
+        try {
+            int sampleRate = 44100;
+            short[] pcm = ClassAlarmActivity.synthesizeAppChimePcm(ringtoneStyle, sampleRate);
+            AudioAttributes attrs = new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build();
+            AudioFormat format = new AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(sampleRate)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                .build();
+            AudioTrack track = new AudioTrack(
+                attrs,
+                format,
+                pcm.length * 2,
+                AudioTrack.MODE_STATIC,
+                AudioManager.AUDIO_SESSION_ID_GENERATE
+            );
+            track.write(pcm, 0, pcm.length);
+            chimeTrack = track;
+            track.play();
+        } catch (Exception ignored) {
+        }
     }
 
     private void stopAudioAndVibrateOnly() {

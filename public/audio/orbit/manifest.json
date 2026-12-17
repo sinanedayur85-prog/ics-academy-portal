@@ -1,27 +1,10 @@
 {
   "voice": "Orbit",
-  "updatedAt": "2026-12-16T10:22:39.757Z",
+  "updatedAt": "2026-12-17T06:25:00.000Z",
   "guideIds": [
-    "st-profile",
-    "st-notices",
-    "st-attendance",
-    "st-leave",
-    "st-messenger",
-    "st-ai",
-    "st-library",
-    "cl-period",
-    "cl-absent-reason",
-    "cl-not-held",
     "cl-syllabus",
-    "cl-profile",
-    "cl-tools",
-    "us-roster",
-    "us-period",
-    "us-alarm",
-    "us-monthly",
-    "us-leave",
-    "us-syllabus",
-    "us-messenger"
+    "st-ai",
+    "st-attendance"
   ],
   "alarmFiles": []
 }

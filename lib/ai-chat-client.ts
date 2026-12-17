@@ -1,7 +1,9 @@
 'use client'
 
 import {
+  ORBIT_RTDB_CACHE_BASE_URL,
   computeOrbitCacheKey,
+  getOrbitRtdbCacheNodeId,
   loadBundledOrbitAudio,
   readOrbitClipFromOfflineDb,
   saveOrbitClipToOfflineDb,
@@ -614,6 +616,8 @@ export interface OrbitTtsPayload {
   staticUrl?: string
   /** If true, ONLY check local memory / bundled MP3 / IndexedDB without hitting network */
   offlineOnly?: boolean
+  /** If true, check local caches + shared Firebase RTDB cache, but do not invoke live Gemini TTS generation */
+  skipServerGeneration?: boolean
 }
 
 export interface OrbitTtsResult {
@@ -621,6 +625,56 @@ export interface OrbitTtsResult {
   mimeType: string
   voiceUsed?: string
   source?: 'memory' | 'bundled' | 'offline-db' | 'network'
+}
+
+let lastOrbitTtsFailureReason: 'none' | 'quota' | 'network' = 'none'
+
+export function getLastOrbitTtsFailureReason(): 'none' | 'quota' | 'network' {
+  return lastOrbitTtsFailureReason
+}
+
+async function fetchOrbitClipFromSharedRtdb(
+  language: 'ml' | 'en' | 'ar',
+  text: string,
+): Promise<OrbitTtsResult | null> {
+  try {
+    const nodeId = getOrbitRtdbCacheNodeId(language, text)
+    const controller = new AbortController()
+    const timeoutId = setTimeout(() => controller.abort(), 3000)
+    try {
+      const res = await fetch(
+        `${ORBIT_RTDB_CACHE_BASE_URL}/${encodeURIComponent(nodeId)}.json`,
+        {
+          cache: 'no-store',
+          signal: controller.signal,
+        },
+      )
+      clearTimeout(timeoutId)
+      if (!res.ok) return null
+      const data = (await res.json().catch(() => null)) as {
+        audioBase64?: string
+        mimeType?: string
+        voiceUsed?: string
+      } | null
+      if (
+        data?.audioBase64 &&
+        data.audioBase64.length > 500 &&
+        String(data.voiceUsed || '').toLowerCase() === 'orbit'
+      ) {
+        return {
+          audioBase64: data.audioBase64,
+          mimeType: data.mimeType || 'audio/wav',
+          voiceUsed: 'Orbit',
+          source: 'network',
+        }
+      }
+    } catch {
+      clearTimeout(timeoutId)
+    }
+  } catch {
+    // Ignore RTDB cache fetch errors
+  }
+  return null
 }
 
 export async function fetchTtsSpeechAudio(
@@ -639,6 +693,7 @@ export async function fetchTtsSpeechAudio(
   const memHit =
     clientTtsAudioCache.get(primaryKey) ?? clientTtsAudioCache.get(textKey)
   if (memHit) {
+    lastOrbitTtsFailureReason = 'none'
     return { ...memHit, source: 'memory' }
   }
 
@@ -646,6 +701,7 @@ export async function fetchTtsSpeechAudio(
   if (payload.staticUrl) {
     const bundled = await loadBundledOrbitAudio(payload.staticUrl)
     if (bundled) {
+      lastOrbitTtsFailureReason = 'none'
       clientTtsAudioCache.set(primaryKey, bundled)
       clientTtsAudioCache.set(textKey, bundled)
       void saveOrbitClipToOfflineDb({
@@ -662,6 +718,7 @@ export async function fetchTtsSpeechAudio(
   // 3. Permanent on-device IndexedDB offline storage (<10ms, survives restarts & airplane mode)
   const offlineDbHit = await readOrbitClipFromOfflineDb(primaryKey, textKey)
   if (offlineDbHit) {
+    lastOrbitTtsFailureReason = 'none'
     clientTtsAudioCache.set(primaryKey, offlineDbHit)
     clientTtsAudioCache.set(textKey, offlineDbHit)
     return offlineDbHit
@@ -673,6 +730,7 @@ export async function fetchTtsSpeechAudio(
 
   // If browser reports offline, fail fast without waiting for network timeouts
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    lastOrbitTtsFailureReason = 'network'
     return null
   }
 
@@ -683,9 +741,40 @@ export async function fetchTtsSpeechAudio(
   }
 
   const requestPromise = (async (): Promise<OrbitTtsResult | null> => {
+    lastOrbitTtsFailureReason = 'none'
+
+    // 4a. Check shared Firebase RTDB Orbit cloud cache first (0 Gemini quota, fast across all phones)
+    const rtdbHit = await fetchOrbitClipFromSharedRtdb(lang, clean)
+    if (rtdbHit) {
+      clientTtsAudioCache.set(primaryKey, rtdbHit)
+      clientTtsAudioCache.set(textKey, rtdbHit)
+      void saveOrbitClipToOfflineDb({
+        key: primaryKey,
+        clipId,
+        language: lang,
+        mimeType: rtdbHit.mimeType,
+        audioBase64: rtdbHit.audioBase64,
+      })
+      if (textKey !== primaryKey) {
+        void saveOrbitClipToOfflineDb({
+          key: textKey,
+          clipId,
+          language: lang,
+          mimeType: rtdbHit.mimeType,
+          audioBase64: rtdbHit.audioBase64,
+        })
+      }
+      return rtdbHit
+    }
+
+    if (payload.skipServerGeneration) {
+      return null
+    }
+
     const urls = getCandidateApiUrls('/api/ai/tts')
 
     // Strictly require authentic Orbit male voice — NEVER return fallback-raw or female TTS
+    let sawHardQuota = false
     for (let attempt = 0; attempt < 2; attempt++) {
       if (attempt > 0) {
         await sleepWithAbort(900)
@@ -729,6 +818,7 @@ export async function fetchTtsSpeechAudio(
                 voiceUsed: 'Orbit',
                 source: 'network',
               }
+              lastOrbitTtsFailureReason = 'none'
               clientTtsAudioCache.set(primaryKey, result)
               clientTtsAudioCache.set(textKey, result)
               // Save permanently to IndexedDB so future replays are 100% instant & offline!
@@ -761,6 +851,7 @@ export async function fetchTtsSpeechAudio(
               /429|quota|RESOURCE_EXHAUSTED/i.test(String(errBody?.detail || ''))
             ) {
               hitHardQuota = true
+              sawHardQuota = true
             }
           }
         } catch {
@@ -774,6 +865,7 @@ export async function fetchTtsSpeechAudio(
       }
     }
 
+    lastOrbitTtsFailureReason = sawHardQuota ? 'quota' : 'network'
     return null
   })()
 

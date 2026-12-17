@@ -38,7 +38,10 @@ import {
   type ClassUsthad,
   type UsthadEffectivePeriodSlot,
 } from '@/components/dashboard/data'
-import { fetchTtsSpeechAudio } from '@/lib/ai-chat-client'
+import {
+  fetchTtsSpeechAudio,
+  getLastOrbitTtsFailureReason,
+} from '@/lib/ai-chat-client'
 import { getBundledOrbitAlarmStaticUrl } from '@/lib/orbit-offline-cache'
 import {
   dispatchNotificationNavigation,
@@ -401,6 +404,64 @@ function base64ToUint8Array(base64: string): Uint8Array {
   return bytes
 }
 
+const GENERIC_TEN_MIN_ARABIC_PHRASE =
+  'يا مدرس، يرجى تسجيل حضور طلاب فصل هذه الحصة اليوم.'
+
+function decodePcmWavManual(
+  ctx: AudioContext,
+  bytes: Uint8Array,
+): AudioBuffer | null {
+  try {
+    if (bytes.length < 44) return null
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    const isRiff =
+      bytes[0] === 0x52 &&
+      bytes[1] === 0x49 &&
+      bytes[2] === 0x46 &&
+      bytes[3] === 0x46
+    if (!isRiff) return null
+
+    const channels = view.getUint16(22, true) || 1
+    const sampleRate = view.getUint32(24, true) || 24000
+    const bitsPerSample = view.getUint16(34, true) || 16
+    if (bitsPerSample !== 16) return null
+
+    let dataOffset = 44
+    let dataSize = bytes.length - 44
+    for (let i = 12; i < bytes.length - 8; i += 1) {
+      if (
+        bytes[i] === 0x64 &&
+        bytes[i + 1] === 0x61 &&
+        bytes[i + 2] === 0x74 &&
+        bytes[i + 3] === 0x61
+      ) {
+        dataSize = view.getUint32(i + 4, true)
+        dataOffset = i + 8
+        break
+      }
+    }
+
+    const totalSamples = Math.floor(
+      Math.min(dataSize, bytes.length - dataOffset) / (2 * channels),
+    )
+    if (totalSamples <= 0) return null
+
+    const audioBuffer = ctx.createBuffer(channels, totalSamples, sampleRate)
+    for (let ch = 0; ch < channels; ch += 1) {
+      const channelData = audioBuffer.getChannelData(ch)
+      for (let s = 0; s < totalSamples; s += 1) {
+        const sampleIdx = dataOffset + (s * channels + ch) * 2
+        if (sampleIdx + 1 < bytes.length) {
+          channelData[s] = view.getInt16(sampleIdx, true) / 32768
+        }
+      }
+    }
+    return audioBuffer
+  } catch {
+    return null
+  }
+}
+
 export function buildArabicTenMinAttendancePhrase(slot: Pick<UsthadEffectivePeriodSlot, 'subject' | 'className'>): string {
   const cleanSubject = String(slot.subject || '').trim()
   const label = cleanSubject || `الصف ${slot.className}`
@@ -410,20 +471,27 @@ export function buildArabicTenMinAttendancePhrase(slot: Pick<UsthadEffectivePeri
 async function speakArabicOrbitVoice(
   text: string,
   activeAudioRef: { current: HTMLAudioElement | null },
+  activeSourceRef?: { current: AudioBufferSourceNode | null },
   onDone?: () => void,
-): Promise<void> {
+): Promise<'orbit' | 'unavailable'> {
   if (typeof window === 'undefined') {
     onDone?.()
-    return
+    return 'unavailable'
   }
 
   try {
+    if (activeSourceRef?.current) {
+      activeSourceRef.current.onended = null
+      activeSourceRef.current.stop()
+      activeSourceRef.current.disconnect()
+      activeSourceRef.current = null
+    }
     if (activeAudioRef.current) {
       activeAudioRef.current.pause()
       activeAudioRef.current = null
     }
   } catch {
-    // Ignore pause errors
+    // Ignore pause/stop errors
   }
 
   try {
@@ -434,14 +502,14 @@ async function speakArabicOrbitVoice(
       staticUrl: getBundledOrbitAlarmStaticUrl(text),
     })
     if (!ttsData?.audioBase64) {
-      // Offline failsafe: try generic pre-bundled Arabic Orbit clip if bundled in the app
+      // Offline / quota-busy failsafe: check bundled generic MP3, IndexedDB, and RTDB generic cache without burning Gemini quota
       ttsData = await fetchTtsSpeechAudio({
-        text: 'يا مدرس، يرجى تسجيل حضور طلاب فصل هذه الحصة اليوم.',
+        text: GENERIC_TEN_MIN_ARABIC_PHRASE,
         language: 'ar',
         voiceName: 'Orbit',
         clipId: 'alarm:generic',
         staticUrl: '/audio/orbit/alarm/generic.mp3',
-        offlineOnly: true,
+        skipServerGeneration: true,
       })
     }
     if (
@@ -450,6 +518,46 @@ async function speakArabicOrbitVoice(
       ttsData.voiceUsed.toLowerCase() === 'orbit'
     ) {
       const bytes = base64ToUint8Array(ttsData.audioBase64)
+
+      // Path A: Primary unlocked Web Audio API AudioContext playback (most reliable on iOS Safari & Android Chrome)
+      try {
+        const ctx = getOrCreateAudioContext()
+        if (ctx) {
+          if (ctx.state === 'suspended') {
+            await ctx.resume().catch(() => {})
+          }
+          let decodedBuffer: AudioBuffer | null = null
+          try {
+            const copyBuf = bytes.buffer.slice(
+              bytes.byteOffset,
+              bytes.byteOffset + bytes.byteLength,
+            ) as ArrayBuffer
+            decodedBuffer = await ctx.decodeAudioData(copyBuf)
+          } catch {
+            decodedBuffer = decodePcmWavManual(ctx, bytes)
+          }
+          if (decodedBuffer) {
+            const source = ctx.createBufferSource()
+            source.buffer = decodedBuffer
+            source.connect(ctx.destination)
+            if (activeSourceRef) {
+              activeSourceRef.current = source
+            }
+            source.onended = () => {
+              if (activeSourceRef?.current === source) {
+                activeSourceRef.current = null
+              }
+              onDone?.()
+            }
+            source.start(0)
+            return 'orbit'
+          }
+        }
+      } catch {
+        // Fall through to HTMLAudioElement path
+      }
+
+      // Path B: HTMLAudioElement playback for the same Orbit audio buffer
       const blob = new Blob([bytes.buffer as ArrayBuffer], {
         type: ttsData.mimeType || 'audio/wav',
       })
@@ -470,12 +578,13 @@ async function speakArabicOrbitVoice(
       audio.onended = cleanup
       audio.onerror = cleanup
       await audio.play()
-      return
+      return 'orbit'
     }
   } catch {
     // Strictly never fall back to device/browser female speechSynthesis
   }
   onDone?.()
+  return 'unavailable'
 }
 
 async function dispatchFivePmSwNotification(params: {
@@ -641,9 +750,31 @@ export function UsthadAlarmSettingsButton({
     const onExternalUpdate = () => {
       setSettings(loadUsthadAlarmSettings(usthadId))
     }
+    const onTenMinStatus = (ev: Event) => {
+      const detail = (
+        ev as CustomEvent<{
+          status?: 'orbit' | 'chime-fallback' | 'muted'
+          reason?: 'none' | 'quota' | 'network'
+        }>
+      ).detail
+      if (!detail?.status) return
+      if (detail.status === 'orbit') {
+        showFeedback('Playing Arabic Orbit male voice')
+      } else if (detail.status === 'chime-fallback') {
+        showFeedback(
+          detail.reason === 'quota'
+            ? 'Orbit voice quota busy right now — played Academy Chime alert'
+            : 'Orbit voice unavailable offline — played Academy Chime alert',
+        )
+      }
+    }
     window.addEventListener(USTHAD_ALARM_SETTINGS_EVENT, onExternalUpdate)
-    return () => window.removeEventListener(USTHAD_ALARM_SETTINGS_EVENT, onExternalUpdate)
-  }, [usthadId])
+    window.addEventListener('ics-ten-min-orbit-voice-status', onTenMinStatus)
+    return () => {
+      window.removeEventListener(USTHAD_ALARM_SETTINGS_EVENT, onExternalUpdate)
+      window.removeEventListener('ics-ten-min-orbit-voice-status', onTenMinStatus)
+    }
+  }, [showFeedback, usthadId])
 
   const commitNextSettings = (next: UsthadAlarmSettings, stoppedAny: boolean, label?: string) => {
     setSettings(next)
@@ -728,7 +859,21 @@ export function UsthadAlarmSettingsButton({
   }
 
   const handlePreviewTenMinVoice = () => {
-    setOpen(false)
+    getOrCreateAudioContext()
+    if (onAndroidApk) {
+      setOpen(false)
+      window.dispatchEvent(
+        new CustomEvent('ics-preview-ten-min-orbit-voice', {
+          detail: { usthadId },
+        }),
+      )
+      return
+    }
+    if (!settings.soundEnabled) {
+      showFeedback('Turn ON Alarm Sound to test Arabic Orbit voice')
+      return
+    }
+    showFeedback('Loading Arabic Orbit voice...')
     window.dispatchEvent(
       new CustomEvent('ics-preview-ten-min-orbit-voice', {
         detail: { usthadId },
@@ -1249,6 +1394,7 @@ export function UsthadClassAlarmManager() {
   const countdownIntervalRef = useRef<number | null>(null)
   const activeAlarmRef = useRef<ActiveClassAlarm | null>(null)
   const activeVoiceAudioRef = useRef<HTMLAudioElement | null>(null)
+  const activeVoiceSourceRef = useRef<AudioBufferSourceNode | null>(null)
 
   useEffect(() => {
     activeAlarmRef.current = activeAlarm
@@ -1256,6 +1402,12 @@ export function UsthadClassAlarmManager() {
 
   const stopVoiceAudio = useCallback(() => {
     try {
+      if (activeVoiceSourceRef.current) {
+        activeVoiceSourceRef.current.onended = null
+        activeVoiceSourceRef.current.stop()
+        activeVoiceSourceRef.current.disconnect()
+        activeVoiceSourceRef.current = null
+      }
       if (activeVoiceAudioRef.current) {
         activeVoiceAudioRef.current.pause()
         activeVoiceAudioRef.current = null
@@ -1421,7 +1573,39 @@ export function UsthadClassAlarmManager() {
       }
 
       if (params.settings.soundEnabled) {
-        void speakArabicOrbitVoice(arabicMessage, activeVoiceAudioRef)
+        void speakArabicOrbitVoice(
+          arabicMessage,
+          activeVoiceAudioRef,
+          activeVoiceSourceRef,
+        ).then((status) => {
+          if (status === 'orbit') {
+            window.dispatchEvent(
+              new CustomEvent('ics-ten-min-orbit-voice-status', {
+                detail: { status: 'orbit', reason: 'none' },
+              }),
+            )
+            return
+          }
+          // Safeguard: never leave +10m alarm silent when Orbit TTS is quota-busy or uncached offline
+          const ctx = getOrCreateAudioContext()
+          if (ctx) {
+            playSingleAcademyBellBurst(ctx, params.settings.ringtone)
+          }
+          window.dispatchEvent(
+            new CustomEvent('ics-ten-min-orbit-voice-status', {
+              detail: {
+                status: 'chime-fallback',
+                reason: getLastOrbitTtsFailureReason(),
+              },
+            }),
+          )
+        })
+      } else {
+        window.dispatchEvent(
+          new CustomEvent('ics-ten-min-orbit-voice-status', {
+            detail: { status: 'muted', reason: 'none' },
+          }),
+        )
       }
     },
     [],
@@ -1796,6 +1980,36 @@ export function UsthadClassAlarmManager() {
     void syncUsthadAlarmScheduleToServer(schedulePayload)
     // 2. Sync to native Android hardware AlarmManager.setAlarmClock for exact closed-app / offline ringing
     syncNativeAndroidUsthadAlarms(schedulePayload)
+
+    // 3. On Web / iOS PWA, softly prefetch today's Arabic +10m Orbit voices into IndexedDB so reminders play immediately
+    if (isAndroidNativeApp() || !settings.tenMinOrbitVoiceEnabled) {
+      return
+    }
+    const phrasesToPrefetch = Array.from(
+      new Set([
+        GENERIC_TEN_MIN_ARABIC_PHRASE,
+        ...rawSlots.map((slot) => buildArabicTenMinAttendancePhrase(slot)),
+      ]),
+    ).slice(0, 8)
+    let cancelled = false
+    void (async () => {
+      for (const phrase of phrasesToPrefetch) {
+        if (cancelled) break
+        const res = await fetchTtsSpeechAudio({
+          text: phrase,
+          language: 'ar',
+          voiceName: 'Orbit',
+          staticUrl: getBundledOrbitAlarmStaticUrl(phrase),
+        })
+        if (!res && getLastOrbitTtsFailureReason() === 'quota') {
+          break
+        }
+        await new Promise((r) => window.setTimeout(r, 900))
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
   }, [scheduleVersion])
 
   // Core 1-second Evaluator:

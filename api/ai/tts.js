@@ -2,8 +2,10 @@ import {
   applyCampusCors,
   checkRateLimit,
   getGeminiApiKeys,
+  getOrbitCachedAudioFromRtdb,
   getTtsAiClient,
   markGeminiKeyInvalid,
+  saveOrbitCachedAudioToRtdb,
   wrapPcm24kToWavBuffer,
 } from '../_shared-runtime.js'
 
@@ -182,7 +184,22 @@ export default async function handler(req, res) {
     const cacheKey = `orbit-only-v6:${selectedVoice}:${language}:${cleanText}`
     if (memoryCache.has(cacheKey)) {
       res.setHeader('Cache-Control', 'public, max-age=86400')
+      res.setHeader('X-Orbit-Cache', 'memory')
       res.status(200).json(memoryCache.get(cacheKey))
+      return
+    }
+
+    // Global shared Firebase RTDB cache: serves previously synthesized Orbit voice across all devices with 0 quota
+    const rtdbCached = await getOrbitCachedAudioFromRtdb(language, cleanText)
+    if (rtdbCached) {
+      if (memoryCache.size > 100) {
+        const firstKey = memoryCache.keys().next().value
+        if (firstKey) memoryCache.delete(firstKey)
+      }
+      memoryCache.set(cacheKey, rtdbCached)
+      res.setHeader('Cache-Control', 'public, max-age=86400')
+      res.setHeader('X-Orbit-Cache', 'rtdb')
+      res.status(200).json(rtdbCached)
       return
     }
 
@@ -214,7 +231,9 @@ export default async function handler(req, res) {
               if (firstKey) memoryCache.delete(firstKey)
             }
             memoryCache.set(cacheKey, payload)
+            await saveOrbitCachedAudioToRtdb(language, cleanText, payload)
             res.setHeader('Cache-Control', 'public, max-age=86400')
+            res.setHeader('X-Orbit-Cache', 'gemini')
             res.status(200).json(payload)
             return
           } catch (err) {

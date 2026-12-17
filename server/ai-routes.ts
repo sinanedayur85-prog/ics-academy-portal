@@ -5,7 +5,9 @@ import { GoogleGenAI, ThinkingLevel } from '@google/genai'
 import {
   getGeminiApiKeys,
   getGenAiClient,
+  getOrbitCachedAudioFromRtdb,
   getTtsAiClient,
+  saveOrbitCachedAudioToRtdb,
 } from '../api/_shared-runtime.js'
 import {
   deriveTurathSearchPlan,
@@ -1892,7 +1894,21 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
       const cacheKey = `orbit-only-v6:${selectedVoice}:${language}:${cleanText}`
       const cached = ttsCache.get(cacheKey)
       if (cached) {
+        res.setHeader('X-Orbit-Cache', 'memory')
         res.json(cached)
+        return
+      }
+
+      const rtdbCached = await getOrbitCachedAudioFromRtdb(language, cleanText)
+      if (rtdbCached) {
+        if (ttsCache.size > 100) {
+          const firstKey = ttsCache.keys().next().value
+          if (firstKey) ttsCache.delete(firstKey)
+        }
+        ttsCache.set(cacheKey, rtdbCached)
+        res.setHeader('Cache-Control', 'public, max-age=86400')
+        res.setHeader('X-Orbit-Cache', 'rtdb')
+        res.json(rtdbCached)
         return
       }
 
@@ -2007,14 +2023,16 @@ Your ONLY job is to output the exact words the student spoke in ${langHint}:
               const payload = {
                 audioBase64: converted.buffer.toString('base64'),
                 mimeType: converted.mimeType,
-                voiceUsed: 'Orbit',
+                voiceUsed: 'Orbit' as const,
               }
               if (ttsCache.size > 100) {
                 const firstKey = ttsCache.keys().next().value
                 if (firstKey) ttsCache.delete(firstKey)
               }
               ttsCache.set(cacheKey, payload)
+              void saveOrbitCachedAudioToRtdb(language, cleanText, payload)
               res.setHeader('Cache-Control', 'public, max-age=86400')
+              res.setHeader('X-Orbit-Cache', 'gemini')
               res.json(payload)
               return
             }

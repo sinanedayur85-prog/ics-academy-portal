@@ -1205,6 +1205,34 @@ public class ClassAlarmActivity extends AppCompatActivity {
 
     private void speakActivityFallbackTts(final String phrase, final int token) {
         // Strictly Orbit male voice only — never fall back to device TextToSpeech (which defaults to female voice on Android).
+        // Play a single respectful Academy Chime alert so the +10m alarm is never dead-silent when Orbit TTS is offline/busy.
+        if (isFinishing() || isDestroyed() || token != orbitSessionToken || !soundEnabled) return;
+        synchronized (ClassAlarmActivity.class) {
+            try {
+                int sampleRate = 44100;
+                short[] pcm = synthesizeAppChimePcm(ringtoneStyle, sampleRate);
+                AudioAttributes attrs = new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build();
+                AudioFormat format = new AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(sampleRate)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build();
+                AudioTrack track = new AudioTrack(
+                    attrs,
+                    format,
+                    pcm.length * 2,
+                    AudioTrack.MODE_STATIC,
+                    AudioManager.AUDIO_SESSION_ID_GENERATE
+                );
+                track.write(pcm, 0, pcm.length);
+                activeChimeTrack = track;
+                track.play();
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     private void stopLocalRingAndVibrateOnly() {

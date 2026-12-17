@@ -7,6 +7,7 @@ import { runSyllabusWorkflowTests } from './tests/syllabus-workflow.test'
 import { runMessengerHybridStorageTests } from './tests/messenger-hybrid-storage.test'
 import { runNotificationTimestampTests } from './tests/notification-timestamps.test'
 import { runOpenDaysLeaveRollCallTests } from './tests/open-days-leave-rollcall.test'
+import { runOrbitTenMinAlarmTests } from './tests/orbit-ten-min-alarm.test'
 
 async function main() {
   const startedAt = Date.now()
@@ -27,6 +28,7 @@ async function main() {
   const messengerHybridPassed = await runMessengerHybridStorageTests()
   const notifTimestampPassed = await runNotificationTimestampTests()
   const openDaysRollCallPassed = await runOpenDaysLeaveRollCallTests()
+  const orbitAlarmPassed = await runOrbitTenMinAlarmTests()
 
   const flowTotal =
     attendancePassed +
@@ -37,7 +39,8 @@ async function main() {
     syllabusPassed +
     messengerHybridPassed +
     notifTimestampPassed +
-    openDaysRollCallPassed
+    openDaysRollCallPassed +
+    orbitAlarmPassed
   const elapsedMs = Date.now() - startedAt
 
   console.log('\n============================================================')

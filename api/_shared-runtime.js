@@ -342,3 +342,104 @@ export function wrapPcm24kToWavBuffer(pcmBuffer) {
 
   return Buffer.concat([header, pcmBuffer])
 }
+
+// ── Shared Firebase RTDB Orbit TTS Cloud Cache ───────────────────────────────
+// Ensures each unique Orbit narration/alarm phrase is synthesized once globally
+// and shared across all devices/APK/Web installs with zero extra Gemini quota.
+
+const DEFAULT_ORBIT_RTDB_CACHE_BASE =
+  'https://ics-academy-push-default-rtdb.asia-southeast1.firebasedatabase.app/campusChatMeta/__orbitTtsCache'
+
+function getOrbitRtdbCacheBaseUrl() {
+  const raw = (process.env.FIREBASE_RTDB_URL || process.env.RTDB_DATABASE_URL || '').trim()
+  if (/^https:\/\/[a-z0-9-]+\.(firebaseio\.com|[a-z0-9-]+\.firebasedatabase\.app)\/?$/i.test(raw)) {
+    return `${raw.replace(/\/+$/, '')}/campusChatMeta/__orbitTtsCache`
+  }
+  return DEFAULT_ORBIT_RTDB_CACHE_BASE
+}
+
+export function computeOrbitTtsFnvHash(language, text) {
+  const cleanLang = language === 'ar' || language === 'en' ? language : 'ml'
+  const cleanText = typeof text === 'string' ? text.trim() : ''
+  let h1 = 0x811c9dc5
+  let h2 = 0x9e3779b9
+  const input = `${cleanLang}:${cleanText}`
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input.charCodeAt(i)
+    h1 ^= ch
+    h1 = Math.imul(h1, 0x01000193)
+    h2 ^= ch + (i & 0xff)
+    h2 = Math.imul(h2, 0x85ebca6b)
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`
+}
+
+export function getOrbitRtdbCacheNodeId(language, text) {
+  const cleanLang = language === 'ar' || language === 'en' ? language : 'ml'
+  return `${cleanLang}_${computeOrbitTtsFnvHash(cleanLang, text)}`
+}
+
+export async function getOrbitCachedAudioFromRtdb(language, text) {
+  const cleanText = typeof text === 'string' ? text.trim() : ''
+  if (!cleanText) return null
+  const nodeId = getOrbitRtdbCacheNodeId(language, cleanText)
+  const url = `${getOrbitRtdbCacheBaseUrl()}/${encodeURIComponent(nodeId)}.json`
+  try {
+    const res = await fetch(url, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(2500),
+    })
+    if (!res.ok) return null
+    const data = await res.json().catch(() => null)
+    if (
+      data &&
+      typeof data === 'object' &&
+      typeof data.audioBase64 === 'string' &&
+      data.audioBase64.length > 500 &&
+      String(data.voiceUsed || '').toLowerCase() === 'orbit'
+    ) {
+      return {
+        audioBase64: data.audioBase64,
+        mimeType: typeof data.mimeType === 'string' && data.mimeType ? data.mimeType : 'audio/wav',
+        voiceUsed: 'Orbit',
+      }
+    }
+  } catch {
+    // Non-fatal: fall through to live Gemini synthesis
+  }
+  return null
+}
+
+export async function saveOrbitCachedAudioToRtdb(language, text, payload) {
+  const cleanText = typeof text === 'string' ? text.trim() : ''
+  if (
+    !cleanText ||
+    !payload ||
+    typeof payload.audioBase64 !== 'string' ||
+    payload.audioBase64.length < 500 ||
+    payload.audioBase64.length > 2_500_000 ||
+    String(payload.voiceUsed || '').toLowerCase() !== 'orbit'
+  ) {
+    return false
+  }
+  const nodeId = getOrbitRtdbCacheNodeId(language, cleanText)
+  const url = `${getOrbitRtdbCacheBaseUrl()}/${encodeURIComponent(nodeId)}.json`
+  try {
+    const res = await fetch(url, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(3500),
+      body: JSON.stringify({
+        voiceUsed: 'Orbit',
+        language: language === 'ar' || language === 'en' ? language : 'ml',
+        mimeType: typeof payload.mimeType === 'string' && payload.mimeType ? payload.mimeType : 'audio/wav',
+        audioBase64: payload.audioBase64,
+        updatedAtMs: Date.now(),
+      }),
+    })
+    return Boolean(res.ok)
+  } catch {
+    return false
+  }
+}
+
